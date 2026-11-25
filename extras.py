@@ -760,10 +760,21 @@ class AnimMixer(tk.Toplevel):
                         used.setdefault(table[e], []).append(m.get("name", ""))
             except Exception:
                 pass
+        try:
+            import power_fx
+            talents = power_fx.move_talents(c)
+        except Exception:
+            talents = {}
+
+        def who(move: str) -> str:
+            """FightMove com o poder (talento) a que pertence: power3 [Freeze Breath]."""
+            t = talents.get(move.lower())
+            return f"{move} [{', '.join(t)}]" if t else move
+
         s["names"] = names
         for n in names:
             en = ", ".join(by_name.get(n, [])) or "fora da shared_anims!"
-            s["list"].insert("end", f"{n:<24} {en:<26} " + (("usado por " + ", ".join(used[n][:4])) if n in used else ""))
+            s["list"].insert("end", f"{n:<24} {en:<26} " + (("usado por " + ", ".join(who(m) for m in used[n][:4])) if n in used else ""))
 
     def picked(self, key) -> list[str]:
         s = self.side[key]
@@ -1610,6 +1621,9 @@ class ResourceCopyDialog(tk.Toplevel):
                         command=self.preview).pack(anchor="w")
         th.Check(of, text="Mostrar também os efeitos da pasta que nada usa (aparecem em vermelho como 'Não usado')", variable=self.unused_var,
                         command=self.fill).pack(anchor="w")
+        self.by_power_var = tk.BooleanVar(value=True)
+        th.Check(of, text="Separar os efeitos por poder (um efeito usado por dois poderes aparece nos dois)",
+                        variable=self.by_power_var, command=self.fill).pack(anchor="w")
         mid = ttk.Panedwindow(self, orient="horizontal")
         mid.pack(fill="both", expand=True, padx=12, pady=6)
         lf = ttk.Frame(mid)
@@ -1617,7 +1631,7 @@ class ResourceCopyDialog(tk.Toplevel):
         self.tv = ttk.Treeview(lf, columns=("info",), show="tree headings", selectmode="extended")
         self.tv.heading("#0", text="Efeito / model")
         self.tv.heading("info", text="Uso")
-        self.tv.column("#0", width=300)
+        self.tv.column("#0", width=th.px(380))
         self.tv.column("info", width=300)
         self.tv.tag_configure("missing", foreground=ERR_SOFT)
         self.tv.tag_configure("unused", foreground=ERR)
@@ -1666,12 +1680,16 @@ class ResourceCopyDialog(tk.Toplevel):
         gf = self.tv.insert("", "end", text=f"Efeitos ({len(fx)})", open=True)
         gm = self.tv.insert("", "end", text=f"Models ({len(md)})", open=True)
         pre = []
-        for ref, p, used in fx:
-            iid = self.tv.insert(gf, "end", text=ref, values=(", ".join(used) if used else "Não usado",),
-                                 tags=("missing",) if not p else () if used else ("unused",))
-            self.items[iid] = ("fx", ref)
-            if ref.lower() in self._pre:
-                pre.append(iid)
+        groups = self._power_groups(c, fx) if self.by_power_var.get() else [(None, fx)]
+        for title, lst in groups:
+            parent = gf if title is None else self.tv.insert(gf, "end", text=f"{title}  ({len(lst)})", open=True,
+                                                               tags=("group",))
+            for ref, p, used in lst:
+                iid = self.tv.insert(parent, "end", text=ref, values=(", ".join(used) if used else "Não usado",),
+                                     tags=("missing",) if not p else () if used else ("unused",))
+                self.items[iid] = ("fx", ref)
+                if ref.lower() in self._pre:
+                    pre.append(iid)
         for ref, p, where in md:
             iid = self.tv.insert(gm, "end", text=ref, values=(where if p else "não existe na pasta",), tags=() if p else ("missing",))
             self.items[iid] = ("model", ref)
@@ -1682,6 +1700,29 @@ class ResourceCopyDialog(tk.Toplevel):
             self.tv.selection_set(pre)
             self.tv.see(pre[0])
         self.preview()
+
+    @staticmethod
+    def _power_groups(c, fx):
+        """[(título do grupo, efeitos)]: um grupo por poder, na ordem dos talentos, e o resto no fim."""
+        try:
+            import power_fx
+            powers = power_fx.char_powers(c)
+        except Exception:
+            powers = []
+        if not powers:
+            return [(None, fx)]
+        norm = lambda r: r.replace("\\", "/").lower()
+        by_ref = {norm(x[0]): x for x in fx}
+        out, seen = [], set()
+        for p in powers:
+            lst = [by_ref[norm(r)] for r in p.effects if norm(r) in by_ref]
+            if lst:
+                out.append((f"Poder: {p.display}", lst))
+                seen |= {norm(x[0]) for x in lst}
+        rest = [x for x in fx if norm(x[0]) not in seen]
+        if rest:
+            out.append(("Fora dos poderes (ataques, agarrões, eventos comuns)", rest))
+        return out
 
     def _open(self, e):
         iid = self.tv.identify_row(e.y)
@@ -1701,7 +1742,9 @@ class ResourceCopyDialog(tk.Toplevel):
         fx, md = [], []
         for iid in self.tv.selection():
             it = self.items.get(iid)
-            if it:
+            if it is None and self.tv.tag_has("group", iid):  # grupo de um poder: vale por todos os efeitos dele
+                fx += [self.items[k][1] for k in self.tv.get_children(iid) if k in self.items and self.items[k][1] not in fx]
+            elif it is not None and it[1] not in (fx if it[0] == "fx" else md):  # o mesmo efeito pode estar em dois poderes
                 (fx if it[0] == "fx" else md).append(it[1])
         return fx, md
 

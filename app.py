@@ -2372,6 +2372,14 @@ class App(th.ctk.CTk):
         self.reload_project()
         self.status(f"{char.display} agora usa o número {new.strip()}: {len(written)} arquivo(s) gravados (originais nos backups)")
 
+    def power_colors(self, char=None, talent=None):
+        """Todas as cores dos efeitos de um poder numa tela só (power_colors.py)."""
+        char = char or self.selected_char()
+        if not char:
+            return self.status("Escolha um personagem na lista para ver as cores dos poderes")
+        import power_colors
+        return power_colors.PowerColorsDialog(self, char, talent)
+
     def copy_resources(self, char=None, preselect=()):
         return extras.ResourceCopyDialog(self, char or self.selected_char(), None, preselect)
 
@@ -2879,6 +2887,26 @@ class SheetTab(ttk.Frame):
         if lt:
             tk.Label(box, text=lt, font=th.UI_XS, bg=PANEL, fg=DIM, anchor="w", justify="left",
                      wraplength=th.px(290)).pack(fill="x", pady=(th.px(6), 0))
+        # efeitos que o poder usa (visão do poder inteiro; clique abre o arquivo)
+        try:
+            import power_fx
+            refs = next((p for p in power_fx.char_powers(self.char) if p.talent.lower() == tn.lower()), None)
+        except Exception:
+            refs = None
+        if refs is not None and refs.effects:
+            tk.Label(box, text=f"Efeitos deste poder ({len(refs.effects)})", font=th.UI_SB, bg=PANEL, fg=DIM,
+                     anchor="w").pack(fill="x", pady=(th.px(12), th.px(2)))
+            for fx in list(refs.effects)[:10]:
+                p = self.char.proj.effect_path(fx)
+                lb = tk.Label(box, text=("" if p else "✕ ") + fx, font=th.MONO_XS, bg=PANEL, fg=th.SYN_PATH if p else th.ERR_SOFT,
+                              anchor="w", cursor="hand2" if p else "")
+                lb.pack(fill="x")
+                if p:
+                    lb.bind("<Button-1>", lambda e, p=p: self.app.open_file(p))
+                th.tooltip(lb, ("usado em: " if p else "não existe na pasta effects · usado em: ") + ", ".join(refs.effects[fx]))
+            if len(refs.effects) > 10:
+                tk.Label(box, text=f"+ {len(refs.effects) - 10} outro(s): veja em Cores do poder", font=th.UI_XS, bg=PANEL,
+                         fg=DIM, anchor="w").pack(fill="x")
         # liberação (ordem)
         i = next(k for k, r in enumerate(self.rows) if r[0] == tn)
         lib = th.card(box, bg=BG, border=LINE)
@@ -2907,7 +2935,8 @@ class SheetTab(ttk.Frame):
                  anchor="w", justify="left", wraplength=th.px(290)).pack(fill="x", pady=(th.px(2), 0))
         # ações
         tk.Frame(box, bg=LINE, height=1).pack(fill="x", pady=(th.px(12), th.px(10)))
-        for aid, label in (("pw.test", "Testar golpe"), ("pw.copy", "Copiar para outro personagem..."),
+        for aid, label in (("pw.test", "Testar golpe"), ("pw.colors", "Cores do poder..."),
+                           ("pw.copy", "Copiar para outro personagem..."),
                            ("pw.to_npc", "Converter para NPC..."), ("pw.open_ps", "Abrir no powerstyle"),
                            ("pw.explain", "Explicar  (F1)")):
             th.ToolButton(box, label, None, lambda aid=aid: self._power_action(aid), bg=PANEL).pack(fill="x", pady=(0, th.px(6)))
