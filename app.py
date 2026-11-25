@@ -2051,10 +2051,10 @@ class App(th.ctk.CTk):
         items = actions.palette_items(self, self.current_ctx())
         for t in self.tabs.tabs():
             text = self.tabs.tab(t, "text")
-            items.append((f"Ir para a aba: {text}", "aba aberta", lambda t=t: self.tabs.select(t)))
+            items.append((i18n.tr(f"Ir para a aba: {text}"), i18n.tr("aba aberta"), lambda t=t: self.tabs.select(t)))
         for c in self.all_characters():
-            where = "herói" if c.proj is self.proj else c.proj.label
-            items.append((f"Ficha: {c.display}  ({c.name})", where, lambda c=c: self.open_sheet(c)))
+            where = i18n.tr("herói") if c.proj is self.proj else c.proj.label
+            items.append((i18n.tr(f"Ficha: {c.display}  ({c.name})"), where, lambda c=c: self.open_sheet(c)))
             if c.powerstyle_path:
                 items.append((f"Powerstyle: {c.display}", where, lambda c=c: self.open_file(c.powerstyle_path)))
         return items
@@ -2663,7 +2663,7 @@ class SheetTab(ttk.Frame):
         for i, (lab, val) in enumerate((("powerstyle", c.powerstyle), ("animações", c.anims), ("banco de som", c.sounddir))):
             if i:
                 tk.Label(meta, text="|", font=th.MONO_S, bg=BG, fg=th.FAINT).pack(side="left", padx=8)
-            tk.Label(meta, text=lab + ":", font=th.MONO_S, bg=BG, fg=DIM).pack(side="left")
+            tk.Label(meta, text=i18n.tr(lab) + ":", font=th.MONO_S, bg=BG, fg=DIM).pack(side="left")
             tk.Label(meta, text=val or "-", font=th.MONO_S, bg=BG, fg=FG).pack(side="left", padx=(5, 0))
         quick = tk.Frame(box, bg=BG)
         quick.pack(fill="x", pady=(th.px(12), 0))
@@ -2805,7 +2805,7 @@ class SheetTab(ttk.Frame):
         tv.delete(*tv.get_children())
         for i, (tn, dn, kind, lv) in enumerate(self.rows):
             moved = i < len(self.saved_order) and self.saved_order[i] != tn
-            tv.insert("", "end", iid=tn, values=(i + 1, dn or tn, self.KIND_LABEL.get(kind, kind),
+            tv.insert("", "end", iid=tn, values=(i + 1, dn or tn, i18n.tr(self.KIND_LABEL.get(kind, kind)),
                                                  f"{tn} → {self.moves.get(tn.lower(), '-')}"),
                       tags=("moved",) if moved else ())
         if select and tv.exists(select):
@@ -2870,7 +2870,7 @@ class SheetTab(ttk.Frame):
         x = self.tal.get(tn.lower())
         tk.Label(box, text=dn or tn, font=(th.H3[0], 14, "bold"), bg=PANEL, fg=th.STRONG, anchor="w", justify="left",
                  wraplength=th.px(290)).pack(fill="x", pady=(th.px(4), 0))
-        tk.Label(box, text=f"{tn} → {mv}  ·  {self.KIND_LABEL.get(kind, kind)}", font=th.MONO_XS, bg=PANEL, fg=DIM,
+        tk.Label(box, text=f"{tn} → {mv}  ·  {i18n.tr(self.KIND_LABEL.get(kind, kind))}", font=th.MONO_XS, bg=PANEL, fg=DIM,
                  anchor="w").pack(fill="x", pady=(th.px(2), th.px(8)))
         if x is not None and x.get("description"):
             tk.Label(box, text=x.get("description"), font=th.UI_S, bg=PANEL, fg=FG, anchor="w", justify="left",
@@ -3003,7 +3003,7 @@ class ExplainDialog(tk.Toplevel):
         meta.pack(fill="x")
         tk.Label(meta, text=f"{char.display}   |   talento {talent.get('name', '')}" + (f"   |   move {move_name}" if move_name else ""),
                  font=th.MONO_XS, bg=PANEL, fg=DIM).pack(side="left")
-        tk.Label(meta, text=f"power = {talent.get('power', '-')}", font=(th.MONO_XS[0], 8, "bold"), bg=PANEL,
+        tk.Label(meta, text=f"power = {talent.get('power', '-')}", font=(th.MONO_XS[0], 9, "bold"), bg=PANEL,
                  fg=th.SYN_NUM).pack(side="right")
         bar = tk.Frame(self, bg=th.mix(PANEL, BG, .5))
         bar.pack(fill="x", side="bottom")

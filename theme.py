@@ -758,6 +758,19 @@ def _inside(widget, e=None) -> bool:
     return w is not None and str(w).startswith(str(widget))
 
 
+def keyboard(widget, invoke, ring_on, ring_off):
+    """Controle do CustomTkinter acessível pelo teclado: Tab foca (contorno visível), Enter/Espaço aciona."""
+    cv = getattr(widget, "_canvas", widget)
+    try:
+        cv.configure(takefocus=1)
+    except tk.TclError:
+        return
+    cv.bind("<FocusIn>", lambda e: ring_on(), add="+")
+    cv.bind("<FocusOut>", lambda e: ring_off(), add="+")
+    cv.bind("<Return>", lambda e: (invoke(), "break")[1], add="+")
+    cv.bind("<space>", lambda e: (invoke(), "break")[1], add="+")
+
+
 class ToolButton(ctk.CTkFrame):
     """Botão arredondado: ícone + texto + atalho, com hover. kind: accent | normal | ghost."""
 
@@ -803,6 +816,10 @@ class ToolButton(ctk.CTkFrame):
             w.bind("<ButtonPress-1>", self._press, add="+")
             w.bind("<ButtonRelease-1>", self._release, add="+")
         self._set_cursor("hand2")
+        self._border = (border, 0 if kind == "ghost" else 1)
+        keyboard(self, lambda: self.command and self.after_idle(self.command),
+                 lambda: self.configure(border_color=C("FOCUS"), border_width=2),
+                 lambda: self.configure(border_color=self._border[0], border_width=self._border[1]))
 
     def _set_cursor(self, cur):
         for w in [self._canvas] + [getattr(p, "_label", p) for p in self._parts]:
@@ -897,7 +914,8 @@ class ActivityBar(tk.Frame):
 
 def area_title(parent, text, bg=PANEL):
     """Título em maiúsculas no topo do painel da área (como no mockup)."""
-    lbl = tk.Label(parent, text=text.upper(), font=UI_SB, bg=bg, fg=DIM, anchor="w")
+    import i18n
+    lbl = tk.Label(parent, text=i18n.tr(text).upper(), font=UI_SB, bg=bg, fg=DIM, anchor="w")
     lbl.pack(fill="x", padx=px(12), pady=(px(10), px(6)))
     return lbl
 
@@ -1166,6 +1184,9 @@ class Button(_StateMixin, ctk.CTkButton):
         self._paint_kind()
         self.reason_from = None
         self._reason = None
+        keyboard(self, lambda: self.cget("state") != "disabled" and self.invoke(),
+                 lambda: self.configure(border_color=C("FOCUS"), border_width=2),
+                 lambda: self.configure(border_color=C("CTRL_BORDER"), border_width=0 if self._accent else 1))
 
     def _paint_kind(self):
         dis = self.cget("state") == "disabled"
@@ -1219,6 +1240,8 @@ class Check(_StateMixin, ctk.CTkCheckBox):
                          fg_color=C("ACCENT"), hover_color=C("ACCENT_HOVER"), border_color=C("CTRL_BORDER"),
                          text_color=C("FG"), text_color_disabled=C("FAINT"), checkmark_color=(WHITE, WHITE),
                          bg_color=T(_bg_of(master)), **kw)
+        keyboard(self, lambda: self.cget("state") != "disabled" and self.toggle(),
+                 lambda: self.configure(border_color=C("FOCUS")), lambda: self.configure(border_color=C("CTRL_BORDER")))
 
 
 class Radio(_StateMixin, ctk.CTkRadioButton):
@@ -1231,6 +1254,8 @@ class Radio(_StateMixin, ctk.CTkRadioButton):
                          radiobutton_width=17, radiobutton_height=17, border_width_unchecked=2, border_width_checked=5,
                          fg_color=C("ACCENT"), hover_color=C("ACCENT_HOVER"), border_color=C("CTRL_BORDER"),
                          text_color=C("FG"), text_color_disabled=C("FAINT"), bg_color=T(_bg_of(master)), **kw)
+        keyboard(self, lambda: self.cget("state") != "disabled" and self.invoke(),
+                 lambda: self.configure(border_color=C("FOCUS")), lambda: self.configure(border_color=C("CTRL_BORDER")))
 
 
 class Flow(tk.Frame):
@@ -1466,7 +1491,7 @@ class Header(tk.Frame):
             if i == 0 and first:
                 f, c = UI_SB, ACCENT
             else:
-                f, c = (MONO_XS[0], 8, "bold") if last else MONO_XS, FG if last else DIM
+                f, c = (MONO_XS[0], 9, "bold") if last else MONO_XS, FG if last else DIM
             tk.Label(self.crumb, text=p, font=f, bg=BG, fg=c, padx=3).pack(side="left", pady=1,
                                                                          padx=(5 if i == 0 else 0, 5 if last else 0))
 
