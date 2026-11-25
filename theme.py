@@ -511,6 +511,36 @@ def _style(root):
             ("Notebook.label", {"side": "left", "sticky": ""}),
             ("Notebook.tabclose", {"side": "left", "sticky": ""})]})]})])
     st.configure("Closable.TNotebook.Tab", padding=(10, 6, 4, 5), foreground=DIM, font=MONO_S, background=PANEL)
+
+    # abas da ficha: texto simples, aba ativa com traço azul embaixo (2 px)
+    def tab_img_bottom(name, fill, bottom=None):
+        s12 = px(12)
+        img = named(name, s12, s12)
+        _fill(img, fill, s12, s12)
+        if bottom:
+            hb = max(2, px(2))
+            _fill(img, bottom, s12, s12, 0, s12 - hb)
+        return img
+
+    root._sheet_imgs = (tab_img_bottom("stab_n", BG), tab_img_bottom("stab_h", mix(BG, HOVER, .7)),
+                        tab_img_bottom("stab_s", BG, ACCENT))
+    try:
+        st.element_create("Sheet.tab", "image", "stab_n", ("selected", "stab_s"), ("active", "stab_h"),
+                          border=(3, 2, 3, 3), sticky="nswe")
+    except tk.TclError:
+        pass
+    st.layout("Sheet.TNotebook", st.layout("TNotebook"))
+    st.configure("Sheet.TNotebook", background=BG, borderwidth=0, tabmargins=(px(12), 0, px(12), 0), bordercolor=LINE,
+                 lightcolor=BG, darkcolor=BG)
+    st.layout("Sheet.TNotebook.Tab", [("Sheet.tab", {"sticky": "nswe", "children": [
+        ("Notebook.padding", {"side": "top", "sticky": "nswe", "children": [
+            ("Notebook.label", {"side": "top", "sticky": ""})]})]})])
+    st.configure("Sheet.TNotebook.Tab", padding=(px(8), px(8)), foreground=DIM, font=UI, background=BG)
+    st.map("Sheet.TNotebook.Tab", foreground=[("selected", STRONG), ("active", FG)], expand=[("selected", (0, 0, 0, 0))],
+           background=[("selected", BG)])
+    # lista de poderes: linhas de 40 px
+    st.configure("Powers.Treeview", background=PANEL, fieldbackground=PANEL, rowheight=px(40), font=UI)
+    st.map("Powers.Treeview", background=[("selected", SEL)], foreground=[("selected", SEL_FG)])
     st.map("Closable.TNotebook.Tab", foreground=[("selected", STRONG), ("active", FG)],
            expand=[("selected", (0, 0, 0, 0))], background=[("selected", BG)])
 
@@ -734,7 +764,9 @@ class ToolButton(ctk.CTkFrame):
     def __init__(self, parent, text="", icon=None, command=None, kbd=None, kind="normal", icon_color=None,
                  bg=PANEL, font=None, padx=9, pady=4):
         base = T(bg)
-        if kind == "primary":
+        if kind == "danger":
+            self._n, self._h, self._p, border, fg = base, C("ERR_BG"), C("ERR_BG"), C("ERR"), C("ERR_SOFT")
+        elif kind == "primary":
             self._n, self._h, self._p, border, fg = C("PRIMARY"), C("PRIMARY_HOVER"), C("PRIMARY_HOVER"), C("PRIMARY"), C("ON_PRIMARY")
         elif kind == "accent":
             self._n, self._h, self._p, border, fg = C("ACCENT"), C("ACCENT_HOVER"), C("ACCENT_PRESS"), C("ACCENT"), (WHITE, WHITE)

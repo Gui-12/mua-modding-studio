@@ -982,13 +982,16 @@ class App(th.ctk.CTk):
         self.otree.bind("<Delete>", lambda e: self._outline_action("delete"))
         self.otree.bind("<Control-c>", lambda e: self._outline_action("copy"))
         main.add(right, weight=0)
+        self._main_pw, self._right_pane, self._right_shown = main, right, True
+
         def place_sashes(tries=0):
             # espera a janela ter o tamanho de verdade; antes disso os painéis laterais abririam fechados
             w = main.winfo_width()
             if w < 700 and tries < 80:
                 return self.after(50, lambda: place_sashes(tries + 1))
             main.sashpos(0, th.px(365))
-            main.sashpos(1, max(w // 2, w - th.px(290)))
+            if len(main.panes()) > 2:
+                main.sashpos(1, max(w // 2, w - th.px(290)))
             if tries >= 0 and main.sashpos(0) < 100:  # o Tk ainda não aplicou: tenta de novo
                 self.after(100, lambda: place_sashes(-1 if tries > 70 else tries + 1))
 
@@ -1710,8 +1713,22 @@ class App(th.ctk.CTk):
         except tk.TclError:
             pass
 
+    def _show_outline(self, on: bool):
+        """'Estrutura do arquivo' só faz sentido com um arquivo no editor; na Ficha o espaço vai para o inspetor."""
+        if on == self._right_shown:
+            return
+        self._right_shown = on
+        pw = self._main_pw
+        if on:
+            pw.add(self._right_pane, weight=0)
+            self.after_idle(lambda: pw.sashpos(1, max(pw.winfo_width() // 2, pw.winfo_width() - th.px(290)))
+                            if len(pw.panes()) > 2 else None)
+        else:
+            pw.forget(self._right_pane)
+
     def _tab_changed(self):
         tab = self.current()
+        self._show_outline(tab is not None)
         if tab:
             self.show_tab_info(tab)
             parts = tab.proj.rel(tab.path).replace("\\", "/").split("/")
@@ -1734,7 +1751,11 @@ class App(th.ctk.CTk):
             self.otree.delete(*self.otree.get_children())
             self._prob_counts(0, 0)
             if isinstance(w, SheetTab):
-                self.set_ctx(actions.Ctx(char=w.char))
+                w.update_crumb()
+                if w.sel_talent:
+                    w._select()  # volta o poder selecionado da ficha para a toolbar
+                else:
+                    self.set_ctx(actions.Ctx(char=w.char))
 
     def _tab_at(self, e):
         try:
@@ -2386,56 +2407,183 @@ def level_text(talent: xmlb.Node) -> str:
 
 
 class SheetTab(ttk.Frame):
-    """Ficha do personagem em cartões: herostat, skins, poderes (clicáveis) e outros talentos. Somente leitura."""
+    """Ficha do personagem (o "hub"): cabeçalho + abas Visão geral, Poderes (lista + inspetor), Skins e HUDs,
+    Animações, Sons, Arquivos e Verificar. Só leitura: cada botão chama a função que já existia."""
 
-    def __init__(self, app: "App", char: pj.Character):
+    TABS = (("overview", "Visão geral"), ("powers", "Poderes"), ("skins", "Skins e HUDs"), ("anims", "Animações"),
+            ("sounds", "Sons"), ("files", "Arquivos"), ("check", "Verificar"))
+
+    def __init__(self, app: "App", char: pj.Character, tab: str = "powers"):
         super().__init__(app.tabs)
         self.app, self.char = app, char
-        self.sf = th.ScrollFrame(self, bg=BG)
-        self.sf.pack(fill="both", expand=True)
+        self.rows: list[list] = []        # [talento, nome, tipo, nível] na ordem da lista (= ordem de liberação)
+        self.saved_order: list[str] = []
+        self.sel_talent = ""
+        self.head = tk.Frame(self, bg=BG)
+        self.head.pack(fill="x")
+        self.nb = ttk.Notebook(self, style="Sheet.TNotebook")
+        self.nb.pack(fill="both", expand=True)
+        self.pages: dict[str, tk.Frame] = {}
+        for key, label in self.TABS:
+            f = tk.Frame(self.nb, bg=BG)
+            self.nb.add(f, text=label)
+            self.pages[key] = f
+        self.nb.bind("<<NotebookTabChanged>>", lambda e: self._tab_shown())
+        self._overview_built = False
         self.fill()
+        self.nb.select(self.pages.get(tab, self.pages["powers"]))
 
     @staticmethod
     def _wrap(card: tk.Frame, *labels, pad=28):
         card.bind("<Configure>", lambda e: [l.configure(wraplength=max(120, e.width - pad)) for l in labels], add="+")
 
-    def fill(self):
-        c, proj, app = self.char, self.char.proj, self.app
-        page = self.sf.inner
-        for w in page.winfo_children():
-            w.destroy()
-        box = tk.Frame(page, bg=BG)
-        box.pack(fill="both", expand=True, padx=28, pady=22)
-        s = c.stats
+    def current_tab(self) -> str:
+        try:
+            w = self.nametowidget(self.nb.select())
+        except (tk.TclError, KeyError):
+            return "powers"
+        return next((k for k, f in self.pages.items() if f is w), "powers")
 
-        # cabeçalho
-        top = tk.Frame(box, bg=BG)
-        top.pack(fill="x")
-        btns = tk.Frame(top, bg=BG)
+    def _tab_shown(self):
+        if self.current_tab() == "overview" and not self._overview_built:
+            self._overview_built = True
+            self._build_overview(self.pages["overview"])
+        self.update_crumb()
+
+    def update_crumb(self):
+        if self.app.tabs.select() != str(self):
+            return
+        label = dict(self.TABS)[self.current_tab()]
+        parts = [label]
+        if self.current_tab() == "powers" and self.sel_talent:
+            row = next((r for r in self.rows if r[0] == self.sel_talent), None)
+            if row:
+                parts.append(row[1] or row[0])
+        self.app.header.set_path(parts, self.char.display)
+
+    # ---------------------------------------------------------------- montagem
+    def fill(self):
+        c = self.char
+        self.troot = None
+        if c.talents_path:
+            try:
+                self.troot = c.proj.load(c.talents_path)
+            except Exception:
+                pass
+        self.tal = {x.get("name", "").lower(): x for x in self.troot.children if x.name == "talent"} if self.troot else {}
+        self._build_header()
+        # a Visão geral só é montada quando aparece: montada escondida, a grade de cartões entra em laço de redimensionamento
+        self._overview_built = False
+        self._clear(self.pages["overview"])
+        if self.current_tab() == "overview":
+            self.after_idle(self._tab_shown)
+        self._build_powers(self.pages["powers"])
+        P = self.app
+        self._launcher(self.pages["skins"], "Skins e HUDs",
+                       "Trajes com a skin em 3D, o HUD no cartão e a tela de loading. Daqui você renomeia, troca skin ou HUD, "
+                       "adiciona traje e troca os ícones dos poderes.",
+                       [("Abrir Skins e HUDs", lambda: P.galeria("open_skins", c), True),
+                        ("Ícones dos poderes...", lambda: P.galeria("open_icons", c), False)])
+        self._launcher(self.pages["anims"], "Animações",
+                       "Conjuntos de animação deste personagem, com prévia no corpo dele e mixagem com outro personagem.",
+                       [("Abrir o Mixer neste personagem", lambda: P.anim_mixer(c), True),
+                        ("Testar golpes...", lambda: P.galeria("test_move", c), False)])
+        self._launcher(self.pages["sounds"], "Sons",
+                       "Banco de som .zsm/.zss do personagem: ouvir, trocar, importar e exportar sons.",
+                       [("Abrir o banco de som", lambda: P.audio_editor(c), True)])
+        self._launcher(self.pages["check"], "Ainda não verificado",
+                       "A verificação procura arquivos faltando e referências quebradas (skins, efeitos, animações, sons). "
+                       "Rode antes de compilar ou distribuir.",
+                       [("Verificar agora", lambda: P.galeria("check_character", c), True)])
+        self._build_files(self.pages["files"])
+        self.update_crumb()
+
+    def _clear(self, w):
+        for k in w.winfo_children():
+            k.destroy()
+
+    def _build_header(self):
+        c, app = self.char, self.app
+        h = self.head
+        self._clear(h)
+        row = tk.Frame(h, bg=BG)
+        row.pack(fill="x", padx=th.px(24), pady=(th.px(16), th.px(10)))
+        initials = "".join(w[0] for w in c.display.split() if w[:1].isalnum())[:2].upper() or c.name[:2].upper()
+        th.ctk.CTkLabel(row, text=initials, width=48, height=48, corner_radius=12, font=th.cfont((th.UI_B[0], 15, "bold")),
+                        fg_color=th.T(th.mix(BG, th.char_color(c.name), .35)), text_color=th.C("STRONG"),
+                        bg_color=th.T(BG)).pack(side="left")
+        btns = tk.Frame(row, bg=BG)  # botões antes do nome: em janela estreita o nome encolhe, os botões não
         btns.pack(side="right", anchor="n")
-        left = tk.Frame(top, bg=BG)
-        left.pack(side="left", fill="x", expand=True)
-        r = tk.Frame(left, bg=BG)
-        r.pack(anchor="w")
+        info = tk.Frame(row, bg=BG)
+        info.pack(side="left", fill="x", expand=True, padx=(th.px(14), 0))
+        tk.Label(info, text=c.display, font=(th.H1[0], 16, "bold"), bg=BG, fg=th.STRONG, anchor="w").pack(fill="x")
+        line = tk.Frame(info, bg=BG)
+        line.pack(fill="x", pady=(th.px(3), 0))
         st_color, st_text, st_kind = app.char_status(c)
-        tk.Label(r, image=th.status_img(st_kind, 20, 13), bg=BG).pack(side="left")
-        tk.Label(r, text=c.display, font=th.H1, bg=BG, fg=th.STRONG).pack(side="left", padx=(6, 12))
-        th.chip(r, c.name, "red", font=th.MONO_S, padx=9, pady=2).pack(side="left")
-        tk.Label(r, text=st_text, font=th.UI_XS, bg=BG, fg=st_color).pack(side="left", padx=10)
-        if proj is not app.proj:
-            th.chip(r, proj.label, "dim", font=th.UI_XS, padx=8, pady=2).pack(side="left", padx=6)
-        meta = tk.Frame(left, bg=BG)
-        meta.pack(anchor="w", pady=(8, 0))
+        tk.Label(line, text=c.name, font=th.MONO_S, bg=BG, fg=DIM).pack(side="left")
+        tk.Label(line, text="  ·  ", font=th.UI_S, bg=BG, fg=th.FAINT).pack(side="left")
+        tk.Label(line, image=th.status_img(st_kind), text=st_text, compound="left", font=th.UI_S, bg=BG, fg=DIM,
+                 padx=th.px(2)).pack(side="left")
+        tk.Label(line, text=f"  ·  {len(c.skins)} skin(s)", font=th.UI_S, bg=BG, fg=DIM).pack(side="left")
+        if c.proj is not app.proj:
+            th.chip(line, c.proj.label, "dim", font=th.UI_XS, padx=8, pady=1).pack(side="left", padx=th.px(8))
+        gm = th.ToolButton(btns, "Gerenciar  ▾", "settings", None, bg=BG)
+        gm.command = lambda: self._manage_menu(gm)
+        gm.pack(side="right")
+        th.ToolButton(btns, "Recarregar", None, self.fill, kind="ghost", bg=BG).pack(side="right", padx=th.px(6))
+
+    def _manage_menu(self, btn):
+        app, ctx = self.app, actions.Ctx(char=self.char)
+        m = tk.Menu(self, tearoff=0)
+        for aid in ("mg.clone", "mg.export", "mg.check", "mg.renumber"):
+            a = actions.REGISTRY[aid]
+            m.add_command(label=a.text(ctx), command=lambda a=a: a.run(app, ctx))
+        d = actions.REGISTRY["char.delete_created"]
+        if d.when(app, ctx):
+            m.add_separator()
+            m.add_command(label=d.text(ctx), command=lambda: d.run(app, ctx), foreground=th.ERR_SOFT)
+        m.tk_popup(btn.winfo_rootx(), btn.winfo_rooty() + btn.winfo_height() + 2)
+
+    def _launcher(self, page, title, desc, buttons):
+        """Estado vazio da aba: o que aparece aqui + um botão que abre a janela já existente neste personagem."""
+        self._clear(page)
+        box = th.card(page, bg=PANEL, border=th.CTRL_BORDER)
+        box.pack(anchor="nw", padx=24, pady=20)
+        tk.Label(box, text=title, font=th.H3, bg=PANEL, fg=th.STRONG, anchor="w").pack(fill="x", padx=th.px(20), pady=(th.px(18), 0))
+        d = tk.Label(box, text=desc, font=th.UI, bg=PANEL, fg=DIM, anchor="w", justify="left", wraplength=th.px(560))
+        d.pack(fill="x", padx=th.px(20), pady=(th.px(6), th.px(12)))
+        row = tk.Frame(box, bg=PANEL)
+        row.pack(fill="x", padx=th.px(20), pady=(0, th.px(18)))
+        for text, fn, main in buttons:
+            th.ToolButton(row, text, None, fn, kind="accent" if main else "normal", bg=PANEL).pack(side="left", padx=(0, th.px(8)))
+
+    # ---------------------------------------------------------------- Visão geral
+    def _build_overview(self, page):
+        c, proj, app = self.char, self.char.proj, self.app
+        self._clear(page)
+        sf = th.ScrollFrame(page, bg=BG)
+        sf.pack(fill="both", expand=True)
+        box = tk.Frame(sf.inner, bg=BG)
+        box.pack(fill="both", expand=True, padx=24, pady=(8, 20))
+        s = c.stats
+        meta = tk.Frame(box, bg=BG)
+        meta.pack(fill="x", pady=(th.px(6), 0))
         for i, (lab, val) in enumerate((("powerstyle", c.powerstyle), ("animações", c.anims), ("banco de som", c.sounddir))):
             if i:
                 tk.Label(meta, text="|", font=th.MONO_S, bg=BG, fg=th.FAINT).pack(side="left", padx=8)
             tk.Label(meta, text=lab + ":", font=th.MONO_S, bg=BG, fg=DIM).pack(side="left")
             tk.Label(meta, text=val or "-", font=th.MONO_S, bg=BG, fg=FG).pack(side="left", padx=(5, 0))
-        th.ToolButton(btns, "Copiar poder deste herói", "copy", lambda: app.copy_power(c), kind="accent", bg=BG).pack(side="right")
-        th.ToolButton(btns, "Recarregar", None, self.fill, bg=BG).pack(side="right", padx=8)
-        th.hline(box, pady=(18, 0))
+        quick = tk.Frame(box, bg=BG)
+        quick.pack(fill="x", pady=(th.px(12), 0))
+        hs = getattr(proj, "snippets", {}).get(c.name.lower()) or proj.herostat_path
+        if hs:
+            th.ToolButton(quick, "Editar no herostat", None,
+                          lambda: app.open_file(hs, r"^\s*name\s*=\s*" + re.escape(c.name) + r"\s*;"), bg=BG).pack(side="left")
+        th.ToolButton(quick, "Trocar número interno...", None, lambda: app.renumber_character(c), bg=BG).pack(
+            side="left", padx=(th.px(8), 0))
+        th.ToolButton(quick, "Copiar poder deste herói...", "copy", lambda: app.copy_power(c), bg=BG).pack(
+            side="left", padx=(th.px(8), 0))
 
-        # atributos
         th.section_title(box, "Atributos base (herostat)")
         g = th.CardGrid(box, minw=128)
         g.pack(fill="x")
@@ -2453,7 +2601,6 @@ class SheetTab(ttk.Frame):
             self._wrap(cd, vl, pad=22)
             g.add(cd)
 
-        # skins
         th.section_title(box, f"Skins registradas ({len(c.skins)})")
         if c.skins:
             g = th.CardGrid(box, minw=190)
@@ -2469,72 +2616,13 @@ class SheetTab(ttk.Frame):
         else:
             tk.Label(box, text="Nenhuma skin no herostat.", font=th.UI_S, bg=BG, fg=DIM, anchor="w").pack(fill="x")
 
-        troot = None
-        if c.talents_path:
-            try:
-                troot = proj.load(c.talents_path)
-            except Exception:
-                pass
-        tal = {x.get("name", "").lower(): x for x in troot.children if x.name == "talent"} if troot else {}
-        info_moves: dict[str, list] = {}
-        if c.powerstyle_path:
-            try:
-                for m in proj.load(c.powerstyle_path).children:
-                    if m.name == "FightMove":
-                        tt = c.talent_for_move(m)
-                        if tt is not None:
-                            info_moves.setdefault(tt.get("name", "").lower(), []).append(m)
-            except Exception:
-                pass
-
-        # poderes (cartões clicáveis: abrem o powerstyle no move)
-        powers = [x for x in tal.values() if x.get("power")]
-        th.section_title(box, f"Poderes do personagem ({len(powers)})  ·  clique para abrir no powerstyle")
-        g = th.CardGrid(box, minw=380, gap=10)
-        g.pack(fill="x")
-        for x in powers:
-            tn, mv = x.get("name", ""), x.get("power", "")
-            cd = th.card(g, command=lambda mv=mv: app.open_file(c.powerstyle_path, r"^\s*name\s*=\s*" + re.escape(mv) + r"\s*;"))
-            hd = tk.Frame(cd, bg=PANEL)
-            hd.pack(fill="x", padx=14, pady=(12, 0))
-            tk.Label(hd, text=x.get("descname") or tn, font=th.H3, bg=PANEL, fg=th.SYN_KEY).pack(side="left")
-            if x.get("descshort"):
-                th.chip(hd, x.get("descshort"), "purple", font=th.UI_XS, padx=7, pady=1).pack(side="right")
-            tk.Label(cd, text=f"{tn}  →  {mv}", font=th.MONO_S, bg=PANEL, fg=th.SYN_NUM, anchor="w").pack(fill="x", padx=14, pady=(2, 0))
-            d = tk.Label(cd, text=x.get("description", "(sem descrição)"), font=th.UI_S, bg=PANEL, fg=FG,
-                         justify="left", anchor="w")
-            d.pack(fill="x", padx=14, pady=(8, 0))
-            labels = [d]
-            lt = level_text(x)
-            if lt:
-                ll = tk.Label(cd, text=lt, font=th.UI_XS, bg=PANEL, fg=DIM, justify="left", anchor="w")
-                ll.pack(fill="x", padx=14, pady=(6, 0))
-                labels.append(ll)
-            mvs = info_moves.get(tn.lower(), [])
-            tk.Frame(cd, bg=LINE, height=1).pack(fill="x", padx=14, pady=(10, 0))
-            ml = tk.Label(cd, text=("moves: " + ",  ".join(f"{m.get('name')} ({m.get('animenum', '-')})" for m in mvs))
-                          if mvs else "nenhum FightMove encontrado no powerstyle",
-                          font=th.MONO_XS, bg=PANEL, fg=DIM, justify="left", anchor="w")
-            ml.pack(fill="x", padx=14, pady=(6, 0))
-            labels.append(ml)
-            try:
-                pfx = ops.power_effects(c, tn)
-            except Exception:
-                pfx = []
-            el = tk.Label(cd, text=("efeitos: " + ",  ".join(r.split("/")[-1] for r in pfx)) if pfx else "efeitos: nenhum",
-                          font=th.MONO_XS, bg=PANEL, fg=th.SYN_PATH if pfx else DIM, justify="left", anchor="w")
-            el.pack(fill="x", padx=14, pady=(4, 12))
-            labels.append(el)
-            self._wrap(cd, *labels)
-            g.add(cd)
-
-        # talentos do herostat
-        hs = [(x.get("name", ""), x.get("level", "")) for x in s.children if x.name == "talent"]
-        th.section_title(box, f"Talentos iniciais no herostat ({len(hs)})")
-        if hs:
+        tal = self.tal
+        hsl = [(x.get("name", ""), x.get("level", "")) for x in s.children if x.name == "talent"]
+        th.section_title(box, f"Talentos iniciais no herostat ({len(hsl)})")
+        if hsl:
             lst = th.card(box)
             lst.pack(fill="x")
-            for i, (name, lv) in enumerate(hs):
+            for i, (name, lv) in enumerate(hsl):
                 if i:
                     tk.Frame(lst, bg=th.mix(PANEL, LINE, .6), height=1).pack(fill="x")
                 row = tk.Frame(lst, bg=PANEL)
@@ -2545,7 +2633,6 @@ class SheetTab(ttk.Frame):
                 tk.Label(row, text=d.get("descname", "") if d is not None else "(talento comum do jogo)", font=th.UI_S,
                          bg=PANEL, fg=FG if d is not None else DIM, anchor="w").pack(side="left", fill="x", expand=True)
 
-        # outros talentos
         others = [x for x in tal.values() if not x.get("power")]
         th.section_title(box, f"Outros talentos: passivos, roupas, etc. ({len(others)})")
         g = th.CardGrid(box, minw=280)
@@ -2568,7 +2655,211 @@ class SheetTab(ttk.Frame):
             self._wrap(cd, *labels, pad=24)
             g.add(cd)
         tk.Frame(box, bg=BG, height=20).pack(fill="x")
-        self.sf.top()
+
+    # ---------------------------------------------------------------- Poderes + inspetor
+    def _build_powers(self, page):
+        c, app = self.char, self.app
+        self._clear(page)
+        right = tk.Frame(page, bg=PANEL, width=th.px(330))
+        right.pack(side="right", fill="y")
+        right.pack_propagate(False)
+        tk.Frame(page, bg=LINE, width=1).pack(side="right", fill="y")
+        self.insp = th.ScrollFrame(right, bg=PANEL)
+        self.insp.pack(fill="both", expand=True)
+        left = tk.Frame(page, bg=BG)
+        left.pack(side="left", fill="both", expand=True, padx=th.px(20), pady=th.px(12))
+        top = tk.Frame(left, bg=BG)
+        top.pack(fill="x", pady=(0, th.px(10)))
+        th.ToolButton(top, "+ Receber poder", None, lambda: app.copy_power(None, None, c), bg=BG).pack(side="right")
+        th.ToolButton(top, "Níveis e tiers...", None, lambda: app.organize_powers(c), bg=BG).pack(side="right", padx=th.px(8))
+        hint = tk.Label(top, text="A ordem da lista é a ordem de liberação.", font=th.UI_S, bg=BG, fg=DIM, anchor="w")
+        hint.pack(side="left", fill="x", expand=True)
+        th.tooltip(hint, "Use ↑ ↓ no inspetor ou Alt+↑ / Alt+↓ na lista; depois 'Aplicar ordem...'.")
+        fr = tk.Frame(left, bg=BG)
+        fr.pack(fill="both", expand=True)
+        tv = ttk.Treeview(fr, columns=("pos", "name", "type", "tm"), show="", selectmode="browse", style="Powers.Treeview")
+        sb = ttk.Scrollbar(fr, orient="vertical", command=tv.yview)
+        tv.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        tv.pack(side="left", fill="both", expand=True)
+        tv.column("pos", width=th.px(44), stretch=False, anchor="center")
+        tv.column("name", width=th.px(200), stretch=True)
+        tv.column("type", width=th.px(90), stretch=False)
+        tv.column("tm", width=th.px(220), stretch=True)
+        tv.tag_configure("moved", foreground=th.WARN_SOFT)
+        th.enable_hover(tv)
+        th.tree_tooltips(tv)
+        self.ptv = tv
+        tv.bind("<<TreeviewSelect>>", lambda e: self._select(), add="+")
+        tv.bind("<Double-1>", lambda e: (self._power_action("pw.open_ps"), "break")[1])
+        tv.bind("<Return>", lambda e: (self._power_action("pw.explain"), "break")[1])
+        tv.bind("<Delete>", lambda e: (self._power_action("pw.remove"), "break")[1])
+        tv.bind("<Alt-Up>", lambda e: (self.move(-1), "break")[1])
+        tv.bind("<Alt-Down>", lambda e: (self.move(1), "break")[1])
+        self.moves = {tn.lower(): mv for tn, dn, mv in c.powers()}
+        try:
+            self.rows = [[n, d, k, lv] for n, d, k, lv in ops.power_talents(c)]
+        except Exception:
+            self.rows = []
+        self.saved_order = [r[0] for r in self.rows]
+        if not self.rows:
+            tk.Label(left, text="Este personagem não tem poderes no arquivo de talentos.", font=th.UI, bg=BG, fg=DIM).pack(anchor="w")
+        self._fill_list(select=self.sel_talent or (self.rows[0][0] if self.rows else ""))
+
+    KIND_LABEL = {"power": "Poder", "boost": "Boost", "xtreme": "Xtreme"}
+
+    def _fill_list(self, select: str = ""):
+        tv = self.ptv
+        tv.delete(*tv.get_children())
+        for i, (tn, dn, kind, lv) in enumerate(self.rows):
+            moved = i < len(self.saved_order) and self.saved_order[i] != tn
+            tv.insert("", "end", iid=tn, values=(i + 1, dn or tn, self.KIND_LABEL.get(kind, kind),
+                                                 f"{tn} → {self.moves.get(tn.lower(), '-')}"),
+                      tags=("moved",) if moved else ())
+        if select and tv.exists(select):
+            tv.selection_set(select)
+            tv.focus(select)
+            tv.see(select)
+        else:
+            self._inspect(None)
+
+    def _select(self):
+        sel = self.ptv.selection()
+        tn = sel[0] if sel else ""
+        self.sel_talent = tn
+        row = next((r for r in self.rows if r[0] == tn), None)
+        if row:
+            self.app.set_ctx(actions.Ctx(char=self.char, talent=tn, power=row[1] or tn, move=self.moves.get(tn.lower(), "")))
+        self._inspect(row)
+        self.update_crumb()
+
+    def _power_action(self, aid: str):
+        if not self.sel_talent:
+            return
+        row = next((r for r in self.rows if r[0] == self.sel_talent), None)
+        if row:
+            ctx = actions.Ctx(char=self.char, talent=row[0], power=row[1] or row[0], move=self.moves.get(row[0].lower(), ""))
+            actions.REGISTRY[aid].run(self.app, ctx)
+
+    def order_changed(self) -> bool:
+        return [r[0] for r in self.rows] != self.saved_order
+
+    def move(self, d: int):
+        i = next((k for k, r in enumerate(self.rows) if r[0] == self.sel_talent), None)
+        if i is None or not 0 <= i + d < len(self.rows):
+            return
+        self.rows[i], self.rows[i + d] = self.rows[i + d], self.rows[i]
+        self._fill_list(select=self.sel_talent)
+        self.ptv.focus_set()
+
+    def apply_order(self):
+        """Grava a nova ordem pelo mesmo fluxo de 'Organizar níveis e tiers' (prévia, opções e confirmação)."""
+        dlg = self.app.organize_powers(self.char)
+        if not isinstance(dlg, tk.Toplevel):
+            return
+        pos = {r[0]: i for i, r in enumerate(self.rows)}
+        dlg.rows.sort(key=lambda r: pos.get(r[0], len(pos)))
+        dlg.fill(0)
+        dlg.preview()
+        dlg.bind("<Destroy>", lambda e: e.widget is dlg and self.after(150, self.fill), add="+")
+
+    def _inspect(self, row):
+        inner = self.insp.inner
+        self._clear(inner)
+        box = tk.Frame(inner, bg=PANEL)
+        box.pack(fill="both", expand=True, padx=th.px(18), pady=th.px(16))
+        tk.Label(box, text="INSPETOR", font=th.UI_SB, bg=PANEL, fg=DIM, anchor="w").pack(fill="x")
+        if row is None:
+            tk.Label(box, text="Selecione um poder na lista para ver os detalhes e as ações dele.", font=th.UI_S,
+                     bg=PANEL, fg=DIM, anchor="w", justify="left", wraplength=th.px(280)).pack(fill="x", pady=(th.px(8), 0))
+            return
+        tn, dn, kind, lv = row
+        mv = self.moves.get(tn.lower(), "-")
+        x = self.tal.get(tn.lower())
+        tk.Label(box, text=dn or tn, font=(th.H3[0], 14, "bold"), bg=PANEL, fg=th.STRONG, anchor="w", justify="left",
+                 wraplength=th.px(290)).pack(fill="x", pady=(th.px(4), 0))
+        tk.Label(box, text=f"{tn} → {mv}  ·  {self.KIND_LABEL.get(kind, kind)}", font=th.MONO_XS, bg=PANEL, fg=DIM,
+                 anchor="w").pack(fill="x", pady=(th.px(2), th.px(8)))
+        if x is not None and x.get("description"):
+            tk.Label(box, text=x.get("description"), font=th.UI_S, bg=PANEL, fg=FG, anchor="w", justify="left",
+                     wraplength=th.px(290)).pack(fill="x")
+        lt = level_text(x) if x is not None else ""
+        if lt:
+            tk.Label(box, text=lt, font=th.UI_XS, bg=PANEL, fg=DIM, anchor="w", justify="left",
+                     wraplength=th.px(290)).pack(fill="x", pady=(th.px(6), 0))
+        # liberação (ordem)
+        i = next(k for k, r in enumerate(self.rows) if r[0] == tn)
+        lib = th.card(box, bg=BG, border=LINE)
+        lib.pack(fill="x", pady=(th.px(12), 0))
+        lr = tk.Frame(lib, bg=BG)
+        lr.pack(fill="x", padx=th.px(10), pady=th.px(8))
+        tk.Label(lr, text=f"Liberação: {i + 1}º de {len(self.rows)}", font=th.UI_S, bg=BG, fg=FG).pack(side="left")
+        dn_b = th.Button(lr, text="↓", command=lambda: self.move(1))
+        dn_b.pack(side="right")
+        up_b = th.Button(lr, text="↑", command=lambda: self.move(-1))
+        up_b.pack(side="right", padx=th.px(6))
+        th.tooltip(up_b, "Mover para cima (Alt+↑)")
+        th.tooltip(dn_b, "Mover para baixo (Alt+↓)")
+        if i == 0:
+            up_b.state(["disabled"])
+        if i == len(self.rows) - 1:
+            dn_b.state(["disabled"])
+        if self.order_changed():
+            tk.Label(box, text="Ordem alterada, ainda não gravada.", font=th.UI_XS, bg=PANEL, fg=th.WARN_SOFT, anchor="w").pack(
+                fill="x", pady=(th.px(6), 0))
+            th.ToolButton(box, "Aplicar ordem...", None, self.apply_order, kind="accent", bg=PANEL).pack(fill="x", pady=(th.px(4), 0))
+        # ajuste fino
+        tk.Frame(box, bg=LINE, height=1).pack(fill="x", pady=(th.px(14), th.px(10)))
+        tk.Label(box, text="Ajuste fino (% do original)", font=th.UI_SB, bg=PANEL, fg=DIM, anchor="w").pack(fill="x")
+        tk.Label(box, text="Por enquanto disponível só no Criador de personagem.", font=th.UI_XS, bg=PANEL, fg=DIM,
+                 anchor="w", justify="left", wraplength=th.px(290)).pack(fill="x", pady=(th.px(2), 0))
+        # ações
+        tk.Frame(box, bg=LINE, height=1).pack(fill="x", pady=(th.px(12), th.px(10)))
+        for aid, label in (("pw.test", "Testar golpe"), ("pw.copy", "Copiar para outro personagem..."),
+                           ("pw.to_npc", "Converter para NPC..."), ("pw.open_ps", "Abrir no powerstyle"),
+                           ("pw.explain", "Explicar  (F1)")):
+            th.ToolButton(box, label, None, lambda aid=aid: self._power_action(aid), bg=PANEL).pack(fill="x", pady=(0, th.px(6)))
+        tk.Frame(box, bg=LINE, height=1).pack(fill="x", pady=(th.px(8), th.px(10)))
+        th.ToolButton(box, "Remover poder (talento + moves)...", None, lambda: self._power_action("pw.remove"),
+                      kind="danger", bg=PANEL).pack(fill="x")
+
+    # ---------------------------------------------------------------- Arquivos
+    def _build_files(self, page):
+        c, app, proj = self.char, self.app, self.char.proj
+        self._clear(page)
+        sf = th.ScrollFrame(page, bg=BG)
+        sf.pack(fill="both", expand=True)
+        box = tk.Frame(sf.inner, bg=BG)
+        box.pack(fill="both", expand=True, padx=24, pady=(12, 20))
+        tk.Label(box, text="Herostat, talentos, powerstyle, entidades e pacotes. Cada um abre numa aba do editor.",
+                 font=th.UI_S, bg=BG, fg=DIM, anchor="w").pack(fill="x", pady=(0, th.px(10)))
+        hs = getattr(proj, "snippets", {}).get(c.name.lower()) or proj.herostat_path
+        items = []
+        if hs:
+            items.append(("Herostat", hs, r"^\s*name\s*=\s*" + re.escape(c.name) + r"\s*;"))
+        items.append(("Talentos", c.talents_path, None))
+        items.append(("Powerstyle", c.powerstyle_path, None))
+        items += [("Entidades", p, None) for p in c.entity_paths]
+        items += [("Pacote", p, None) for p in c.packages]
+        lst = th.card(box)
+        lst.pack(fill="x")
+        for i, (label, p, rx) in enumerate(items):
+            if i:
+                tk.Frame(lst, bg=th.mix(PANEL, LINE, .6), height=1).pack(fill="x")
+            row = tk.Frame(lst, bg=PANEL)
+            row.pack(fill="x", padx=12, pady=4)
+            tk.Label(row, text=label, font=th.UI_S, bg=PANEL, fg=FG, width=12, anchor="w").pack(side="left")
+            tk.Label(row, text=proj.rel(p) if p else "não encontrado", font=th.MONO_XS, bg=PANEL,
+                     fg=DIM if p else th.ERR_SOFT, anchor="w").pack(side="left", fill="x", expand=True)
+            if p:
+                th.ToolButton(row, "Abrir", None, lambda p=p, rx=rx: app.open_file(p, rx), kind="ghost", bg=PANEL,
+                              pady=1).pack(side="right")
+        q = tk.Frame(box, bg=BG)
+        q.pack(fill="x", pady=(th.px(12), 0))
+        th.ToolButton(q, "Efeitos e models...", "package", lambda: app.copy_resources(c), bg=BG).pack(side="left")
+        th.ToolButton(q, "Mostrar a pasta do personagem", "folder",
+                      lambda: os.startfile(os.path.dirname(c.powerstyle_path or c.talents_path or proj.root)), bg=BG).pack(
+            side="left", padx=(th.px(8), 0))
 
 
 class ExplainDialog(tk.Toplevel):
