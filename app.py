@@ -19,6 +19,7 @@ import anims  # noqa: E402
 import ops  # noqa: E402
 import extras  # noqa: E402
 import audio_ui  # noqa: E402
+import actions  # noqa: E402
 
 import theme as th  # noqa: E402
 from theme import BG, PANEL, FG, DIM, ACCENT, SEL, LINE, SURFACE  # noqa: E402
@@ -120,7 +121,7 @@ class EditorTab(ttk.Frame):
         t.bind("<Return>", self._newline)
         # o campo de texto do Tk já usa Ctrl+K/O/T/F/W para outras coisas: os atalhos da IDE têm prioridade
         for seq, fn in (("<Control-s>", app.save_current), ("<Control-S>", app.save_all), ("<Control-o>", app.open_dialog),
-                        ("<Control-t>", app.copy_power), ("<Control-k>", self.edit_color), ("<Control-K>", app.colors_dialog),
+                        ("<Control-t>", app.copy_power_ctx), ("<Control-k>", self.edit_color), ("<Control-K>", app.colors_dialog),
                         ("<Control-f>", self.show_find), ("<Control-h>", lambda: self.show_find(replace=True)),
                         ("<F12>", self.goto_definition), ("<F1>", self.explain), ("<Control-P>", app.open_palette),
                         ("<Control-w>", lambda: self.after_idle(lambda: app.close_tab(self))),
@@ -228,6 +229,7 @@ class EditorTab(ttk.Frame):
         ln, col = self.text.index("insert").split(".")
         self.app.set_cursor_status(int(ln), int(col) + 1)
         self.draw_gutter()
+        self.app.editor_ctx_later(self)
 
     def refresh(self):
         self._job = None
@@ -417,13 +419,15 @@ class EditorTab(ttk.Frame):
         m = tk.Menu(self, tearoff=0)
         marked = self.selected_nodes()
         if marked:
+            sub = tk.Menu(m, tearoff=0)
             moves = [n.get("name") for n in marked if n.name == "FightMove" and n.get("name")]
             if self.char and moves and len(moves) == len(marked):
-                m.add_command(label=f"Copiar os {len(moves)} FightMoves marcados para outro personagem...",
-                              command=lambda: app.copy_power(self.char, None, None, moves[0], moves[1:]))
-            m.add_command(label=f"Copiar os {len(marked)} blocos marcados", command=self.copy_blocks_text)
-            m.add_command(label=f"Excluir os {len(marked)} blocos marcados...", command=lambda: self.delete_nodes(marked))
-            m.add_command(label="Desmarcar todos", command=self.clear_blocks)
+                sub.add_command(label=f"Copiar os {len(moves)} FightMoves marcados para outro personagem...",
+                                command=lambda: app.copy_power(self.char, None, None, moves[0], moves[1:]))
+            sub.add_command(label=f"Copiar os {len(marked)} blocos marcados", command=self.copy_blocks_text)
+            sub.add_command(label=f"Excluir os {len(marked)} blocos marcados...", command=lambda: self.delete_nodes(marked))
+            sub.add_command(label="Desmarcar todos", command=self.clear_blocks)
+            m.add_cascade(label=f"Blocos marcados ({len(marked)})", menu=sub)
             m.add_separator()
         if b is not None and not marked:
             nm = b.get("name")
@@ -434,19 +438,19 @@ class EditorTab(ttk.Frame):
         if b is not None and self.char and b.name in ("FightMove", "talent"):
             talent = b if b.name == "talent" else self.char.talent_for_move(b)
             if talent is not None:
-                m.add_command(label=f"Explicar poder:  {talent.get('descname') or talent.get('name')}", accelerator="F1", command=self.explain)
-                m.add_command(label="Copiar este poder para outro personagem...",
-                              command=lambda: app.copy_power(self.char, talent.get("name")))
-                m.add_command(label="Remover este poder (talento + moves)...",
-                              command=lambda: extras.remove_power(app, self.char, talent.get("name")))
+                ctx = actions.Ctx(char=self.char, talent=talent.get("name", ""), power=talent.get("descname", ""),
+                                  move=b.get("name", "") if b.name == "FightMove" else talent.get("power", ""))
+                sub = tk.Menu(m, tearoff=0)
+                actions.build_context_menu(app, sub, "power", ctx, bold_font=th.UI_B, danger_fg=th.ERR_SOFT)
+                m.add_cascade(label=f"Poder: {talent.get('descname') or talent.get('name')}", menu=sub)
             if b.name == "FightMove":
-                m.add_command(label=f"Executar o FightMove '{b.get('name')}' (ambiente de teste)...",
-                              command=lambda: app.galeria("test_move", self.char, b.get("name")))
-                m.add_command(label=f"Copiar só o FightMove '{b.get('name')}' para outro personagem...",
-                              command=lambda: app.copy_power(self.char, None, None, b.get("name")))
+                fm = tk.Menu(m, tearoff=0)
+                fm.add_command(label="Executar o FightMove (ambiente de teste)...",
+                               command=lambda: app.galeria("test_move", self.char, b.get("name")))
+                fm.add_command(label="Copiar só este FightMove para outro personagem...",
+                               command=lambda: app.copy_power(self.char, None, None, b.get("name")))
+                m.add_cascade(label=f"FightMove '{b.get('name')}'", menu=fm)
             m.add_separator()
-        if self.char:
-            m.add_command(label=f"Ficha de {self.char.display}", command=lambda: app.open_sheet(self.char))
         m.add_command(label="Ir para a definição", accelerator="F12", command=self.goto_definition)
         m.add_command(label="Editar cor da linha", accelerator="Ctrl+K", command=self.edit_color)
         m.add_command(label="Localizar", accelerator="Ctrl+F", command=self.show_find)
@@ -773,64 +777,32 @@ class App(th.ctk.CTk):
     # ---- montagem -----------------------------------------------------------------
     def _build(self):
         find = lambda: self.current() and self.current().show_find()  # noqa: E731
-        m = tk.Menu(self, tearoff=0)
-        m.add_command(label="Abrir arquivo...", accelerator="Ctrl+O", command=self.open_dialog)
-        m.add_command(label="Salvar e compilar", accelerator="Ctrl+S", command=self.save_current)
-        m.add_command(label="Salvar todos", accelerator="Ctrl+Shift+S", command=self.save_all)
-        m.add_command(label="Recarregar do disco", command=self.reload_current)
-        m.add_separator()
-        m.add_command(label="Carregar pasta de outro jogo...", command=self.add_game)
-        m.add_command(label="Adicionar personagem avulso (pasta)...", command=self.add_loose)
-        m.add_command(label="Fechar aba", accelerator="Ctrl+W", command=self.close_current)
-        m.add_separator()
-        m.add_command(label="Sair", command=self.quit_app)
-        m_file = m
-        m = tk.Menu(self, tearoff=0)
-        m.add_command(label="Localizar", accelerator="Ctrl+F", command=find)
-        m.add_command(label="Ir para a definição", accelerator="F12 / Ctrl+clique", command=self.goto_def)
-        m.add_command(label="Editar cor da linha", accelerator="Ctrl+K", command=self.edit_color)
-        m.add_command(label="Cores do arquivo...", accelerator="Ctrl+Shift+K", command=self.colors_dialog)
-        m_edit = m
-        m = tk.Menu(self, tearoff=0)
-        m.add_command(label="Copiar poder para outro personagem...", accelerator="Ctrl+T", command=self.copy_power)
-        m.add_command(label="Converter poder de herói para NPC...", command=self.npc_power)
-        m.add_command(label="Organizar poderes (níveis e tiers)...", command=self.organize_powers)
-        m.add_command(label="Mixer de animações...", command=self.anim_mixer)
-        m.add_command(label="Editor de áudio...", command=self.audio_editor)
-        m.add_command(label="Copiar efeitos e models...", command=self.copy_resources)
-        m.add_command(label="Criar personagem do zero (assistente)...", command=self.character_creator)
-        m.add_command(label="Trocar NPC do mapa (montar lutas)...", command=self.npc_spawner)
-        m.add_command(label="Clonar personagem / criar novo mod...", command=self.clone_character)
-        m.add_command(label="Compilar personagem (salvar numa pasta)...", command=self.export_character)
-        m.add_command(label="Editar herostat do jogo", command=self.open_herostat)
-        m.add_separator()
-        m.add_command(label="Skins e HUDs do personagem (ver, trocar, renomear)...", command=lambda: self.galeria("open_skins", self._galeria_char()))
-        m.add_command(label="Roster visual (organizar lugares do menu)...", command=lambda: self.galeria("open_roster"))
-        m.add_command(label="Palco do menu (prévia 3D dos lugares)...", command=lambda: self.galeria("open_stage"))
-        m.add_command(label="Instalar personagem (pasta ou ZIP)...", command=lambda: self.galeria("install_character"))
-        m.add_command(label="Visualizador de IGB (skin, HUD, mannequin)...", command=lambda: self.galeria("view_igb"))
-        m.add_command(label="Testar golpe (executar FightMove com efeitos)...", command=lambda: self.galeria("test_move", self._galeria_char()))
-        m.add_separator()
-        m.add_command(label="Abrir pasta de backups", command=self.open_backups)
-        m.add_command(label="Reler o herostat", command=self.reload_project)
-        m_tools = m
-        m = tk.Menu(self, tearoff=0)
+        actions.register_defaults()
+        self.sel_ctx = actions.Ctx()
+        # menus do cabeçalho: Arquivo, Editar, Ver (Tema, Idioma), Ferramentas (até a barra de atividades), Ajuda
         self.lang_var = tk.StringVar(value=i18n.current())
-        for code, name in i18n.LANGS:
-            m.add_radiobutton(label=name, value=code, variable=self.lang_var, command=lambda c=code: self.set_language(c))
-        m_lang = m
-        m = tk.Menu(self, tearoff=0)
         self.theme_var = tk.StringVar(value=th.MODE)
-        for code, name in th.MODES:
-            m.add_radiobutton(label=name, value=code, variable=self.theme_var, command=lambda c=code: self.set_theme(c))
-        m_theme = m
+        menus = []
+        for name in ("Arquivo", "Editar", "Ver", "Ferramentas", "Ajuda"):
+            m = tk.Menu(self, tearoff=0)
+            if name == "Ver":
+                mt = tk.Menu(m, tearoff=0)
+                for code, label in th.MODES:
+                    mt.add_radiobutton(label=label, value=code, variable=self.theme_var, command=lambda c=code: self.set_theme(c))
+                m.add_cascade(label="Tema", menu=mt)
+                ml = tk.Menu(m, tearoff=0)
+                for code, label in i18n.LANGS:
+                    ml.add_radiobutton(label=label, value=code, variable=self.lang_var, command=lambda c=code: self.set_language(c))
+                m.add_cascade(label="Idioma", menu=ml)
+            actions.fill_header_menu(self, m, name)
+            menus.append((name, m))
+        self.header_menus = menus
 
         # cabeçalho escuro no lugar da barra de menus do Windows (que não aceita cores)
-        self.header_menus = [("Arquivo", m_file), ("Editar", m_edit), ("Ferramentas", m_tools), ("Idioma", m_lang),
-                             ("Tema", m_theme)]
         self.header = th.Header(self, self.header_menus, on_backup=self.open_backups)
         self.header.pack(fill="x")
 
+        # toolbar: fixo à esquerda (Salvar), contextual no meio (só com um poder selecionado), busca à direita
         bar = tk.Frame(self, bg=PANEL)
         bar.pack(fill="x")
         tb = th.Toolbar(bar, bg=PANEL)
@@ -840,35 +812,20 @@ class App(th.ctk.CTk):
         tb.add(TB(tb, "Salvar e compilar", "bolt", self.save_current, kbd="Ctrl+S", kind="accent"),
                "Salvar e compilar", self.save_current, gap=0)
         tb.separator()
-        tb.add(TB(tb, "Copiar poder...", "swap", self.copy_power, kbd="Ctrl+T", icon_color=ACCENT),
-               "Copiar poder...", self.copy_power)
-        tb.add(TB(tb, "Cores do arquivo", "palette", self.colors_dialog, icon_color=th.PINK),
-               "Cores do arquivo", self.colors_dialog)
-        tb.add(TB(tb, "Ficha do personagem", "card", self.open_sheet, icon_color=th.AMBER),
-               "Ficha do personagem", self.open_sheet)
-        tb.add(TB(tb, "Explicar poder", "bulb", self.explain, kbd="F1", icon_color=th.PURPLE),
-               "Explicar poder", self.explain, gap=0)
-        tb.separator()
-        mm = tk.Menu(self, tearoff=0)
-        mm.add_command(label="Herostat (heróis do jogo)", command=self.open_herostat)
-        mm.add_command(label="NPCStat (NPCs e vilões)", command=self.open_npcstat)
-        mm.add_separator()
-        mm.add_command(label="Converter poder de herói para NPC...", command=self.npc_power)
-        mm.add_command(label="Trocar NPC do mapa (montar lutas)...", command=self.npc_spawner)
-        mm.add_separator()
-        mm.add_command(label="Roster visual (organizar lugares do menu)...", command=lambda: self.galeria("open_roster"))
-        mm.add_command(label="Palco do menu (prévia 3D dos lugares)...", command=lambda: self.galeria("open_stage"))
-        mm.add_command(label="Instalar personagem (pasta ou ZIP)...", command=lambda: self.galeria("install_character"))
-        self.stat_menu = mm
-        hb = TB(tb, "Herostat / NPCStat  \u25be", "sliders", None, icon_color=th.SYN_KEY)
-        hb.command = lambda: mm.tk_popup(hb.winfo_rootx(), hb.winfo_rooty() + hb.winfo_height() + 2)
-        tb.add(hb, "Herostat / NPCStat", menu=mm)
-        tb.add(TB(tb, "Mixer de animações", "film", self.anim_mixer, icon_color=th.OK), "Mixer de animações", self.anim_mixer)
-        tb.add(TB(tb, "Editor de áudio", "list", self.audio_editor, icon_color=th.PINK), "Editor de áudio", self.audio_editor)
-        tb.add(TB(tb, "Efeitos e models", "package", self.copy_resources, icon_color=th.SYN_PATH),
-               "Efeitos e models", self.copy_resources, gap=0)
-        tb.add_right(TB(tb, "Comandos", "search", self.open_palette, kbd="Ctrl+Shift+P", icon_color=ACCENT))
-        tb.add_right(TB(tb, "Localizar", None, find, kbd="Ctrl+F"))
+        grp = tk.Frame(tb, bg=PANEL)
+        self.ctx_label = tk.Label(grp, text="", font=th.UI_S, bg=PANEL, fg=FG)
+        self.ctx_label.pack(side="left", padx=(0, th.px(8)))
+        self.ctx_menu = tk.Menu(self, tearoff=0)
+        for text, icon, fn, kbd, color in (("Copiar para...", "swap", self.copy_power_ctx, "Ctrl+T", ACCENT),
+                                           ("Explicar", "bulb", self.explain_ctx, "F1", th.PURPLE),
+                                           ("Testar golpe", "film", self.test_ctx, None, th.OK)):
+            TB(grp, text, icon, fn, kbd=kbd, icon_color=color).pack(side="left", padx=(0, th.px(6)))
+            self.ctx_menu.add_command(label=text, accelerator=kbd or "", command=fn)
+        tb.add(grp, "Poder selecionado", menu=self.ctx_menu, gap=0)
+        tb.set_shown(grp, False)
+        self.ctx_group = grp
+        tb.add_right(TB(tb, "Buscar ação, personagem ou arquivo...", "search", self.open_palette, kbd="Ctrl+Shift+P",
+                        icon_color=DIM))
         th.hline(bar)
 
         self.status_var = tk.StringVar()
@@ -923,6 +880,7 @@ class App(th.ctk.CTk):
             t.bind("<Double-1>", lambda e: self._activate(e.widget))
             t.bind("<Return>", lambda e: self._activate(e.widget))
             t.bind("<Button-3>", self._char_menu)
+            t.bind("<<TreeviewSelect>>", lambda e: self._tree_selected(e.widget), add="+")
             self.trees[key] = t
             self.tree_frames[key] = cf
             self._acts[t] = {}
@@ -1007,9 +965,9 @@ class App(th.ctk.CTk):
         self.after(50, place_sashes)
 
         for seq, fn in (("<Control-s>", self.save_current), ("<Control-S>", self.save_all), ("<Control-o>", self.open_dialog),
-                        ("<Control-w>", self.close_current), ("<Control-t>", self.copy_power), ("<F12>", self.goto_def),
+                        ("<Control-w>", self.close_current), ("<Control-t>", self.copy_power_ctx), ("<F12>", self.goto_def),
                         ("<Control-k>", self.edit_color), ("<Control-K>", self.colors_dialog),
-                        ("<F1>", self.explain), ("<Control-P>", self.open_palette),
+                        ("<F1>", self.explain_ctx), ("<Control-P>", self.open_palette),
                         ("<Control-f>", find),
                         ("<Control-h>", lambda: self.current() and self.current().show_find(replace=True))):
             self.bind(seq, lambda e, f=fn: (f(), "break")[1])
@@ -1478,72 +1436,106 @@ class App(th.ctk.CTk):
         act = self.actions.get(iid)
         if not act:
             return
+        ctx, scope = self._ctx_for_item(tree, iid, act)
+        if scope is None:
+            return
+        if scope in ("char", "npc", "power"):
+            self.set_ctx(ctx)
         m = tk.Menu(self, tearoff=0)
-        if act[0] == "power":
-            _, c, tn, mv = act
-            m.add_command(label="Explicar poder", command=lambda: self.explain_talent(c, tn))
-            m.add_command(label="Copiar este poder para...", command=lambda: self.copy_power(c, tn))
-            m.add_command(label="Abrir no powerstyle", command=lambda: self._activate(tree))
-            m.add_command(label="Abrir o talento", command=lambda: self.open_talent(tn, c))
-            m.add_command(label="Converter este poder para um NPC...", command=lambda: self.npc_power(c, tn))
-            m.add_separator()
-            m.add_command(label="Remover este poder (talento + moves)...", command=lambda: extras.remove_power(self, c, tn))
-        elif act[0] in ("char", "npcstat") and act[1].is_npc:
-            c = act[1]
-            m.add_command(label="Editar no NPCStat", command=lambda: self.open_npcstat(c.name))
-            m.add_command(label="Skins e HUDs (ver skin e HUD, trocar)...", command=lambda: self.galeria("open_skins", c))
-            m.add_command(label="Verificar arquivos do personagem...", command=lambda: self.galeria("check_character", c))
-            m.add_command(label="Testar golpes (executar com efeitos)...", command=lambda: self.galeria("test_move", c))
-            m.add_command(label="Usar em mapas / onde aparece...", command=lambda: self.npc_spawner(c.name, where=True))
-            m.add_command(label="Abrir o powerstyle", command=lambda: self.open_file(c.powerstyle_path) if c.powerstyle_path else None)
-            m.add_command(label="Converter poder de herói para este NPC...", command=lambda: self.npc_power_to(c))
-            m.add_command(label="Mixer de animações...", command=lambda: self.anim_mixer(c))
-            m.add_command(label="Editor de áudio...", command=lambda: self.audio_editor(c))
-            m.add_command(label="Copiar efeitos e models...", command=lambda: self.copy_resources(c))
-            m.add_separator()
-            m.add_command(label="Compilar NPC (salvar numa pasta)...", command=lambda: extras.export_character(self, c))
-        elif act[0] == "char":
-            m.add_command(label="Ficha do personagem", command=lambda: self.open_sheet(act[1]))
-            m.add_command(label="Skins e HUDs (ver skin e HUD, trocar, renomear)...", command=lambda: self.galeria("open_skins", act[1]))
-            m.add_command(label="Verificar arquivos do personagem...", command=lambda: self.galeria("check_character", act[1]))
-            m.add_command(label="Ícones dos poderes (ver e trocar)...", command=lambda: self.galeria("open_icons", act[1]))
-            m.add_command(label="Testar golpes (executar com efeitos)...", command=lambda: self.galeria("test_move", act[1]))
-            m.add_command(label="Copiar um poder ou move deste personagem...", command=lambda: self.copy_power(act[1]))
-            m.add_command(label="Receber um poder de outro personagem...", command=lambda: self.copy_power(None, None, act[1]))
-            m.add_separator()
-            m.add_command(label="Organizar poderes (níveis e tiers)...", command=lambda: self.organize_powers(act[1]))
-            m.add_command(label="Mixer de animações...", command=lambda: self.anim_mixer(act[1]))
-            m.add_command(label="Editor de áudio...", command=lambda: self.audio_editor(act[1]))
-            m.add_command(label="Copiar efeitos e models...", command=lambda: self.copy_resources(act[1]))
-            m.add_command(label="Clonar este personagem / criar novo mod...", command=lambda: self.clone_character(act[1]))
-            m.add_command(label="Compilar personagem (salvar numa pasta)...", command=lambda: self.export_character(act[1]))
-            m.add_command(label="Trocar número interno (ex.: 100 -> 211)...", command=lambda: self.renumber_character(act[1]))
-            if act[1].proj.kind == "criado":
-                m.add_separator()
-                m.add_command(label="Excluir este personagem criado...", command=lambda: extras.delete_created(self, act[1]))
-        elif act[0] == "proj":
-            p = act[1]
-            m.add_command(label="Recarregar esta pasta", command=lambda: (p._cache.clear(), p.reload_characters(), self._after_projects_changed(None)))
-            m.add_command(label="Mostrar na pasta", command=lambda: os.startfile(getattr(p, "folder", p.root)))
-            m.add_command(label="Remover da lista (não apaga nada do disco)", command=lambda: self.remove_project(p))
-        elif act[0] in ("open", "model") and (act[1] or len(act) > 3):
-            if act[1]:
-                if act[0] == "open":
-                    m.add_command(label="Abrir", command=lambda: self._activate(tree))
-                if act[1].lower().endswith(".igb"):
-                    m.add_command(label="Ver no visualizador de IGB", command=lambda: self.galeria("view_igb", act[1]))
-                    m.add_command(label="Editar texturas deste IGB...", command=lambda: self.galeria("edit_textures", act[1]))
-                m.add_command(label="Mostrar na pasta", command=lambda: os.startfile(os.path.dirname(act[1])))
-            if len(act) > 3:
-                kind, c, ref = act[3]
-                m.add_command(label=f"Copiar este {'efeito' if kind == 'fx' else 'model'} para outro personagem...",
-                              command=lambda: self.copy_resources(c, [ref]))
-            if len(act) > 3 and act[3][0] == "fx" and act[1]:
-                m.add_command(label="Renomear efeito (atualiza powerstyle e entidades)...", command=lambda: self.rename_effect(act[3][1], act[3][2]))
-                m.add_command(label="Recolorir (cores do arquivo)...", command=lambda: (self.open_file(act[1]), self.colors_dialog()))
-        else:
+        if not actions.build_context_menu(self, m, scope, ctx, bold_font=th.UI_B, danger_fg=th.ERR_SOFT):
             return
         m.tk_popup(e.x_root, e.y_root)
+
+    def _ctx_for_item(self, tree, iid, act) -> tuple:
+        """Contexto (personagem, poder, arquivo...) e escopo do item da lista em que se clicou."""
+        if act[0] == "power":
+            _, c, tn, mv = act
+            return actions.Ctx(char=c, talent=tn, power=tree.item(iid, "text"), move=mv), "power"
+        if act[0] in ("char", "npcstat", "sheet"):
+            c = act[1]
+            return actions.Ctx(char=c), ("npc" if c.is_npc else "char")
+        if act[0] == "proj":
+            return actions.Ctx(proj=act[1]), "proj"
+        if act[0] in ("open", "model") and (act[1] or len(act) > 3):
+            res = act[3] if len(act) > 3 else ()
+            return actions.Ctx(path=act[1] or "", kind=act[0], res=res, char=res[1] if res else None), "file"
+        return actions.Ctx(), None
+
+    def _tree_selected(self, tree):
+        """Seleção na lista alimenta o contexto: poder selecionado mostra o grupo 'Poder' na toolbar."""
+        iid = tree.focus()
+        act = self._acts.get(tree, {}).get(iid)
+        if act and act[0] == "power":
+            ctx, _ = self._ctx_for_item(tree, iid, act)
+            return self.set_ctx(ctx)
+        acts = self._acts.get(tree, {})
+        while iid:
+            a = acts.get(iid)
+            if a and a[0] in ("char", "npcstat", "sheet"):
+                return self.set_ctx(actions.Ctx(char=a[1]))
+            iid = tree.parent(iid)
+
+    # ---- contexto atual (o que a toolbar e a paleta usam) ----------------------------------------
+    def current_ctx(self) -> actions.Ctx:
+        return self.sel_ctx
+
+    def set_ctx(self, ctx: actions.Ctx):
+        self.sel_ctx = ctx
+        on = bool(ctx.char is not None and ctx.talent)
+        if on:
+            self.ctx_label.configure(text=f"Poder: {ctx.power or ctx.talent}")
+        self.toolbar.set_shown(self.ctx_group, on)
+
+    def editor_ctx_later(self, tab):
+        if getattr(self, "_ctx_job", None):
+            self.after_cancel(self._ctx_job)
+        self._ctx_job = self.after(200, lambda: self._editor_ctx(tab))
+
+    def _editor_ctx(self, tab):
+        self._ctx_job = None
+        if self.current() is not tab or not tab.char:
+            return
+        b = tab.block_at_cursor()
+        talent = None
+        if b is not None and b.name in ("FightMove", "talent"):
+            talent = b if b.name == "talent" else tab.char.talent_for_move(b)
+        if talent is None:
+            return self.set_ctx(actions.Ctx(char=tab.char))
+        self.set_ctx(actions.Ctx(char=tab.char, talent=talent.get("name", ""), power=talent.get("descname", ""),
+                                 move=b.get("name", "") if b.name == "FightMove" else talent.get("power", "")))
+
+    def copy_power_ctx(self):
+        c = self.sel_ctx
+        if c.char is not None and c.talent:
+            return self.copy_power(c.char, c.talent)
+        return self.copy_power()
+
+    def explain_ctx(self):
+        c = self.sel_ctx
+        if c.char is not None and c.talent and not self.current():
+            return self.explain_talent(c.char, c.talent)
+        return self.explain()
+
+    def test_ctx(self):
+        c = self.sel_ctx
+        return self.galeria("test_move", c.char or self.selected_char(), c.move or None)
+
+    def open_power(self, c, tn, mv):
+        """Abre o powerstyle no FightMove do poder (o mesmo que o duplo clique num poder da lista)."""
+        if c.powerstyle_path:
+            tab = self.open_file(c.powerstyle_path)
+            if tab and not tab.goto_regex(r"^\s*name\s*=\s*" + re.escape(mv) + r"\s*;"):
+                tab.goto_regex(re.escape(tn))
+
+    def reload_folder(self, p):
+        p._cache.clear()
+        p.reload_characters()
+        self._after_projects_changed(None)
+
+    def show_welcome(self):
+        if str(self.welcome) not in self.tabs.tabs():
+            self.tabs.insert(0, self.welcome, text="Início", image=th.dot(ACCENT, 14, 7), compound="left")
+        self.tabs.select(self.welcome)
 
     # ---- arvore de arquivos -------------------------------------------------------------------
     def _dir_open(self, _e):
@@ -1638,6 +1630,7 @@ class App(th.ctk.CTk):
             self.statusbar.ftype.configure(text="XMLB binário (little-endian)" if tab.compilable else "Texto solto")
             ln, col = tab.text.index("insert").split(".")
             self.set_cursor_status(int(ln), int(col) + 1)
+            self.editor_ctx_later(tab)
         else:
             sel = self.tabs.select()
             w = self.nametowidget(sel) if sel else None
@@ -1650,6 +1643,8 @@ class App(th.ctk.CTk):
             self.ptree.delete(*self.ptree.get_children())
             self.otree.delete(*self.otree.get_children())
             self._prob_counts(0, 0)
+            if isinstance(w, SheetTab):
+                self.set_ctx(actions.Ctx(char=w.char))
 
     def _tab_at(self, e):
         try:
@@ -1877,14 +1872,8 @@ class App(th.ctk.CTk):
 
     # ---- paleta de comandos ----------------------------------------------------------------------
     def palette_items(self) -> list[tuple[str, str, object]]:
-        items = []
-        for label, menu in self.header_menus:
-            items += th.menu_commands(menu, label)
-        items += th.menu_commands(self.stat_menu, "Herostat / NPCStat")
-        items += [("Ferramentas \u203a Editor de áudio", "", self.audio_editor),
-                  ("Ferramentas \u203a Efeitos e models", "", self.copy_resources),
-                  ("Ficha do personagem atual", "", self.open_sheet),
-                  ("Explicar poder", "F1", self.explain)]
+        """Ações do registro (actions.py) + o que é dinâmico: abas abertas, fichas e powerstyles."""
+        items = actions.palette_items(self, self.current_ctx())
         for t in self.tabs.tabs():
             text = self.tabs.tab(t, "text")
             items.append((f"Ir para a aba: {text}", "aba aberta", lambda t=t: self.tabs.select(t)))

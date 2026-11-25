@@ -709,6 +709,13 @@ class Toolbar(tk.Frame):
         self.right.append(widget)
         return widget
 
+    def set_shown(self, widget, on: bool):
+        """Mostra/esconde um item (grupo contextual): escondido não aparece nem no 'Mais'."""
+        for it in self.items:
+            if it["w"] is widget and it.get("off", False) == on:
+                it["off"] = not on
+                self.after_idle(self.relayout)
+
     def relayout(self):
         try:
             width = self.winfo_width()
@@ -723,10 +730,11 @@ class Toolbar(tk.Frame):
         self.more.pack_forget()
         used = sum(w.winfo_reqwidth() + px(6) for w in self.right)
         more_w = self.more.winfo_reqwidth() + px(8)
-        total = sum(it["w"].winfo_reqwidth() + px(it["gap"]) for it in self.items)
+        items = [it for it in self.items if not it.get("off")]
+        total = sum(it["w"].winfo_reqwidth() + px(it["gap"]) for it in items)
         avail = width - used - (0 if total + used <= width else more_w)
         shown, x = [], 0
-        for it in self.items:
+        for it in items:
             need = it["w"].winfo_reqwidth() + px(it["gap"])
             if x + need > avail:
                 break
@@ -734,7 +742,7 @@ class Toolbar(tk.Frame):
             x += need
         while shown and shown[-1].get("sep"):
             shown.pop()
-        self._hidden = [it for it in self.items if it not in shown and not it.get("sep")]
+        self._hidden = [it for it in items if it not in shown and not it.get("sep")]
         for it in shown:
             it["w"].pack(side="left", padx=(0, px(it["gap"])))
         for w in reversed(self.right):
