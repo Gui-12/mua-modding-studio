@@ -772,7 +772,7 @@ class App(th.ctk.CTk):
         self._build()
         self.fill_characters()
         self.protocol("WM_DELETE_WINDOW", self.quit_app)
-        self.status(f"Projeto: {self.proj.root}   |   {len(self.proj.characters)} personagens no herostat")
+        self.status("")
 
     # ---- montagem -----------------------------------------------------------------
     def _build(self):
@@ -946,14 +946,19 @@ class App(th.ctk.CTk):
         ph.pack(fill="x")
         prow = tk.Frame(ph, bg=ph["bg"])
         prow.pack(fill="x", padx=10, pady=5)
+        self.prob_toggle = th.IconButton(prow, "right", lambda: self.set_problems_open(not self._prob_open), bg=ph["bg"])
+        self.prob_toggle.pack(side="left", padx=(0, 4))
+        th.tooltip(self.prob_toggle, "Mostrar ou esconder a lista de problemas")
         tk.Label(prow, text=th.glyph("error"), font=th.ICON_S, bg=ph["bg"], fg=th.ERR_SOFT).pack(side="left", padx=(0, 6))
         tk.Label(prow, text="Problemas no arquivo", font=th.UI_SB, bg=ph["bg"], fg=FG).pack(side="left", padx=(0, 10))
         self.err_chip = th.chip(prow, "0 erros", "err")
         self.err_chip.pack(side="left", padx=(0, 6))
         self.warn_chip = th.chip(prow, "0 avisos", "warn")
         self.warn_chip.pack(side="left")
-        tk.Label(prow, text="Clique em um item para ir até a linha", font=th.UI_XS, bg=ph["bg"], fg=DIM).pack(side="right")
+        self.prob_hint = tk.Label(prow, text="", font=th.UI_XS, bg=ph["bg"], fg=DIM)
+        self.prob_hint.pack(side="right")
         self.prob_title = prow
+        self._prob_head, self._prob_open, self._center_pw = ph, True, center
         th.hline(pf)
         self.ptree = self._tree(pf, columns=("ln", "tipo", "msg"), show="", height=6)
         self.ptree.column("ln", width=th.px(74), stretch=False, anchor="e")
@@ -964,6 +969,7 @@ class App(th.ctk.CTk):
         self.ptree.bind("<<TreeviewSelect>>", self._prob_select)
         center.add(pf, weight=1)
         main.add(center, weight=1)
+        center.bind("<Configure>", lambda e: (not self._prob_open) and self.after_idle(self._collapse_sash), add="+")
 
         # direita
         right = tk.Frame(main, bg=PANEL)
@@ -996,6 +1002,8 @@ class App(th.ctk.CTk):
                 self.after(100, lambda: place_sashes(-1 if tries > 70 else tries + 1))
 
         self.after(50, place_sashes)
+        self.after(120, lambda: self.set_problems_open(False))  # recolhido por padrão
+        self.after(150, lambda: self._prob_counts(0, 0))
 
         for seq, fn in (("<Control-s>", self.save_current), ("<Control-S>", self.save_all), ("<Control-o>", self.open_dialog),
                         ("<Control-w>", self.close_current), ("<Control-t>", self.copy_power_ctx), ("<F12>", self.goto_def),
@@ -1270,8 +1278,24 @@ class App(th.ctk.CTk):
                 t.insert("", "end", text="(nada carregado: use o botão acima)", tags=("dim",))
         self.fill_npcs()
         self.fill_all()
+        self._empty_lists()
         if self.origin:
             self._origin_labels()
+        if hasattr(self, "statusbar"):
+            self.statusbar.set_project(f"Projeto: {self.proj.root}   |   {len(self.proj.characters)} personagens no herostat")
+
+    def _empty_lists(self):
+        """Estado vazio de cada origem: diz por que está vazia e o que fazer."""
+        q = self.filter_var.get().strip()
+        msgs = {"created": "Nada criado ainda: use 'Clonar personagem / novo mod...' acima ou Criar \u203a Criar personagem do zero."}
+        for key, t in self.trees.items():
+            if t.get_children():
+                continue
+            if q:
+                t.insert("", "end", text=f"Nenhum personagem com \u201c{q}\u201d nesta origem. Limpe a busca ou escolha outra origem.",
+                         tags=("dim",))
+            elif key in msgs:
+                t.insert("", "end", text=msgs[key], tags=("dim",))
 
     def fill_all(self):
         """Origem 'Todos': uma lista só com heróis do jogo, NPCs, criados, outro jogo e avulsos."""
@@ -1712,6 +1736,11 @@ class App(th.ctk.CTk):
             self.tabs.tab(tab, text=("● " if tab.modified else "") + os.path.basename(tab.path))
         except tk.TclError:
             pass
+        self.update_dirty_count()
+
+    def update_dirty_count(self):
+        if hasattr(self, "statusbar"):
+            self.statusbar.set_dirty(sum(1 for t in self.editors() if t.modified))
 
     def _show_outline(self, on: bool):
         """'Estrutura do arquivo' só faz sentido com um arquivo no editor; na Ficha o espaço vai para o inspetor."""
@@ -1767,8 +1796,9 @@ class App(th.ctk.CTk):
         if isinstance(w, EditorTab):
             return self.close_tab(w)
         if isinstance(w, (extras.HerostatTab, extras.NpcstatTab)) and w.dirty:
-            r = messagebox.askyesnocancel("Fechar", "Salvar as alterações desta lista antes de fechar?", parent=self)
-            if r is None or (r and not w.save()):
+            r = th.ask_unsaved(self, "Esta lista tem alterações que ainda não foram salvas. O que fazer antes de fechar?",
+                               save_label="Salvar")
+            if r == "cancel" or (r == "save" and not w.save()):
                 return False
         if w is not None:
             self.tabs.forget(w)
@@ -1818,7 +1848,32 @@ class App(th.ctk.CTk):
         self._prob_counts(ne, len(tab.problems) - ne)
         self.fill_outline()
 
+    def set_problems_open(self, on: bool):
+        self._prob_open = on
+        body = self.ptree.master
+        if on:
+            body.pack(fill="both", expand=True)
+            h = self._center_pw.winfo_height()
+            if h > 200:
+                self._center_pw.sashpos(0, max(h // 2, h - th.px(200)))
+        else:
+            body.pack_forget()
+            self.after_idle(self._collapse_sash)
+        self.prob_toggle.configure(text=th.glyph("down" if on else "right"))
+
+    def _collapse_sash(self):
+        try:
+            h = self._center_pw.winfo_height()
+            if h > 100:
+                self._center_pw.sashpos(0, h - self._prob_head.winfo_reqheight() - 2)
+        except tk.TclError:
+            pass
+
     def _prob_counts(self, ne: int, nw: int):
+        if ne and not self._prob_open:
+            self.set_problems_open(True)  # abre sozinho quando há erro
+        self.prob_hint.configure(text="Clique em um item para ir até a linha" if ne or nw else
+                                 "Nenhum problema. Erros de ';' e de chaves aparecem aqui enquanto você digita.")
         self.err_chip.configure(text=f"{ne} erro" + ("" if ne == 1 else "s"))
         self.warn_chip.configure(text=f"{nw} aviso" + ("" if nw == 1 else "s"))
         th.chip_recolor(self.err_chip, "err" if ne else "dim")
@@ -1829,7 +1884,10 @@ class App(th.ctk.CTk):
         o = self.otree
         o.delete(*o.get_children())
         tab = self.current()
-        if not tab or tab.tree is None:
+        if not tab:
+            return
+        if tab.tree is None:
+            o.insert("", "end", text="Sem blocos para listar (arquivo de texto ou com erro de sintaxe).", tags=("other",))
             return
         q = self.outline_filter.get().lower().strip()
         for n in tab.tree.children:
@@ -1847,6 +1905,8 @@ class App(th.ctk.CTk):
             kind = n.name if n.name in ("FightMove", "talent") else "other"
             color = {"FightMove": th.SYN_BLOCK, "talent": th.SYN_KEY}.get(kind, th.FAINT)
             o.insert("", "end", text=text, values=(n.line,), tags=(kind,), image=th.mark(color, 14, 6))
+        if q and not o.get_children():
+            o.insert("", "end", text=f"Nada com \u201c{q}\u201d neste arquivo.", tags=("other",))
 
     def _outline_menu(self, e):
         iid = self.otree.identify_row(e.y)
@@ -1931,11 +1991,13 @@ class App(th.ctk.CTk):
 
     def close_tab(self, tab: EditorTab) -> bool:
         if tab.modified:
-            r = messagebox.askyesnocancel("Fechar", f"Salvar e compilar {os.path.basename(tab.path)} antes de fechar?", parent=self)
-            if r is None or (r and not tab.save()):
+            r = th.ask_unsaved(self, f"{os.path.basename(tab.path)} tem alterações que ainda não foram compiladas. "
+                                     "O que fazer antes de fechar?")
+            if r == "cancel" or (r == "save" and not tab.save()):
                 return False
         self.tabs.forget(tab)
         tab.destroy()
+        self.update_dirty_count()
         return True
 
     def close_current(self):
@@ -1946,10 +2008,12 @@ class App(th.ctk.CTk):
     def quit_app(self):
         dirty = [t for t in self.editors() if t.modified]
         if dirty:
-            r = messagebox.askyesnocancel("Sair", f"{len(dirty)} arquivo(s) com alterações não salvas.\nSalvar e compilar antes de sair?", parent=self)
-            if r is None:
+            names = ", ".join(os.path.basename(t.path) for t in dirty[:6]) + ("..." if len(dirty) > 6 else "")
+            r = th.ask_unsaved(self, f"{len(dirty)} arquivo(s) com alterações não compiladas ({names}). "
+                                     "O que fazer antes de sair?")
+            if r == "cancel":
                 return
-            if r:
+            if r == "save":
                 for t in dirty:
                     if not t.save():
                         self.tabs.select(t)
@@ -2335,11 +2399,18 @@ class App(th.ctk.CTk):
 
     def galeria(self, fn: str, *a, **kw):
         """Módulo à parte (pasta galeria/): skins/HUDs, roster visual, instalar personagem e visualizador de IGB."""
+        self.configure(cursor="watch")
+        self.status("Abrindo a Galeria...")
+        self.update_idletasks()
         try:
             import galeria
             return getattr(galeria, fn)(self, *a, **kw)
         except Exception as e:
             messagebox.showerror("Galeria", f"Não consegui abrir o módulo galeria: {e}", parent=self)
+        finally:
+            self.configure(cursor="")
+            if self.status_var.get() == "Abrindo a Galeria...":
+                self.status("")
 
     def _galeria_char(self):
         """Personagem selecionado na lista (qualquer categoria) para abrir direto na Galeria."""
@@ -2370,10 +2441,31 @@ class App(th.ctk.CTk):
             iid = self.ctree.parent(iid)
         return None
 
+    def guard_switch(self, char: pj.Character) -> bool:
+        """Antes de ir para outro personagem: arquivos de outro personagem com alterações não compiladas?"""
+        dirty = [t for t in self.editors() if t.modified and t.char is not None and t.char.name.lower() != char.name.lower()]
+        if not dirty:
+            return True
+        names = ", ".join(os.path.basename(t.path) for t in dirty[:6]) + ("..." if len(dirty) > 6 else "")
+        r = th.ask_unsaved(self, f"{names} tem alterações que ainda não foram compiladas. O que fazer antes de abrir "
+                                 f"{char.display}?")
+        if r == "cancel":
+            return False
+        for t in dirty:
+            if r == "save" and not t.save():
+                self.tabs.select(t)
+                return False
+            if r == "discard":
+                t.load()  # volta ao que está no disco
+        self.update_dirty_count()
+        return True
+
     def open_sheet(self, char: pj.Character | None = None):
         char = char or self.selected_char()
         if not char:
             return self.status("Escolha um personagem na lista (ou abra um arquivo dele) para ver a ficha")
+        if not self.guard_switch(char):
+            return None
         for t in self.tabs.tabs():
             w = self.nametowidget(t)
             if isinstance(w, SheetTab) and w.char.name == char.name:

@@ -1471,6 +1471,48 @@ class Header(tk.Frame):
                                                                          padx=(5 if i == 0 else 0, 5 if last else 0))
 
 
+def ask_unsaved(parent, body: str, save_label: str = "Salvar e compilar", title: str = "Alterações não salvas") -> str:
+    """Pergunta o que fazer com alterações não salvas. Devolve "save", "discard" ou "cancel".
+
+    Salvar é o botão primário (verde); Enter salva, Esc cancela; fechar a janela = cancelar."""
+    res = {"v": "cancel"}
+    d = tk.Toplevel(parent)
+    d.withdraw()
+    d.title(title)
+    d.configure(bg=SURFACE)
+    d.transient(parent.winfo_toplevel())
+    d.resizable(False, False)
+    box = tk.Frame(d, bg=SURFACE)
+    box.pack(fill="both", expand=True, padx=px(22), pady=px(20))
+    tk.Label(box, text=title, font=(UI_B[0], 13, "bold"), bg=SURFACE, fg=STRONG, anchor="w").pack(fill="x")
+    tk.Label(box, text=body, font=UI, bg=SURFACE, fg=FG, anchor="w", justify="left", wraplength=px(440)).pack(
+        fill="x", pady=(px(10), px(16)))
+    row = tk.Frame(box, bg=SURFACE)
+    row.pack(fill="x")
+
+    def done(v):
+        res["v"] = v
+        d.destroy()
+
+    save = ToolButton(row, save_label, "play", lambda: done("save"), kind="primary", bg=SURFACE)
+    save.pack(side="right")
+    ToolButton(row, "Descartar", None, lambda: done("discard"), bg=SURFACE).pack(side="right", padx=px(8))
+    ToolButton(row, "Cancelar", None, lambda: done("cancel"), kind="ghost", bg=SURFACE).pack(side="right")
+    d.bind("<Escape>", lambda e: done("cancel"))
+    d.bind("<Return>", lambda e: done("save"))
+    d.protocol("WM_DELETE_WINDOW", lambda: done("cancel"))
+    d.update_idletasks()
+    top = parent.winfo_toplevel()
+    x = top.winfo_rootx() + (top.winfo_width() - d.winfo_reqwidth()) // 2
+    y = top.winfo_rooty() + (top.winfo_height() - d.winfo_reqheight()) // 3
+    d.geometry(f"+{max(0, x)}+{max(0, y)}")
+    d.deiconify()
+    d.grab_set()
+    d.focus_force()
+    d.wait_window()
+    return res["v"]
+
+
 class StatusBar(tk.Frame):
     def __init__(self, parent, textvariable: tk.StringVar, on_hint=None):
         super().__init__(parent, bg=CHROME)
@@ -1479,7 +1521,13 @@ class StatusBar(tk.Frame):
         row.pack(fill="x", padx=10, pady=2)
         self.dot = tk.Label(row, image=dot(OK, 12, 7), bg=CHROME)
         self.dot.pack(side="left")
-        tk.Label(row, textvariable=textvariable, font=UI_S, bg=CHROME, fg=FG, anchor="w").pack(side="left", padx=(4, 0))
+        # fixo: projeto e personagens; depois os arquivos não salvos; por último a mensagem da última ação
+        self.project = tk.Label(row, font=UI_S, bg=CHROME, fg=FG, anchor="w")
+        self.project.pack(side="left", padx=(4, 0))
+        self.dirty = tk.Label(row, font=UI_S, bg=CHROME, fg=WARN_SOFT, anchor="w")
+        self.dirty.pack(side="left")
+        self.msg = tk.Label(row, textvariable=textvariable, font=UI_S, bg=CHROME, fg=DIM, anchor="w")
+        self.msg.pack(side="left", padx=(px(12), 0))
         self.hint = tk.Label(row, text="F12: Ir para definição", font=MONO_XS, bg=CHROME, fg=ACCENT, cursor="hand2")
         self.hint.pack(side="right")
         if on_hint:
@@ -1491,6 +1539,12 @@ class StatusBar(tk.Frame):
 
     def set_kind(self, kind: str):
         self.dot.configure(image=dot({"ok": OK, "warn": WARN, "err": ERR}.get(kind, OK), 12, 7))
+
+    def set_project(self, text: str):
+        self.project.configure(text=text)
+
+    def set_dirty(self, n: int):
+        self.dirty.configure(text=(f"   |   {n} arquivo(s) não salvo(s)" if n else ""))
 
 
 class FindBar(tk.Frame):
