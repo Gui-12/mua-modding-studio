@@ -113,6 +113,42 @@ def _is_igb(app, ctx):
     return ctx.path.lower().endswith(".igb")
 
 
+def _pick_textures(app, ctx):
+    """Card 'Texturas de IGB': a função da Galeria precisa de um .igb; escolhe o arquivo e chama a mesma função."""
+    from tkinter import filedialog
+    start = os.path.join(app.proj.root, "actors")
+    p = filedialog.askopenfilename(parent=app, title="Escolha o .igb para editar as texturas",
+                                   initialdir=start if os.path.isdir(start) else app.proj.root,
+                                   filetypes=[("Modelos IGB", "*.igb"), ("Todos", "*.*")])
+    if p:
+        app.galeria("edit_textures", os.path.normpath(p))
+
+
+# cards das áreas da barra de atividades: (id da ação, título, descrição de 1 linha)
+AREA_CARDS = {
+    "game": [
+        ("game.herostat", "Herostat", "Heróis jogáveis: atributos, skins e lugar no menu."),
+        ("game.npcstat", "NPCStat", "NPCs e vilões: vida, dano, talentos e powerstyle."),
+        ("game.roster", "Roster visual", "Arrastar retratos para os lugares do menu; banco de reservas."),
+        ("game.stage", "Palco do menu (3D)", "Prévia 3D dos lugares do menu de seleção."),
+        ("game.spawner", "Trocar NPC do mapa", "Montar lutas: qual NPC cada spawner de mapa cria."),
+    ],
+    "assets": [
+        ("asset.igb", "Visualizador de IGB", "Skin, HUD, mannequin e acessórios em 3D, sem o Insight."),
+        ("asset.textures", "Texturas de IGB", "Escolha um .igb: exportar as texturas em PNG e carregar por cima, com backup."),
+        ("asset.fx", "Efeitos e models", "Copiar efeitos e models entre personagens."),
+        ("asset.skinpack", "Pacote de skins", "Trajes de uma pasta ou .zip: abre Skins e HUDs do personagem selecionado."),
+        ("edit.colors", "Cores do arquivo", "Trocar ou recolorir as cores do efeito ou powerstyle aberto no editor."),
+    ],
+    "create": [
+        ("create.wizard", "Criar personagem do zero", "Assistente em etapas: nome, skins, poderes e pacotes."),
+        ("create.clone", "Clonar / novo mod", "Parte de um personagem existente, com outro nome e número."),
+        ("create.install", "Instalar personagem", "De uma pasta ou de um .zip, com o herostat."),
+        ("create.export", "Compilar / exportar", "Salva o personagem selecionado pronto numa pasta."),
+    ],
+}
+
+
 def register_defaults():
     """Monta o registro (uma vez). A ordem de registro é a ordem nos menus."""
     if REGISTRY:
@@ -137,6 +173,9 @@ def register_defaults():
     # ---------------------------------------------------------------- Ver (Tema e Idioma são rádios montados pelo App)
     R(Action("view.backups", "Abrir pasta de backups", ("app",), lambda a, c: a.open_backups(), menu="Ver", sep=True))
     R(Action("view.reload_herostat", "Reler o herostat", ("app",), lambda a, c: a.reload_project(), menu="Ver"))
+    for n, (key, label) in enumerate((("chars", "Elenco"), ("game", "Jogo"), ("assets", "Assets"), ("create", "Criar"),
+                                      ("files", "Explorar"), ("settings", "Ajustes")), 1):
+        R(Action(f"view.area_{key}", label, ("app",), lambda a, c, k=key: a.set_area(k), f"Ctrl+{n}", menu="Ver/Áreas"))
     R(Action("view.theme_dark", "Tema escuro", ("app",), lambda a, c: a.set_theme("dark")))
     R(Action("view.theme_light", "Tema claro", ("app",), lambda a, c: a.set_theme("light")))
     # ---------------------------------------------------------------- Ajuda
@@ -144,21 +183,24 @@ def register_defaults():
              menu="Ajuda", palette=False))
     R(Action("help.start", "Início: primeiros passos e atalhos", ("app",), lambda a, c: a.show_welcome(), menu="Ajuda"))
     # ---------------------------------------------------------------- Jogo / Assets / Criar (vão para a barra de atividades na Fase 3)
-    R(Action("game.herostat", "Herostat (heróis do jogo)", ("app",), lambda a, c: a.open_herostat(), menu="Ferramentas/Jogo"))
-    R(Action("game.npcstat", "NPCStat (NPCs e vilões)", ("app",), lambda a, c: a.open_npcstat(), menu="Ferramentas/Jogo"))
-    R(Action("game.roster", "Roster visual (organizar lugares do menu)...", ("app",), _galeria("open_roster"), menu="Ferramentas/Jogo"))
-    R(Action("game.stage", "Palco do menu (prévia 3D dos lugares)...", ("app",), _galeria("open_stage"), menu="Ferramentas/Jogo"))
-    R(Action("game.spawner", "Trocar NPC do mapa (montar lutas)...", ("app",), lambda a, c: a.npc_spawner(), menu="Ferramentas/Jogo"))
-    R(Action("asset.igb", "Visualizador de IGB (skin, HUD, mannequin)...", ("app",), _galeria("view_igb"), menu="Ferramentas/Assets"))
-    R(Action("asset.fx", "Efeitos e models...", ("app",), lambda a, c: a.copy_resources(c.char), menu="Ferramentas/Assets"))
+    R(Action("game.herostat", "Herostat (heróis do jogo)", ("app",), lambda a, c: a.open_herostat(), menu="Jogo"))
+    R(Action("game.npcstat", "NPCStat (NPCs e vilões)", ("app",), lambda a, c: a.open_npcstat(), menu="Jogo"))
+    R(Action("game.roster", "Roster visual (organizar lugares do menu)...", ("app",), _galeria("open_roster"), menu="Jogo"))
+    R(Action("game.stage", "Palco do menu (prévia 3D dos lugares)...", ("app",), _galeria("open_stage"), menu="Jogo"))
+    R(Action("game.spawner", "Trocar NPC do mapa (montar lutas)...", ("app",), lambda a, c: a.npc_spawner(), menu="Jogo"))
+    R(Action("asset.igb", "Visualizador de IGB (skin, HUD, mannequin)...", ("app",), _galeria("view_igb"), menu="Assets"))
+    R(Action("asset.fx", "Efeitos e models...", ("app",), lambda a, c: a.copy_resources(c.char), menu="Assets"))
+    R(Action("asset.textures", "Texturas de IGB...", ("app",), _pick_textures, menu="Assets"))
+    R(Action("asset.skinpack", "Pacote de skins (em Skins e HUDs)...", ("app",),
+             lambda a, c: a.galeria("open_skins", c.char or a.selected_char()), menu="Assets"))
     R(Action("create.wizard", "Criar personagem do zero (assistente)...", ("app",), lambda a, c: a.character_creator(),
-             menu="Ferramentas/Criar"))
+             menu="Criar"))
     R(Action("create.clone", "Clonar personagem / criar novo mod...", ("app",), lambda a, c: a.clone_character(c.char),
-             menu="Ferramentas/Criar"))
+             menu="Criar"))
     R(Action("create.install", "Instalar personagem (pasta ou ZIP)...", ("app",), _galeria("install_character"),
-             menu="Ferramentas/Criar"))
+             menu="Criar"))
     R(Action("create.export", "Compilar personagem (salvar numa pasta)...", ("app",), lambda a, c: a.export_character(c.char),
-             menu="Ferramentas/Criar"))
+             menu="Criar"))
 
     # ================================================================ personagem (herói, criado, avulso, outro jogo) e NPC
     R(Action("char.sheet", "Abrir ficha", ("char",), lambda a, c: a.open_sheet(c.char), default=True))

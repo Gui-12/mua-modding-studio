@@ -783,7 +783,7 @@ class App(th.ctk.CTk):
         self.lang_var = tk.StringVar(value=i18n.current())
         self.theme_var = tk.StringVar(value=th.MODE)
         menus = []
-        for name in ("Arquivo", "Editar", "Ver", "Ferramentas", "Ajuda"):
+        for name in ("Arquivo", "Editar", "Ver", "Ajuda"):
             m = tk.Menu(self, tearoff=0)
             if name == "Ver":
                 mt = tk.Menu(m, tearoff=0)
@@ -833,17 +833,27 @@ class App(th.ctk.CTk):
         self.statusbar.pack(fill="x", side="bottom")
         self.cursor_lbl = self.statusbar.cursor
 
+        self.actbar = th.ActivityBar(self, self.set_area)
+        self.actbar.pack(side="left", fill="y")
+        for key, label, icon, tip in (("chars", "Elenco", "people", "Personagens"),
+                                      ("game", "Jogo", "game", "Jogo: herostat, roster e mapas"),
+                                      ("assets", "Assets", "picture", "Assets: IGB, texturas e efeitos"),
+                                      ("create", "Criar", "add", "Criar e distribuir"),
+                                      ("files", "Explorar", "folder", "Explorador de arquivos do projeto")):
+            self.actbar.add(key, label, icon, tip)
+        self.actbar.add("settings", "Ajustes", "settings", "Ajustes: tema, idioma, backups e Insight", bottom=True)
         main = ttk.Panedwindow(self, orient="horizontal")
         main.pack(fill="both", expand=True)
 
         # esquerda: Elenco (busca + Origem + uma lista) e Arquivos (vai para a área Explorar na fase 3)
         lf = tk.Frame(main, bg=PANEL)
-        left = ttk.Notebook(lf)
+        left = ttk.Notebook(lf, style="Areas.TNotebook", takefocus=0)
         left.pack(fill="both", expand=True)
         self.left = left
         el = tk.Frame(left, bg=PANEL)
         left.add(el, text="Elenco")
         self.elenco = el
+        th.area_title(el, "Personagens")
         self.filter_var = tk.StringVar()
         self.npc_filter = self.filter_var  # um campo de busca só, para todas as origens
         top = tk.Frame(el, bg=PANEL)
@@ -900,6 +910,7 @@ class App(th.ctk.CTk):
         self.origin = None
         self.filter_var.trace_add("write", lambda *a: self.fill_characters())
         ff = ttk.Frame(left)
+        th.area_title(ff, "Explorador")
         self.ftree = self._tree(ff)
         self._acts[self.ftree] = {}
         self.ftree.bind("<<TreeviewOpen>>", self._dir_open)
@@ -907,6 +918,14 @@ class App(th.ctk.CTk):
         self.ftree.bind("<Return>", lambda e: self._activate(e.widget))
         left.add(ff, text="Arquivos")
         self.fill_files()
+        self.area_frames = {"chars": el, "files": ff}
+        for key, title in (("game", "Jogo"), ("assets", "Assets"), ("create", "Criar e distribuir")):
+            f = self._build_area_cards(key, title)
+            left.add(f, text=title)
+            self.area_frames[key] = f
+        f = self._build_settings_panel(left)
+        left.add(f, text="Ajustes")
+        self.area_frames["settings"] = f
         self.set_origin("main")
         main.add(lf, weight=0)
 
@@ -980,6 +999,9 @@ class App(th.ctk.CTk):
                         ("<Control-k>", self.edit_color), ("<Control-K>", self.colors_dialog),
                         ("<F1>", self.explain_ctx), ("<Control-P>", self.open_palette),
                         ("<Control-f>", find),
+                        ("<Control-Key-1>", lambda: self.set_area("chars")), ("<Control-Key-2>", lambda: self.set_area("game")),
+                        ("<Control-Key-3>", lambda: self.set_area("assets")), ("<Control-Key-4>", lambda: self.set_area("create")),
+                        ("<Control-Key-5>", lambda: self.set_area("files")), ("<Control-Key-6>", lambda: self.set_area("settings")),
                         ("<Control-h>", lambda: self.current() and self.current().show_find(replace=True))):
             self.bind(seq, lambda e, f=fn: (f(), "break")[1])
 
@@ -1199,7 +1221,7 @@ class App(th.ctk.CTk):
         self.tree_frames[key].pack(fill="both", expand=True)
         self.origin = key
         self._use(self.trees[key])
-        self.left.select(self.elenco)
+        self.set_area("chars")
         self._origin_labels()
 
     def _origin_labels(self):
@@ -1998,6 +2020,101 @@ class App(th.ctk.CTk):
         tab = self.current()
         if tab:
             ColorsDialog(self, tab)
+        else:
+            self.status("Cores do arquivo: abra um efeito ou um powerstyle no editor primeiro")
+
+    # ---- barra de atividades ---------------------------------------------------------------------
+    def set_area(self, key: str):
+        f = self.area_frames.get(key)
+        if f is None:
+            return
+        self.left.select(f)
+        self.actbar.set_active(key)
+
+    def _build_area_cards(self, key: str, title: str):
+        """Painel de uma área: um card por ferramenta; o clique chama a mesma ação do registro."""
+        f = tk.Frame(self.left, bg=PANEL)
+        th.area_title(f, title)
+        sf = th.ScrollFrame(f, bg=PANEL)
+        sf.pack(fill="both", expand=True)
+        for aid, name, desc in actions.AREA_CARDS[key]:
+            a = actions.REGISTRY[aid]
+            cd = th.card(sf.inner, bg=th.SURFACE, hover=th.HOVER, command=lambda a=a: a.run(self, self.current_ctx()))
+            cd.pack(fill="x", padx=10, pady=(0, 8))
+            head = tk.Frame(cd, bg=th.SURFACE)
+            head.pack(fill="x", padx=th.px(12), pady=(th.px(10), 0))
+            tk.Label(head, text=name, font=th.UI_B, bg=th.SURFACE, fg=FG, anchor="w").pack(side="left")
+            if a.shortcut:
+                tk.Label(head, text=a.shortcut, font=th.MONO_XS, bg=th.SURFACE, fg=DIM).pack(side="right")
+            d = tk.Label(cd, text=desc, font=th.UI_S, bg=th.SURFACE, fg=DIM, anchor="w", justify="left")
+            d.pack(fill="x", padx=th.px(12), pady=(th.px(3), th.px(10)))
+            cd.bind("<Configure>", lambda e, d=d: d.configure(wraplength=max(th.px(120), e.width - th.px(28))), add="+")
+            th.tooltip(cd._canvas, f"{a.text()}  ({desc})")
+        return f
+
+    def _build_settings_panel(self, parent):
+        """Ajustes: tema, idioma, backups, reler o herostat e o insight.exe do Alchemy (usado pelo Criador)."""
+        f = tk.Frame(parent, bg=PANEL)
+        th.area_title(f, "Ajustes")
+        body = tk.Frame(f, bg=PANEL)
+        body.pack(fill="both", expand=True, padx=th.px(12))
+
+        def section(text):
+            tk.Label(body, text=text, font=th.UI_SB, bg=PANEL, fg=FG, anchor="w").pack(fill="x", pady=(th.px(10), th.px(4)))
+
+        section("Tema")
+        for code, label in th.MODES:
+            th.Radio(body, text=label, variable=self.theme_var, value=code, command=lambda c=code: self.set_theme(c)).pack(
+                anchor="w", pady=2)
+        section("Idioma")
+        for code, label in i18n.LANGS:
+            th.Radio(body, text=label, variable=self.lang_var, value=code, command=lambda c=code: self.set_language(c)).pack(
+                anchor="w", pady=2)
+        section("Projeto")
+        th.ToolButton(body, "Abrir pasta de backups", "folder", self.open_backups, bg=PANEL).pack(fill="x", pady=(0, th.px(6)))
+        th.ToolButton(body, "Reler o herostat", None, self.reload_project, bg=PANEL).pack(fill="x")
+        section("Insight (Alchemy)")
+        self.insight_lbl = tk.Label(body, text="", font=th.MONO_XS, bg=PANEL, fg=DIM, anchor="w", justify="left")
+        self.insight_lbl.pack(fill="x")
+        body.bind("<Configure>", lambda e: self.insight_lbl.configure(wraplength=max(th.px(120), e.width - th.px(8))), add="+")
+        th.ToolButton(body, "Escolher insight.exe...", None, self.pick_insight, bg=PANEL).pack(fill="x", pady=(th.px(6), 0))
+        self._show_insight()
+        return f
+
+    _CREATOR_SETTINGS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "creator", "settings.json")
+
+    def _creator_settings(self) -> dict:
+        import json
+        try:
+            with open(self._CREATOR_SETTINGS, encoding="utf-8") as fh:
+                return json.load(fh)
+        except Exception:
+            return {}
+
+    def _show_insight(self):
+        saved = self._creator_settings().get("insight", "")
+        try:
+            from creator import viewer
+            found = viewer.find_insight(saved)
+        except Exception:
+            found = saved if saved and os.path.isfile(saved) else ""
+        self.insight_lbl.configure(text=found or "Não encontrado: o Criador usa o insight.exe para mostrar a skin em 3D.")
+
+    def pick_insight(self):
+        """Mesmo dado que o Criador grava em creator/settings.json (chave 'insight'); o resto do arquivo é mantido."""
+        import json
+        p = filedialog.askopenfilename(parent=self, title="insight.exe do Alchemy", filetypes=[("insight.exe", "*.exe")])
+        if not p:
+            return
+        d = self._creator_settings()
+        d["insight"] = os.path.normpath(p)
+        try:
+            with open(self._CREATOR_SETTINGS, "w", encoding="utf-8") as fh:
+                json.dump(d, fh, indent=1, ensure_ascii=False)
+        except OSError as e:
+            return messagebox.showerror("Insight", f"Não consegui gravar {self._CREATOR_SETTINGS}: {e}", parent=self)
+        self._show_insight()
+        self.status("insight.exe salvo para o Criador de personagem")
 
     def copy_power(self, src=None, talent=None, dst=None, move=None, extra=()):
         tab = self.current()

@@ -57,7 +57,7 @@ def save_mode(mode: str):
 _DARK = dict(
     # perfil "Developer Tool / IDE" (redesenho fase 2)
     BG="#0f172a", PANEL="#131b2e", SURFACE="#1b2336", LINE="#24304a", HOVER="#1e293b", CHROME="#0b1120",
-    CTRL_BORDER="#475569",
+    CTRL_BORDER="#475569", FOCUS="#fefefe",
     FG="#f8fafc", DIM="#94a3b8", FAINT="#94a3b8", STRONG="#ffffff",
     ACCENT="#3b82f6", ACCENT_HOVER="#60a5fa", ACCENT_PRESS="#2563eb", SEL="#1e3a5f", SEL_FG="#ffffff",
     PRIMARY="#22c55e", PRIMARY_HOVER="#16a34a", ON_PRIMARY="#0f172a",
@@ -75,7 +75,7 @@ _DARK = dict(
 )
 _LIGHT = dict(
     BG="#ffffff", PANEL="#f4f6fa", SURFACE="#e9edf3", LINE="#d5dbe5", HOVER="#dde3ec", CHROME="#e8ecf2",
-    CTRL_BORDER="#a7b0be",
+    CTRL_BORDER="#a7b0be", FOCUS="#1d4ed9",
     FG="#0f172a", DIM="#475569", FAINT="#475569", STRONG="#0b0d10",
     ACCENT="#2563eb", ACCENT_HOVER="#3b82f6", ACCENT_PRESS="#1d4ed8", SEL="#d6e4ff", SEL_FG="#0b0d10",
     PRIMARY="#15803c", PRIMARY_HOVER="#166534", ON_PRIMARY="#ffffff",
@@ -128,7 +128,7 @@ I = {
     "sliders": "", "info": "", "tree": "",
 }
 I.update(sun="", moon="")
-I.update(play="\uE768")
+I.update(play="\uE768", game="\uE7FC", picture="\uE8B9", add="\uE710")
 GLYPH_FALLBACK = {"close": "✕", "right": "›", "down": "▾", "warn": "!", "error": "×", "check": "✓",
                   "up_arrow": "↑", "down_arrow": "↓", "search": "⌕"}
 
@@ -423,6 +423,9 @@ def _style(root):
     st.map("TNotebook.Tab", background=[("selected", SURFACE), ("active", mix(PANEL, SURFACE, .5))],
            foreground=[("selected", STRONG), ("active", FG)], bordercolor=[("selected", SURFACE)],
            lightcolor=[("selected", SURFACE)], expand=[("selected", (0, 0, 0, 0))])
+    st.layout("Areas.TNotebook", [("Notebook.client", {"sticky": "nswe"})])
+    st.configure("Areas.TNotebook", background=PANEL, borderwidth=0, tabmargins=0)
+    st.layout("Areas.TNotebook.Tab", [])
     st.layout("TNotebook.Tab", [("Notebook.tab", {"sticky": "nswe", "children": [
         ("Notebook.padding", {"side": "top", "sticky": "nswe", "children": [
             ("Notebook.label", {"side": "top", "sticky": ""})]})]})])
@@ -764,6 +767,73 @@ class ToolButton(ctk.CTkFrame):
                 self.after_idle(self.command)
         else:
             self._paint(self._n, self._fg)
+
+
+class ActivityBar(tk.Frame):
+    """Barra vertical de áreas (Elenco, Jogo, Assets, Criar, Explorar) com Ajustes no rodapé.
+
+    Área ativa: barra azul de 3 px à esquerda + fundo HOVER. Tab foca, Enter/Espaço escolhe, dica com o nome."""
+
+    def __init__(self, parent, on_pick):
+        super().__init__(parent, bg=CHROME, width=px(72))
+        self.pack_propagate(False)
+        self.on_pick = on_pick
+        self.items: dict[str, dict] = {}
+        self.active = None
+        self._bottom = tk.Frame(self, bg=CHROME)
+        self._bottom.pack(side="bottom", fill="x", pady=(0, px(6)))
+        tk.Frame(self, bg=CHROME, height=px(6)).pack(side="top")
+
+    def add(self, key, label, icon, tip="", bottom=False):
+        holder = self._bottom if bottom else self
+        f = tk.Frame(holder, bg=CHROME, takefocus=1, highlightthickness=2, highlightbackground=CHROME,
+                     highlightcolor=FOCUS, cursor="hand2")
+        f.pack(side="top", fill="x", padx=px(4), pady=px(2))
+        bar = tk.Frame(f, bg=CHROME, width=px(3))
+        bar.pack(side="left", fill="y")
+        body = tk.Frame(f, bg=CHROME)
+        body.pack(side="left", fill="both", expand=True)
+        ic = tk.Label(body, text=glyph(icon), font=ICON_L, bg=CHROME, fg=DIM)
+        ic.pack(pady=(px(6), 0))
+        lb = tk.Label(body, text=label, font=UI_XS, bg=CHROME, fg=DIM)
+        lb.pack(pady=(px(2), px(6)))
+        it = {"f": f, "bar": bar, "body": body, "icon": ic, "label": lb}
+        self.items[key] = it
+        for w in (f, body, ic, lb):
+            w.bind("<Button-1>", lambda e, k=key: self.on_pick(k))
+            w.bind("<Enter>", lambda e, k=key: self._paint(k, hover=True))
+            w.bind("<Leave>", lambda e, k=key: self._paint(k))
+        f.bind("<Return>", lambda e, k=key: self.on_pick(k))
+        f.bind("<space>", lambda e, k=key: self.on_pick(k))
+        if tip:
+            tooltip(f, tip)
+        self._paint(key)
+        return f
+
+    def set_active(self, key):
+        old, self.active = self.active, key
+        for k in {old, key} - {None}:
+            if k in self.items:
+                self._paint(k)
+
+    def _paint(self, key, hover=False):
+        it = self.items[key]
+        on = key == self.active
+        bg = HOVER if (on or hover) else CHROME
+        fg = STRONG if on else (FG if hover else DIM)
+        for w in (it["f"], it["body"], it["icon"], it["label"]):
+            w.configure(bg=bg)
+        it["f"].configure(highlightbackground=bg)
+        it["icon"].configure(fg=ACCENT if on else fg)
+        it["label"].configure(fg=fg)
+        it["bar"].configure(bg=ACCENT if on else bg)
+
+
+def area_title(parent, text, bg=PANEL):
+    """Título em maiúsculas no topo do painel da área (como no mockup)."""
+    lbl = tk.Label(parent, text=text.upper(), font=UI_SB, bg=bg, fg=DIM, anchor="w")
+    lbl.pack(fill="x", padx=px(12), pady=(px(10), px(6)))
+    return lbl
 
 
 class Toolbar(tk.Frame):
@@ -1511,6 +1581,19 @@ def card(parent, bg=PANEL, hover=None, command=None, border=LINE) -> ctk.CTkFram
                 stack.extend(w.winfo_children())
 
         f.after_idle(bind_all_children)
+
+        def focus_ring(on):
+            try:
+                f.configure(border_color=C("ACCENT") if on else bord, border_width=2 if on else 1)
+            except tk.TclError:
+                pass
+
+        cv = f._canvas
+        cv.configure(takefocus=1)
+        cv.bind("<FocusIn>", lambda e: focus_ring(True), add="+")
+        cv.bind("<FocusOut>", lambda e: focus_ring(False), add="+")
+        cv.bind("<Return>", lambda e: command(), add="+")
+        cv.bind("<space>", lambda e: command(), add="+")
     return f
 
 
