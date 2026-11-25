@@ -2,3 +2,6 @@ __pycache__/
 backups/
 settings.json
 creator/settings.json
+spawner/historico/
+excluidos/
+galeria/guarda_roupa/

@@ -93,6 +93,8 @@ class AudioEditor(tk.Toplevel):
         mid.grid(row=0, column=1)
         th.Button(mid, text="Copiar  >>", style="Accent.TButton", command=lambda: self.copy("A", "B")).pack(pady=6)
         th.Button(mid, text="<<  Copiar", command=lambda: self.copy("B", "A")).pack(pady=6)
+        th.Button(mid, text="Mover  >>", command=lambda: self.copy("A", "B", move=True)).pack(pady=(18, 6))
+        th.Button(mid, text="<<  Mover", command=lambda: self.copy("B", "A", move=True)).pack(pady=6)
         th.Button(mid, text="Parar som", command=self.stop).pack(pady=(24, 6))
         if winsound is None:
             self.msg.configure(text="Reprodução indisponível neste sistema; o resto funciona.")
@@ -134,10 +136,21 @@ class AudioEditor(tk.Toplevel):
         tv.configure(yscrollcommand=sb.set)
         sb.pack(side="right", fill="y")
         tv.pack(fill="both", expand=True)
-        tv.bind("<Double-1>", lambda e: self.play(key))
+        tv.bind("<Double-1>", lambda e: (self._only(key, e), self.play(key)))
         tv.bind("<space>", lambda e: (self.play(key), "break")[1])
         tv.bind("<Delete>", lambda e: self.remove(key))
+        # clique simples marca/desmarca (vários sem precisar de Ctrl); Shift+clique marca o intervalo; Ctrl+A marca tudo
+        tv.bind("<Button-1>", lambda e: self._click(key, e))
+        tv.bind("<Shift-Button-1>", lambda e: self._click(key, e, rng=True))
+        tv.bind("<Control-a>", lambda e: (self.select_all(key, True), "break")[1])
+        tv.bind("<<TreeviewSelect>>", lambda e: self._count(key))
         w["tv"] = tv
+        sel_row = ttk.Frame(f)
+        sel_row.pack(fill="x", pady=(4, 0))
+        w["count"] = ttk.Label(sel_row, style="Dim.TLabel", text="clique marca/desmarca · Shift+clique: intervalo · Ctrl+A: todos")
+        w["count"].pack(side="left")
+        th.Button(sel_row, text="Desmarcar", command=lambda: self.select_all(key, False)).pack(side="right")
+        th.Button(sel_row, text="Marcar todos", command=lambda: self.select_all(key, True)).pack(side="right", padx=6)
         bf = th.Flow(f)  # quebra em duas linhas quando a janela é estreita (nenhum botão fica cortado)
         bf.pack(fill="x", pady=(6, 0))
         for text, fn in (("Tocar", self.play), ("Renomear...", self.rename), ("Remover", self.remove),
@@ -294,6 +307,39 @@ class AudioEditor(tk.Toplevel):
         w["info"].configure(text=txt, foreground=WARN if side.dirty else DIM)
         w["save"].configure(text="Salvar banco *" if side.dirty else "Salvar banco")
 
+    def _click(self, key, e, rng=False):
+        tv = self.w[key]["tv"]
+        if tv.identify_region(e.x, e.y) == "heading":
+            return
+        iid = tv.identify_row(e.y)
+        if not iid:
+            return "break"
+        anchor = getattr(self, "_anchor", {}).get(key)
+        if rng and anchor and tv.exists(anchor):
+            kids = list(tv.get_children())
+            a, b = sorted((kids.index(anchor), kids.index(iid)))
+            tv.selection_add(kids[a:b + 1])
+        else:
+            tv.selection_toggle(iid)
+        self.__dict__.setdefault("_anchor", {})[key] = iid
+        tv.focus(iid)
+        tv.focus_set()
+        return "break"
+
+    def _only(self, key, e):
+        tv = self.w[key]["tv"]
+        iid = tv.identify_row(e.y)
+        if iid:
+            tv.selection_set(iid)
+
+    def select_all(self, key, on: bool):
+        tv = self.w[key]["tv"]
+        tv.selection_set(tv.get_children()) if on else tv.selection_set(())
+
+    def _count(self, key):
+        n = len(self.w[key]["tv"].selection())
+        self.w[key]["count"].configure(text=f"{n} marcado(s)" if n else "clique marca/desmarca · Shift+clique: intervalo · Ctrl+A: todos")
+
     def picked(self, key) -> list[int]:
         return [int(i) for i in self.w[key]["tv"].selection()]
 
@@ -352,7 +398,7 @@ class AudioEditor(tk.Toplevel):
         side.bank.path = side.path
         return True
 
-    def copy(self, a, b):
+    def copy(self, a, b, move: bool = False):
         src, dst = self.s[a], self.s[b]
         sel = self.picked(a)
         if not sel or src.bank is None:
@@ -362,6 +408,11 @@ class AudioEditor(tk.Toplevel):
         if src.path == dst.path:
             return self.msg.configure(text="Os dois lados estão no mesmo banco.")
         plan = []
+        unknown = [i for i in sel if not src.names.get(src.bank.sounds[i][0])]
+        auto = len(unknown) > 1 and messagebox.askyesno(
+            "Sons sem nome", f"{len(unknown)} dos sons marcados não têm nome conhecido.\n\n"
+            "Usar o nome do .wav de cada um (sim) ou perguntar um por um (não)?", parent=self)
+        used_auto: set[str] = set()
         for i in sel:
             code = src.bank.sounds[i][0]
             lab = src.names.get(code)
@@ -372,8 +423,14 @@ class AudioEditor(tk.Toplevel):
                 new = f"char/{dst.bank_name}/{parts[2]}" if len(parts) == 3 else self.norm_name(dst, full)
                 plan.append((i, zsnd.pjw_hash(new) + k, new + (f"  +{k}" if k else "")))
             else:
-                stem = re.sub(r"[ ()]", "_", os.path.splitext(src.bank.file_name(i))[0].lower()).strip("_")
-                new = self.ask_name(dst, "Nome do som no destino", stem)
+                stem = re.sub(r"[^a-z0-9_]+", "_", os.path.splitext(src.bank.file_name(i))[0].lower()).strip("_") or "som"
+                if auto:
+                    new, n = f"char/{dst.bank_name}/{stem}", 2
+                    while new in used_auto:
+                        new, n = f"char/{dst.bank_name}/{stem}_{n}", n + 1
+                    used_auto.add(new)
+                else:
+                    new = self.ask_name(dst, "Nome do som no destino", stem)
                 if not new:
                     continue
                 plan.append((i, zsnd.pjw_hash(new), new))
@@ -388,7 +445,13 @@ class AudioEditor(tk.Toplevel):
             dst.bank.add_from(src.bank, i, code, cache)
             dst.names[code] = lab
         self.changed(b, range(start, len(dst.bank.sounds)))
-        self.msg.configure(text=f"{len(plan)} som(ns) copiados para {os.path.basename(dst.path)}: "
+        if move:  # mover = copiar e tirar da origem (só sai do arquivo de origem quando ele for salvo)
+            moved = {i for i, _, _ in plan}
+            src.bank = src.bank.rebuilt([i for i in range(len(src.bank.sounds)) if i not in moved])
+            src.bank.path = src.path
+            self.changed(a)
+        self.msg.configure(text=f"{len(plan)} som(ns) {'movidos' if move else 'copiados'} para {os.path.basename(dst.path)}"
+                           + (" (salve os dois bancos)" if move else "") + ": "
                            + ", ".join(lab for _, _, lab in plan[:6]) + (" ..." if len(plan) > 6 else "")
                            + "   (use 'Copiar referência' para colar o nome no powerstyle)")
 

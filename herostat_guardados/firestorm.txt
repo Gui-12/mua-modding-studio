@@ -1,0 +1,133 @@
+   stats {
+ailevel = 1 ;
+autospend = bruiser_light ;
+body = 7 ;
+characteranims = 115_firestorm ;
+charactername = Firestorm ;
+level = 1 ;
+menulocation = 17 ;
+mind = 8 ;
+moveset1 = moveset_flying ;
+name = Firestorm ;
+playable = true ;
+powerstyle = ps_firestorm ;
+scriptlevel = 3 ;
+skin = 11509 ;
+skin_01_name = Classic ;
+skin_02 = 10 ;
+skin_02_name = Modern ;
+skin_03 = 11 ;
+skin_03_name = Deathstorm ;
+skin_04 = 12 ;
+skin_04_name = Injustice ;
+sounddir = fistorm_m ;
+strength = 6 ;
+team = hero ;
+   StatEffect {
+   bolt = Bip01 Head ;
+   effect = char/firestorm/special_burninghead_firestorm ;
+   fxlevel = 1 ;
+   menuonly = false ;
+   skin = 01 ;
+   zoneonly = true ;
+   }
+
+   StatEffect {
+   bolt = Bip01 Head ;
+   effect = char/firestorm/special_burninghead_firestorm ;
+   fxlevel = 2 ;
+   menuonly = true ;
+   skin = 01 ;
+   zoneonly = false ;
+   }
+
+   StatEffect {
+   bolt = Bip01 Head ;
+   effect = char/firestorm/special_burninghead_firestorm ;
+   fxlevel = 1 ;
+   menuonly = false ;
+   skin = 02 ;
+   zoneonly = true ;
+   }
+
+   StatEffect {
+   bolt = Bip01 Head ;
+   effect = char/firestorm/special_burninghead_firestorm ;
+   fxlevel = 2 ;
+   menuonly = true ;
+   skin = 02 ;
+   zoneonly = false ;
+   }
+
+   StatEffect {
+   bolt = Bip01 Head ;
+   effect = char/firestorm/special_burninghead_deathstorm ;
+   fxlevel = 1 ;
+   menuonly = false ;
+   skin = 03 ;
+   zoneonly = true ;
+   }
+
+   StatEffect {
+   bolt = Bip01 Head ;
+   effect = char/firestorm/special_burninghead_deathstorm ;
+   fxlevel = 2 ;
+   menuonly = true ;
+   skin = 03 ;
+   zoneonly = false ;
+   }
+
+   StatEffect {
+   bolt = Bip01 Head ;
+   effect = char/firestorm/special_burninghead_firestorm ;
+   fxlevel = 1 ;
+   menuonly = false ;
+   skin = 04 ;
+   zoneonly = true ;
+   }
+
+   StatEffect {
+   bolt = Bip01 Head ;
+   effect = char/firestorm/special_burninghead_firestorm ;
+   fxlevel = 2 ;
+   menuonly = true ;
+   skin = 04 ;
+   zoneonly = false ;
+   }
+
+   talent {
+   level = 1 ;
+   name = firestorm_p1 ;
+   }
+
+   talent {
+   level = 1 ;
+   name = fightstyle_default ;
+   }
+
+   talent {
+   level = 1 ;
+   name = flight ;
+   }
+
+   talent {
+   level = 1 ;
+   name = healing_factor ;
+   }
+
+   talent {
+   level = 1 ;
+   name = nuclearman ;
+   }
+
+   talent {
+   level = 1 ;
+   name = block ;
+   }
+
+   talent {
+   level = 1 ;
+   name = melee_moves ;
+   }
+
+}

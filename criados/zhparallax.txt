@@ -1,0 +1,70 @@
+stats {
+ailevel = 1 ;
+autospend = support ;
+body = 6 ;
+characteranims = 255_zhparallax ;
+charactername = Hal Jordan (Parallax) ;
+level = 1 ;
+menulocation = 0 ;
+mind = 12 ;
+moveset1 = moveset_flying ;
+name = zhparallax ;
+playable = true ;
+powerstyle = ps_zhparallax ;
+scriptlevel = 3 ;
+skin = 25501 ;
+skin_01_name = New 52 ;
+skin_02 = 02 ;
+skin_02_name = 2011 Movie ;
+skin_03 = 03 ;
+skin_03_name = DC Animated Universe ;
+skin_04 = 04 ;
+skin_04_name = Injustice ;
+skin_05 = 05 ;
+skin_05_name = New 52 ;
+skin_06 = 06 ;
+skin_06_name = Original ;
+sounddir = zhp_m ;
+strength = 7 ;
+team = hero ;
+   StatEffect {
+   bolt = Bip01 R Hand ;
+   effect = char/zhparallax/special_aura_hand ;
+   menuonly = true ;
+   zoneonly = false ;
+   }
+
+   StatEffect {
+   bolt = Bip01 R Hand ;
+   effect = char/zhparallax/ability_fly_hand ;
+   fxlevel = 1 ;
+   menuonly = false ;
+   zoneonly = true ;
+   }
+
+   talent {
+   level = 1 ;
+   name = zhp_p1 ;
+   }
+
+   talent {
+   level = 1 ;
+   name = melee_moves ;
+   }
+
+   talent {
+   level = 1 ;
+   name = zhp_trail ;
+   }
+
+   talent {
+   level = 1 ;
+   name = flight ;
+   }
+
+   talent {
+   level = 1 ;
+   name = fightstyle_default ;
+   }
+
+}

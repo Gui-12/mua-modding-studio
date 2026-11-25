@@ -12,7 +12,13 @@ if not defined PY goto :install
 if errorlevel 1 goto :install
 
 for /f "delims=" %%v in ('%PY% --version') do echo OK: %%v com tkinter encontrado.
-echo Nada para instalar. Abra o MUA Studio com "Run MUA Studio.bat".
+rem A Galeria (skins, HUDs, roster visual, visualizador de IGB) usa Pillow e numpy.
+%PY% -c "import PIL, numpy" >nul 2>nul
+if errorlevel 1 (
+  echo Instalando Pillow e numpy para a Galeria...
+  %PY% -m pip install --user pillow numpy
+)
+echo Pronto. Abra o MUA Studio com "Run MUA Studio.bat".
 pause
 exit /b 0
 

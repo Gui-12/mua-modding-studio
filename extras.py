@@ -27,23 +27,34 @@ def fit(win, w: int, h: int):
 
 
 class SearchCombo(ttk.Combobox):
-    """Lista de escolha em que dá para digitar um pedaço do nome: a lista mostra só o que combina
-    e Enter escolhe o primeiro. current() continua devolvendo a posição na lista completa."""
+    """Lista de escolha com busca: clicar (ou começar a digitar) abre uma janelinha com um campo de busca e a lista
+    filtrada enquanto se digita (todas as palavras digitadas precisam aparecer, em qualquer ordem). Enter ou duplo
+    clique escolhe; Esc fecha. current() continua devolvendo a posição na lista completa."""
 
     def __init__(self, parent, values=(), **kw):
         kw.pop("state", None)
-        super().__init__(parent, values=list(values), **kw)
+        super().__init__(parent, values=list(values), state="readonly", **kw)
         self.all_values = list(values)
         self._last = ""
-        self.bind("<KeyRelease>", self._typed)
-        self.bind("<Return>", self._commit)
-        self.bind("<FocusOut>", self._commit, True)
-        self.bind("<<ComboboxSelected>>", self._picked, True)
-        self.bind("<FocusIn>", lambda e: self.selection_range(0, "end"), True)
+        self._pop = None
+        self.bind("<Button-1>", lambda e: (self.open_popup(), "break")[1])
+        self.bind("<Down>", lambda e: (self.open_popup(), "break")[1])
+        self.bind("<Return>", lambda e: (self.open_popup(), "break")[1])
+        self.bind("<Key>", self._key)
+        self.bind("<<ComboboxSelected>>", lambda e: setattr(self, "_last", self.get()), True)
+
+    # compatibilidade com o Combobox normal -------------------------------------------
+    def configure(self, cnf=None, **kw):
+        if "values" in kw:
+            self.all_values = list(kw["values"])
+        if kw.get("state") == "normal":
+            kw["state"] = "readonly"  # o texto não é digitado aqui: a busca é na janelinha
+        return super().configure(cnf, **kw)
+
+    config = configure
 
     def set_values(self, values):
-        self.all_values = list(values)
-        self["values"] = self.all_values
+        self.configure(values=values)
 
     def current(self, newindex=None):
         if newindex is None:
@@ -51,40 +62,188 @@ class SearchCombo(ttk.Combobox):
             return self.all_values.index(v) if v in self.all_values else -1
         self.set(self.all_values[newindex])
         self._last = self.get()
-        self["values"] = self.all_values
         return newindex
 
-    def _matches(self):
-        q = self.get().strip().lower()
-        return [v for v in self.all_values if q in v.lower()] if q else list(self.all_values)
+    # janelinha de busca -------------------------------------------------------------
+    def _key(self, e):
+        if e.char and e.char.isprintable() and not (e.state & 0x4):
+            self.open_popup(e.char)
+            return "break"
 
-    def _typed(self, e):
-        if e.keysym in ("Return", "Escape", "Up", "Down", "Left", "Right", "Tab", "Shift_L", "Shift_R", "Control_L", "Control_R"):
+    def open_popup(self, initial: str = ""):
+        if str(self.cget("state")) == "disabled" or not self.all_values or self._pop is not None:
             return
-        self["values"] = self._matches() or self.all_values
+        import theme as th_
+        top = tk.Toplevel(self)
+        top.overrideredirect(True)
+        top.configure(bg=th_.ACCENT)
+        top.attributes("-topmost", True)  # por cima da janela de onde foi aberto
+        self._pop = top
+        w = max(self.winfo_width(), th_.px(420))
+        h = th_.px(330)
+        x, y = self.winfo_rootx(), self.winfo_rooty() + self.winfo_height() + 2
+        if y + h > self.winfo_screenheight() - th_.px(50):
+            y = max(0, self.winfo_rooty() - h - 2)
+        top.geometry(f"{w}x{h}+{x}+{y}")
+        inner = tk.Frame(top, bg=th_.PANEL)
+        inner.pack(fill="both", expand=True, padx=1, pady=1)
+        var = tk.StringVar(value=initial)
+        ent = tk.Entry(inner, textvariable=var, bg=th_.BG, fg=th_.FG, insertbackground=th_.FG, relief="flat",
+                       highlightthickness=1, highlightbackground=th_.LINE, highlightcolor=th_.ACCENT, font=th_.UI)
+        ent.pack(fill="x", padx=6, pady=(6, 4), ipady=3)
+        info = tk.Label(inner, text="", bg=th_.PANEL, fg=th_.DIM, font=th_.UI_XS, anchor="w")
+        info.pack(fill="x", padx=8)
+        lf = tk.Frame(inner, bg=th_.PANEL)
+        lf.pack(fill="both", expand=True, padx=6, pady=(2, 6))
+        lb = tk.Listbox(lf, bg=th_.BG, fg=th_.FG, selectbackground=th_.SEL, selectforeground=th_.SEL_FG, font=th_.UI,
+                        borderwidth=0, highlightthickness=0, activestyle="none", exportselection=False)
+        sb = ttk.Scrollbar(lf, orient="vertical", command=lb.yview)
+        lb.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        lb.pack(side="left", fill="both", expand=True)
+        shown: list[int] = []
 
-    def _picked(self, _e=None):
-        self._last = self.get()
-        self.after_idle(lambda: self.winfo_exists() and self.configure(values=self.all_values))
+        def refill(*_a):
+            words = var.get().lower().split()
+            shown[:] = [i for i, v in enumerate(self.all_values) if all(wd in v.lower() for wd in words)]
+            lb.delete(0, "end")
+            for i in shown:
+                lb.insert("end", self.all_values[i])
+            info.configure(text=f"{len(shown)} de {len(self.all_values)}   ·   Enter escolhe   ·   Esc fecha")
+            cur = self.all_values.index(self.get()) if self.get() in self.all_values else -1
+            pick = shown.index(cur) if cur in shown and not words else 0
+            if shown:
+                lb.selection_set(pick)
+                lb.see(pick)
 
-    def _commit(self, _e=None):
-        v = self.get()
-        if v in self.all_values:
-            if v != self._last:
-                self._last = v
-                self["values"] = self.all_values
+        def move(d):
+            sel = lb.curselection()
+            n = (sel[0] if sel else -1) + d
+            if 0 <= n < lb.size():
+                lb.selection_clear(0, "end")
+                lb.selection_set(n)
+                lb.see(n)
+            return "break"
+
+        def choose(_e=None):
+            sel = lb.curselection()
+            if not sel:
+                return "break"
+            v = self.all_values[shown[sel[0]]]
+            close()
+            changed = v != self.get()
+            self.set(v)
+            self._last = v
+            if changed or True:
                 self.event_generate("<<ComboboxSelected>>")
-            return
-        m = self._matches() if v.strip() else []
-        if m:
-            self.set(m[0])
-            self._last = m[0]
-            self["values"] = self.all_values
-            self.icursor("end")
-            self.event_generate("<<ComboboxSelected>>")
-        else:
-            self.set(self._last)
-            self["values"] = self.all_values
+            return "break"
+
+        def close(_e=None):
+            if self._pop is not None:
+                self._pop = None
+                try:
+                    top.destroy()
+                except tk.TclError:
+                    pass
+            try:
+                self.focus_set()
+            except tk.TclError:
+                pass
+            return "break"
+
+        def focus_out(_e=None):
+            def check():
+                if self._pop is None:
+                    return
+                f = top.focus_get()
+                if f is None or not str(f).startswith(str(top)):
+                    close()
+            top.after(120, check)
+
+        var.trace_add("write", refill)
+        ent.bind("<Down>", lambda e: move(1))
+        ent.bind("<Up>", lambda e: move(-1))
+        ent.bind("<Next>", lambda e: move(10))
+        ent.bind("<Prior>", lambda e: move(-10))
+        ent.bind("<Return>", choose)
+        ent.bind("<Escape>", close)
+        lb.bind("<Double-1>", choose)
+        lb.bind("<Return>", choose)
+        lb.bind("<Escape>", close)
+        for wdg in (ent, lb):
+            wdg.bind("<FocusOut>", focus_out, True)
+        refill()
+        top.lift()
+        ent.focus_force()
+        ent.icursor("end")
+
+
+def pick_many(parent, title: str, labels: list[str], hint: str = "") -> list[int]:
+    """Janela com busca e lista em que cada clique marca/desmarca um item (sem precisar de Ctrl). Devolve os índices."""
+    import theme as th_
+    d = tk.Toplevel(parent)
+    d.title(title)
+    d.configure(bg=PANEL)
+    fit(d, 640, 620)
+    d.transient(parent)
+    marked: set[int] = set()
+    var = tk.StringVar()
+    top = ttk.Frame(d, padding=(12, 12, 12, 4))
+    top.pack(fill="x")
+    if hint:
+        ttk.Label(top, text=hint, style="Dim.TLabel", wraplength=600, justify="left").pack(anchor="w", pady=(0, 6))
+    ent = ttk.Entry(top, textvariable=var)
+    ent.pack(fill="x")
+    cnt = ttk.Label(top, style="Dim.TLabel")
+    cnt.pack(anchor="w", pady=(4, 0))
+    bot = ttk.Frame(d, padding=12)
+    bot.pack(fill="x", side="bottom")
+    lf = ttk.Frame(d, padding=(12, 0))
+    lf.pack(fill="both", expand=True)
+    lb = tk.Listbox(lf, bg=BG, fg=FG, selectbackground=SEL, font=th_.UI, borderwidth=0, highlightthickness=0,
+                    activestyle="none", selectmode="multiple", exportselection=False)
+    sb = ttk.Scrollbar(lf, orient="vertical", command=lb.yview)
+    lb.configure(yscrollcommand=sb.set)
+    sb.pack(side="right", fill="y")
+    lb.pack(fill="both", expand=True)
+    shown: list[int] = []
+
+    def refill(*_a):
+        words = var.get().lower().split()
+        shown[:] = [i for i, v in enumerate(labels) if all(w in v.lower() for w in words)]
+        lb.delete(0, "end")
+        for k, i in enumerate(shown):
+            lb.insert("end", ("\u2611  " if i in marked else "\u2610  ") + labels[i])
+            if i in marked:
+                lb.selection_set(k)
+        cnt.configure(text=f"{len(marked)} marcado(s)   ·   mostrando {len(shown)} de {len(labels)}")
+
+    def click(e):
+        k = lb.nearest(e.y)
+        if 0 <= k < len(shown):
+            marked.symmetric_difference_update({shown[k]})
+            y = lb.yview()[0]
+            refill()
+            lb.yview_moveto(y)
+        return "break"
+
+    def all_shown(on: bool):
+        (marked.update if on else marked.difference_update)(shown)
+        refill()
+
+    lb.bind("<Button-1>", click)
+    lb.bind("<B1-Motion>", lambda e: "break")
+    var.trace_add("write", refill)
+    res = {"ok": False}
+    th_.Button(bot, text="Marcar os mostrados", command=lambda: all_shown(True)).pack(side="left")
+    th_.Button(bot, text="Desmarcar", command=lambda: all_shown(False)).pack(side="left", padx=6)
+    th_.Button(bot, text="Cancelar", command=d.destroy).pack(side="right")
+    th_.Button(bot, text="Continuar", style="Accent.TButton", command=lambda: (res.update(ok=True), d.destroy())).pack(side="right", padx=8)
+    refill()
+    ent.focus_set()
+    d.grab_set()
+    parent.wait_window(d)
+    return sorted(marked) if res["ok"] else []
 
 
 def _text(parent, **kw) -> tk.Text:
@@ -189,7 +348,8 @@ def delete_created(app, char: pj.Character) -> bool:
         [f"ARQUIVOS DO PERSONAGEM NO JOGO ({len(files)}):"] + [f"  {f}" for f in files]
         + (["", "MANTIDOS (outro personagem do herostat usa):"] + [f"  * {k}" for k in kept] if kept else [])
         + ["", "ESCOLHA:", "  'Só tirar da lista' apenas some com ele da aba Criados; os arquivos e o herostat ficam como estão.",
-           "  'Excluir também os arquivos' apaga os arquivos acima (cada um vai antes para a pasta de backups)"
+           "  'Excluir também os arquivos' primeiro compila o personagem numa pasta e manda essa pasta para a Lixeira do Windows "
+           "(dá para restaurar de lá e instalar de novo), depois apaga os arquivos acima (cada um também fica na pasta de backups)"
            + (" e tira o personagem do herostat do jogo." if in_game else ".")]))
     res = {"mode": None}
     th.Button(b, text="Cancelar", command=d.destroy).pack(side="right")
@@ -223,7 +383,14 @@ def delete_created(app, char: pj.Character) -> bool:
     if out["herostat"]:
         app.reload_project()
     app._after_projects_changed("created")
+    if out.get("compiled"):
+        where = ("está na Lixeira do Windows: " + os.path.basename(out["compiled"]) if out.get("recycled")
+                 else "não consegui mandar para a Lixeira; ficou em " + out["compiled"])
+        messagebox.showinfo("Excluir personagem", f"{char.display} foi compilado antes de ser apagado.\n\nA pasta compilada {where}\n\n"
+                            "Para trazer de volta: restaure a pasta da Lixeira e use 'Compilar' ao contrário: copie as pastas dela "
+                            "para o jogo (ou carregue-a como Avulso).", parent=app)
     app.status(f"{char.display} excluído dos Criados" + (f"; {out['files']} arquivo(s) apagados (cópias nos backups)" if out["files"] else "")
+               + ("; pasta compilada na Lixeira" if out.get("recycled") else "")
                + ("; tirado do herostat" if out["herostat"] else ""))
     return True
 
@@ -523,6 +690,8 @@ class AnimMixer(tk.Toplevel):
             th.Button(bf, text="Renomear...", command=lambda k=key: self.rename(k)).pack(side="left")
             th.Button(bf, text="Remover", command=lambda k=key: self.delete(k)).pack(side="left", padx=6)
             th.Button(bf, text="Extrair para pasta...", command=lambda k=key: self.extract(k)).pack(side="left")
+            th.Button(bf, text="Visualizar", style="Accent.TButton", command=lambda k=key: self.preview(k)).pack(side="left", padx=6)
+            lb.bind("<Double-1>", lambda e, k=key: self.preview(k))
             self.side[key] = {"char": cb, "set": sb_, "list": lb, "sets": [], "names": []}
             cb.bind("<<ComboboxSelected>>", lambda e, k=key: self.char_changed(k))
             sb_.bind("<<ComboboxSelected>>", lambda e, k=key: self.fill(k))
@@ -599,6 +768,18 @@ class AnimMixer(tk.Toplevel):
     def picked(self, key) -> list[str]:
         s = self.side[key]
         return [s["names"][i] for i in s["list"].curselection()]
+
+    def preview(self, key):
+        """Abre a animação escolhida tocando (no corpo do dono do set ou do personagem do outro lado)."""
+        names, sp = self.picked(key), self._set(key)
+        if not names or not sp:
+            return self.msg.configure(text="Escolha uma animação na lista para visualizar.")
+        other = self._char("B" if key == "A" else "A")
+        try:
+            import galeria
+            galeria.preview_anim(self.app, sp, names[0], self._char(key), other)
+        except Exception as e:
+            messagebox.showerror("Prévia de animação", f"Não consegui abrir a prévia: {e}", parent=self)
 
     def valid_name(self, key, name: str) -> bool:
         c = self._char(key)
@@ -722,7 +903,7 @@ class NpcstatTab(ttk.Frame):
         flow.pack(fill="x", padx=10, pady=(0, 6))
         for text, cmd in (("Novo NPC de herói...", self.new_from_hero), ("Duplicar...", self.duplicate),
                           ("Remover", self.remove), ("Abrir como texto", self.open_text),
-                          ("Compilar NPC (pasta)...", self.export)):
+                          ("Compilar NPC (pasta)...", self.export), ("Usar em mapas...", self.use_in_maps)):
             flow.add(th.Button(flow, text=text, command=cmd))
         self.info = ttk.Label(self, style="Dim.TLabel", padding=(10, 0))
         self.info.pack(anchor="w")
@@ -768,6 +949,12 @@ class NpcstatTab(ttk.Frame):
         body.add(rf, weight=2)
         self.filter.trace_add("write", lambda *a: self.fill())
         self.load()
+
+    def use_in_maps(self):
+        """Abre o módulo spawner/ (trocar NPC do mapa) com este NPC já escolhido como NPC novo."""
+        name = self.current.get("name") if self.current is not None else None
+        if hasattr(self.app, "npc_spawner"):
+            self.app.npc_spawner(name, where=bool(name))
 
     # ---- dados ----------------------------------------------------------------
     def load(self):
@@ -1119,7 +1306,7 @@ class NpcPowerDialog(tk.Toplevel):
         self.dst_cb = SearchCombo(f, values=[f"{c.display}   ({c.name})   {c.powerstyle}" for c in self.npcs])
         self.dst_cb.grid(row=0, column=3, sticky="ew", padx=8)
         ttk.Label(f, text="Poder:").grid(row=1, column=0, sticky="w", pady=8)
-        self.pow_cb = ttk.Combobox(f, state="readonly")
+        self.pow_cb = SearchCombo(f)
         self.pow_cb.grid(row=1, column=1, sticky="ew", padx=8)
         self.npc_info = ttk.Label(f, style="Dim.TLabel", wraplength=480, justify="left")
         self.npc_info.grid(row=1, column=2, columnspan=2, sticky="w", padx=8)

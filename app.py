@@ -440,6 +440,8 @@ class EditorTab(ttk.Frame):
                 m.add_command(label="Remover este poder (talento + moves)...",
                               command=lambda: extras.remove_power(app, self.char, talent.get("name")))
             if b.name == "FightMove":
+                m.add_command(label=f"Executar o FightMove '{b.get('name')}' (ambiente de teste)...",
+                              command=lambda: app.galeria("test_move", self.char, b.get("name")))
                 m.add_command(label=f"Copiar só o FightMove '{b.get('name')}' para outro personagem...",
                               command=lambda: app.copy_power(self.char, None, None, b.get("name")))
             m.add_separator()
@@ -797,9 +799,17 @@ class App(th.ctk.CTk):
         m.add_command(label="Editor de áudio...", command=self.audio_editor)
         m.add_command(label="Copiar efeitos e models...", command=self.copy_resources)
         m.add_command(label="Criar personagem do zero (assistente)...", command=self.character_creator)
+        m.add_command(label="Trocar NPC do mapa (montar lutas)...", command=self.npc_spawner)
         m.add_command(label="Clonar personagem / criar novo mod...", command=self.clone_character)
         m.add_command(label="Compilar personagem (salvar numa pasta)...", command=self.export_character)
         m.add_command(label="Editar herostat do jogo", command=self.open_herostat)
+        m.add_separator()
+        m.add_command(label="Skins e HUDs do personagem (ver, trocar, renomear)...", command=lambda: self.galeria("open_skins", self._galeria_char()))
+        m.add_command(label="Roster visual (organizar lugares do menu)...", command=lambda: self.galeria("open_roster"))
+        m.add_command(label="Palco do menu (prévia 3D dos lugares)...", command=lambda: self.galeria("open_stage"))
+        m.add_command(label="Instalar personagem (pasta ou ZIP)...", command=lambda: self.galeria("install_character"))
+        m.add_command(label="Visualizador de IGB (skin, HUD, mannequin)...", command=lambda: self.galeria("view_igb"))
+        m.add_command(label="Testar golpe (executar FightMove com efeitos)...", command=lambda: self.galeria("test_move", self._galeria_char()))
         m.add_separator()
         m.add_command(label="Abrir pasta de backups", command=self.open_backups)
         m.add_command(label="Reler o herostat", command=self.reload_project)
@@ -844,6 +854,11 @@ class App(th.ctk.CTk):
         mm.add_command(label="NPCStat (NPCs e vilões)", command=self.open_npcstat)
         mm.add_separator()
         mm.add_command(label="Converter poder de herói para NPC...", command=self.npc_power)
+        mm.add_command(label="Trocar NPC do mapa (montar lutas)...", command=self.npc_spawner)
+        mm.add_separator()
+        mm.add_command(label="Roster visual (organizar lugares do menu)...", command=lambda: self.galeria("open_roster"))
+        mm.add_command(label="Palco do menu (prévia 3D dos lugares)...", command=lambda: self.galeria("open_stage"))
+        mm.add_command(label="Instalar personagem (pasta ou ZIP)...", command=lambda: self.galeria("install_character"))
         self.stat_menu = mm
         hb = TB(tb, "Herostat / NPCStat  \u25be", "sliders", None, icon_color=th.SYN_KEY)
         hb.command = lambda: mm.tk_popup(hb.winfo_rootx(), hb.winfo_rooty() + hb.winfo_height() + 2)
@@ -886,6 +901,7 @@ class App(th.ctk.CTk):
                     "other": ("Carregar pasta de outro jogo...", "folder", self.add_game),
                     "loose": ("Adicionar personagem (pasta)...", "people", self.add_loose)}
         self.npc_filter = tk.StringVar()
+        self.side_filters: dict[str, tk.StringVar] = {}
         for key, title in (("main", "Heróis"), ("npc", "NPCs"), ("created", "Criados"), ("other", "Outro jogo"), ("loose", "Avulsos")):
             cf = ttk.Frame(left)
             if key == "main":
@@ -894,9 +910,13 @@ class App(th.ctk.CTk):
                 th.SearchEntry(cf, self.npc_filter, "Filtrar NPC, nome interno ou powerstyle...").pack(fill="x", padx=8, pady=(2, 8))
             else:
                 text, icon, cmd = side_btn[key]
-                TB(cf, text, icon, cmd, icon_color=ACCENT).pack(fill="x", padx=8, pady=(2, 4 if key in ("other", "loose") else 8))
+                TB(cf, text, icon, cmd, icon_color=ACCENT).pack(fill="x", padx=8, pady=(2, 4))
                 if key in ("other", "loose"):
-                    TB(cf, "Limpar lista", "close", lambda k=key: self.clear_projects(k), icon_color=DIM).pack(fill="x", padx=8, pady=(0, 8))
+                    TB(cf, "Limpar lista", "close", lambda k=key: self.clear_projects(k), icon_color=DIM).pack(fill="x", padx=8, pady=(0, 4))
+                fv = tk.StringVar()
+                self.side_filters[key] = fv
+                th.SearchEntry(cf, fv, "Filtrar personagem ou nome interno...").pack(fill="x", padx=8, pady=(2, 8))
+                fv.trace_add("write", lambda *a: self.fill_characters())
             th.hline(cf)
             t = self._tree(cf, columns=("info",))
             t.bind("<<TreeviewOpen>>", self._char_open)
@@ -1214,9 +1234,12 @@ class App(th.ctk.CTk):
                     acts[parent] = ("proj", p)
                     if not p.characters:
                         t.insert(parent, "end", text="(nenhum personagem reconhecido; veja a aba Arquivos)", tags=("dim",))
+                qk = q if key == "main" else (self.side_filters[key].get().lower().strip() if key in getattr(self, "side_filters", {}) else "")
+                shown = 0
                 for c in p.characters:
-                    if key == "main" and q and q not in c.display.lower() and q not in c.name.lower():
+                    if qk and not all(w in f"{c.display} {c.name}".lower() for w in qk.split()):
                         continue
+                    shown += 1
                     iid = t.insert(parent, "end", text=c.display, values=(c.name,), tags=("char",),
                                    image=th.dot(self.char_status(c)[0], 14, 8))
                     acts[iid] = ("char", c)
@@ -1428,7 +1451,9 @@ class App(th.ctk.CTk):
         elif act[0] == "sheet":
             self.open_sheet(act[1])
         elif act[0] == "model":
-            if act[1]:
+            if act[1] and act[1].lower().endswith(".igb"):
+                self.galeria("view_igb", act[1])
+            elif act[1]:
                 os.startfile(os.path.dirname(act[1]))
                 self.status(f"Model .igb não abre no editor de texto: mostrando a pasta de {os.path.basename(act[1])}")
         elif act[0] in ("open", "file"):
@@ -1466,6 +1491,10 @@ class App(th.ctk.CTk):
         elif act[0] in ("char", "npcstat") and act[1].is_npc:
             c = act[1]
             m.add_command(label="Editar no NPCStat", command=lambda: self.open_npcstat(c.name))
+            m.add_command(label="Skins e HUDs (ver skin e HUD, trocar)...", command=lambda: self.galeria("open_skins", c))
+            m.add_command(label="Verificar arquivos do personagem...", command=lambda: self.galeria("check_character", c))
+            m.add_command(label="Testar golpes (executar com efeitos)...", command=lambda: self.galeria("test_move", c))
+            m.add_command(label="Usar em mapas / onde aparece...", command=lambda: self.npc_spawner(c.name, where=True))
             m.add_command(label="Abrir o powerstyle", command=lambda: self.open_file(c.powerstyle_path) if c.powerstyle_path else None)
             m.add_command(label="Converter poder de herói para este NPC...", command=lambda: self.npc_power_to(c))
             m.add_command(label="Mixer de animações...", command=lambda: self.anim_mixer(c))
@@ -1475,6 +1504,10 @@ class App(th.ctk.CTk):
             m.add_command(label="Compilar NPC (salvar numa pasta)...", command=lambda: extras.export_character(self, c))
         elif act[0] == "char":
             m.add_command(label="Ficha do personagem", command=lambda: self.open_sheet(act[1]))
+            m.add_command(label="Skins e HUDs (ver skin e HUD, trocar, renomear)...", command=lambda: self.galeria("open_skins", act[1]))
+            m.add_command(label="Verificar arquivos do personagem...", command=lambda: self.galeria("check_character", act[1]))
+            m.add_command(label="Ícones dos poderes (ver e trocar)...", command=lambda: self.galeria("open_icons", act[1]))
+            m.add_command(label="Testar golpes (executar com efeitos)...", command=lambda: self.galeria("test_move", act[1]))
             m.add_command(label="Copiar um poder ou move deste personagem...", command=lambda: self.copy_power(act[1]))
             m.add_command(label="Receber um poder de outro personagem...", command=lambda: self.copy_power(None, None, act[1]))
             m.add_separator()
@@ -1484,6 +1517,7 @@ class App(th.ctk.CTk):
             m.add_command(label="Copiar efeitos e models...", command=lambda: self.copy_resources(act[1]))
             m.add_command(label="Clonar este personagem / criar novo mod...", command=lambda: self.clone_character(act[1]))
             m.add_command(label="Compilar personagem (salvar numa pasta)...", command=lambda: self.export_character(act[1]))
+            m.add_command(label="Trocar número interno (ex.: 100 -> 211)...", command=lambda: self.renumber_character(act[1]))
             if act[1].proj.kind == "criado":
                 m.add_separator()
                 m.add_command(label="Excluir este personagem criado...", command=lambda: extras.delete_created(self, act[1]))
@@ -1496,6 +1530,9 @@ class App(th.ctk.CTk):
             if act[1]:
                 if act[0] == "open":
                     m.add_command(label="Abrir", command=lambda: self._activate(tree))
+                if act[1].lower().endswith(".igb"):
+                    m.add_command(label="Ver no visualizador de IGB", command=lambda: self.galeria("view_igb", act[1]))
+                    m.add_command(label="Editar texturas deste IGB...", command=lambda: self.galeria("edit_textures", act[1]))
                 m.add_command(label="Mostrar na pasta", command=lambda: os.startfile(os.path.dirname(act[1])))
             if len(act) > 3:
                 kind, c, ref = act[3]
@@ -1996,6 +2033,51 @@ class App(th.ctk.CTk):
         new_ref = plan.info[0].split("->")[-1].strip().removeprefix("effects/")
         self.status(f"Efeito renomeado para {new_ref}: {len(plan.changes)} arquivo(s) atualizados (com backup)")
 
+    def renumber_character(self, char):
+        cur = char.skins[0][0][:-2] if char.skins else "?"
+        new = simpledialog.askstring("Trocar número interno", f"{char.display} usa hoje o número {cur} (skins {cur}01, {cur}02...).\n\n"
+                                     "Número novo (1 a 3 dígitos):", parent=self)
+        if not new or not new.strip():
+            return
+        self.configure(cursor="watch")
+        self.update_idletasks()
+        try:
+            plan = ops.renumber_plan(char, new)
+            if plan.errors and all("permitir sobrescrever" in e for e in plan.errors):
+                if not messagebox.askyesno("Trocar número interno", "\n\n".join(plan.errors).replace(" (marque 'permitir sobrescrever')", "")
+                                           .replace(" (marque 'permitir sobrescrever' se é isso mesmo que você quer)", "")
+                                           + "\n\nContinuar mesmo assim, sobrescrevendo? (o que existir vai para os backups)",
+                                           icon="warning", default="no", parent=self):
+                    return
+                plan = ops.renumber_plan(char, new, overwrite=True)
+        finally:
+            self.configure(cursor="")
+        if plan.errors:
+            return messagebox.showerror("Trocar número interno", "\n".join(plan.errors), parent=self)
+        paths = [d for d, _, _ in plan.trees] + [o for _, _, o in plan.trees if o]
+        bad = [t for t in self.editors() if t.modified and any(os.path.normcase(t.path) == os.path.normcase(x) for x in paths)]
+        if bad:
+            return messagebox.showwarning("Salve antes", "Arquivos abertos com alterações não salvas:\n\n"
+                                          + "\n".join(os.path.basename(t.path) for t in bad), parent=self)
+        if not extras.confirm_plan(self, "Trocar número interno", plan.describe(), "Trocar número"):
+            return
+        self.configure(cursor="watch")
+        self.update_idletasks()
+        try:
+            written = ops.renumber_apply(plan, self.anim_tools)
+        except Exception as e:
+            return messagebox.showerror("Trocar número interno", str(e), parent=self)
+        finally:
+            self.configure(cursor="")
+        for t in list(self.editors()):
+            if not os.path.exists(t.path):
+                self.tabs.forget(t)
+                t.destroy()
+        extras.reload_tabs(self, written)
+        self.created.reload_characters()
+        self.reload_project()
+        self.status(f"{char.display} agora usa o número {new.strip()}: {len(written)} arquivo(s) gravados (originais nos backups)")
+
     def copy_resources(self, char=None, preselect=()):
         return extras.ResourceCopyDialog(self, char or self.selected_char(), None, preselect)
 
@@ -2012,6 +2094,26 @@ class App(th.ctk.CTk):
             creator.open_creator(self)
         except Exception as e:
             messagebox.showerror("Criar personagem do zero", f"Não consegui abrir o módulo creator: {e}", parent=self)
+
+    def npc_spawner(self, npc: str | None = None, where: bool = False):
+        """Módulo à parte (pasta spawner/): troca o NPC que cada spawner de mapa cria. Se faltar, o resto segue normal."""
+        try:
+            import spawner
+            spawner.open_spawner(self, npc=npc, where=where)
+        except Exception as e:
+            messagebox.showerror("Trocar NPC do mapa", f"Não consegui abrir o módulo spawner: {e}", parent=self)
+
+    def galeria(self, fn: str, *a, **kw):
+        """Módulo à parte (pasta galeria/): skins/HUDs, roster visual, instalar personagem e visualizador de IGB."""
+        try:
+            import galeria
+            return getattr(galeria, fn)(self, *a, **kw)
+        except Exception as e:
+            messagebox.showerror("Galeria", f"Não consegui abrir o módulo galeria: {e}", parent=self)
+
+    def _galeria_char(self):
+        """Personagem selecionado na lista (qualquer categoria) para abrir direto na Galeria."""
+        return self.selected_char()
 
     def clone_character(self, char=None):
         return extras.CloneDialog(self, char or self.selected_char())
@@ -2443,8 +2545,11 @@ class CopyPowerDialog(tk.Toplevel):
         self.dst_cb = extras.SearchCombo(top, values=self.names)
         self.dst_cb.grid(row=0, column=3, sticky="ew", padx=8)
         ttk.Label(top, text="Poder:").grid(row=1, column=0, sticky="w", pady=8)
-        self.pow_cb = ttk.Combobox(top, state="readonly")
-        self.pow_cb.grid(row=1, column=1, sticky="ew", padx=8)
+        pf = ttk.Frame(top)
+        pf.grid(row=1, column=1, sticky="ew", padx=8)
+        self.pow_cb = extras.SearchCombo(pf)
+        self.pow_cb.pack(side="left", fill="x", expand=True)
+        th.Button(pf, text="Vários de uma vez...", command=self.copy_many).pack(side="left", padx=(6, 0))
         self.src_desc = ttk.Label(top, style="Dim.TLabel", wraplength=470, justify="left")
         self.src_desc.grid(row=1, column=2, columnspan=2, sticky="w", padx=8)
         self.mode_var = tk.StringVar(value="add")
@@ -2460,7 +2565,8 @@ class CopyPowerDialog(tk.Toplevel):
         self.main_entry.grid(row=0, column=3, padx=6, sticky="w")
         th.Radio(mf, text="Substituir este poder do destino:", value="replace", variable=self.mode_var,
                         command=self._mode_changed).grid(row=1, column=0, sticky="w", pady=(6, 0))
-        self.rep_cb = ttk.Combobox(mf, state="disabled", width=52)
+        self.rep_cb = extras.SearchCombo(mf, width=52)
+        self.rep_cb.configure(state="disabled")
         self.rep_cb.grid(row=1, column=1, columnspan=3, padx=6, pady=(6, 0), sticky="w")
         self.rep_cb.bind("<<ComboboxSelected>>", lambda e: (self._show_rep_desc(), self.preview()))
         self.rep_desc = ttk.Label(mf, style="Dim.TLabel", wraplength=420, justify="left")
@@ -2529,6 +2635,76 @@ class CopyPowerDialog(tk.Toplevel):
     def _char(self, cb) -> pj.Character | None:
         i = cb.current()
         return self.chars[i] if i >= 0 else None
+
+    # ---- vários poderes / FightMoves de uma vez ------------------------------------------
+    def copy_many(self):
+        src, dst = self._char(self.src_cb), self._char(self.dst_cb)
+        if not src or not dst:
+            return self._show("Escolha primeiro o personagem de origem (De) e o de destino (Para).")
+        if src is dst:
+            return self._show("Origem e destino são o mesmo personagem.", error=True)
+        labels = list(self.pow_cb.all_values)
+        if not labels:
+            return
+        picked = extras.pick_many(self, f"Escolha os poderes e FightMoves de {src.display}", labels,
+                                  "Clique marca e desmarca (não precisa segurar Ctrl). Os poderes entram como poderes novos, "
+                                  "cada um com o próximo nome livre; os FightMoves soltos entram juntos, num pacote só.")
+        if not picked:
+            return
+        powers = [self.powers[i] for i in picked if self.powers[i][0]]
+        moves = [self.powers[i][2] for i in picked if not self.powers[i][0]]
+        replace_moves = self.mode_var.get() == "replace"
+        msg = (f"Copiar para {dst.display}:\n\n" + "".join(f"  poder  {dn or tn}\n" for tn, dn, _ in powers)
+               + "".join(f"  move   {m}\n" for m in moves)
+               + "\nCada poder entra como poder novo (o mesmo que a prévia mostraria um por um)."
+               + ("\nOs FightMoves substituem os de mesmo nome no destino." if moves and replace_moves else "")
+               + "\n\nOs originais vão para os backups. Continuar?")
+        if not messagebox.askyesno("Vários de uma vez", msg, parent=self):
+            return
+        opts = dict(independent=self.indep_var.get(), copy_sounds=self.snd_var.get(),
+                    anim_tools=self.app.anim_tools if self.anim_var.get() else None)
+        lines, total = [], 0
+        self.configure(cursor="watch")
+        self.update_idletasks()
+        try:
+            jobs = ([("moves", moves)] if moves else []) + [("power", p) for p in powers]
+            for kind, what in jobs:
+                d = next((c for c in self.app.all_characters() if c.name == dst.name and c.proj is dst.proj), dst)
+                try:
+                    if kind == "moves":
+                        info = transfer.PowerInfo(src.proj, src, move_name=what[0], extra_moves=what[1:])
+                        plan = transfer.build_plan(d.proj, info, d, "", "", None, self.fx_var.get(), replace_moves=replace_moves, **opts)
+                        label = "FightMoves " + ", ".join(what)
+                    else:
+                        tn, dn, _mv = what
+                        info = transfer.PowerInfo(src.proj, src, tn)
+                        nt, nm = transfer.suggest_names(d.proj, d)
+                        plan = transfer.build_plan(d.proj, info, d, nt, nm, None, self.fx_var.get(), **opts)
+                        label = f"{dn or tn} -> {nt} / {nm}"
+                    if plan.errors:
+                        lines.append(f"! {label}: " + "; ".join(plan.errors))
+                        continue
+                    bad = [t for t in self.app.editors() if t.modified and
+                           any(os.path.normcase(t.path) == os.path.normcase(c.path) for c in plan.changes)]
+                    if bad:
+                        lines.append(f"! {label}: salve antes " + ", ".join(os.path.basename(t.path) for t in bad))
+                        break
+                    written = transfer.apply_plan(plan.proj, plan)
+                    total += len(written)
+                    for t in self.app.editors():
+                        if any(os.path.normcase(t.path) == os.path.normcase(x) for x in written):
+                            t.load()
+                    lines.append(f"FEITO  {label}   ({len(written)} arquivo(s))")
+                    lines += [f"  * {w}" for w in plan.warnings]
+                except Exception as e:
+                    lines.append(f"! {what if kind == 'moves' else what[0]}: {e}")
+        finally:
+            self.configure(cursor="")
+        dst.proj._vars = None
+        self.app.fill_characters()
+        self._dst_changed()
+        self._show(f"VÁRIOS DE UMA VEZ -> {dst.display}   ({total} arquivo(s) gravados, originais nos backups)\n\n" + "\n".join(lines))
+        self.app.status(f"{len([l for l in lines if l.startswith('FEITO')])} cópia(s) feitas para {dst.display}")
 
     def _src_changed(self, talent=None):
         c = self._char(self.src_cb)

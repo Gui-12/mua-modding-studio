@@ -734,12 +734,45 @@ def created_files(char: Character) -> tuple[list[str], list[str]]:
     return sorted(files, key=str.lower), sorted(kept, key=str.lower)
 
 
+def send_to_recycle_bin(path: str) -> bool:
+    """Manda um arquivo ou pasta para a Lixeira do Windows (dá para restaurar de lá). False se não conseguiu."""
+    if os.name != "nt" or not os.path.exists(path):
+        return False
+    import ctypes
+    from ctypes import wintypes
+
+    class SHFILEOPSTRUCTW(ctypes.Structure):
+        _fields_ = [("hwnd", wintypes.HWND), ("wFunc", wintypes.UINT), ("pFrom", wintypes.LPCWSTR), ("pTo", wintypes.LPCWSTR),
+                    ("fFlags", ctypes.c_uint16), ("fAnyOperationsAborted", wintypes.BOOL), ("hNameMappings", ctypes.c_void_p),
+                    ("lpszProgressTitle", wintypes.LPCWSTR)]
+
+    op = SHFILEOPSTRUCTW()
+    op.wFunc = 3  # FO_DELETE
+    op.pFrom = os.path.abspath(path) + "\0"  # lista terminada em dois zeros
+    op.fFlags = 0x40 | 0x10 | 0x04 | 0x400  # FOF_ALLOWUNDO (Lixeira) | sem perguntas | silencioso | sem janelas de erro
+    try:
+        r = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
+    except Exception:
+        return False
+    return r == 0 and not op.fAnyOperationsAborted and not os.path.exists(path)
+
+
 def delete_created(char: Character, remove_files: bool) -> dict:
-    """Tira o personagem da aba Criados. Com remove_files, também apaga os arquivos dele do jogo
-    (cada um vai antes para a pasta de backups) e tira o bloco dele do herostat do jogo."""
+    """Tira o personagem da aba Criados. Com remove_files, antes de apagar qualquer coisa compila o personagem numa
+    pasta (como 'Compilar personagem') e manda essa pasta para a Lixeira do Windows; depois apaga os arquivos dele do
+    jogo (cada um também vai para a pasta de backups) e tira o bloco dele do herostat do jogo."""
     proj = char.proj
-    out = {"files": 0, "herostat": False, "kept": []}
+    out = {"files": 0, "herostat": False, "kept": [], "compiled": "", "recycled": False}
     if remove_files:
+        import time as _t
+        stamp = _t.strftime("%Y-%m-%d %H%M")
+        base = os.path.join(os.path.dirname(os.path.abspath(__file__)), "excluidos")
+        folder = os.path.join(base, re.sub(r'[\\/:*?"<>|]', "_", f"{char.display} ({char.name}) - excluído {stamp}"))
+        export_character(char, folder)  # se falhar, nada foi apagado ainda
+        out["compiled"] = folder
+        out["recycled"] = send_to_recycle_bin(folder)
+        if not out["recycled"]:
+            out["compiled"] = folder  # sem Lixeira: a pasta fica em tools/MUAStudio/excluidos
         files, kept = created_files(char)
         out["kept"] = kept
         for r in files:
@@ -1412,3 +1445,238 @@ def rename_effect_apply(plan: transfer.Plan, sp: str, dp: str) -> list[str]:
     proj._cache.pop(sp, None)
     _USAGE_CACHE.clear()
     return [dp] + written
+
+
+# ============================================================ trocar o número do personagem
+def _find_ci(path: str) -> str | None:
+    """O arquivo, sem diferenciar maiúsculas no nome (o jogo tem 21101.IGB e 21105.igb lado a lado)."""
+    if os.path.isfile(path):
+        return path
+    d, b = os.path.split(path)
+    if os.path.isdir(d):
+        for f in os.listdir(d):
+            if f.lower() == b.lower():
+                return os.path.join(d, f)
+    return None
+
+
+class RenumberPlan:
+    def __init__(self):
+        self.moves: list[tuple[str, str]] = []  # arquivos que mudam de nome (origem, destino)
+        self.sets: list[tuple[str, str, str]] = []  # sets de animação: (origem, destino, nome novo do set)
+        self.trees: list[tuple[str, Node, str | None]] = []  # (destino, árvore, arquivo antigo a apagar ou None)
+        self.stats: Node | None = None
+        self.stats_target = ""  # "snippet:<caminho>" ou "herostat"
+        self.errors: list[str] = []
+        self.warnings: list[str] = []
+        self.info: list[str] = []
+        self.proj: Project | None = None
+
+    def describe(self) -> str:
+        p = self.proj
+        L = []
+        if self.errors:
+            L += ["NÃO É POSSÍVEL TROCAR:"] + [f"  ! {e}" for e in self.errors] + [""]
+        L += self.info + ["", "ARQUIVOS (todos com backup):"]
+        for s, d in self.moves:
+            L.append(f"  {p.rel(s)}  ->  {p.rel(d)}")
+        for s, d, n in self.sets:
+            L.append(f"  {p.rel(s)}  ->  {p.rel(d)}   (set de animações, nome interno vira {n})")
+        for d, _, old in self.trees:
+            L.append(f"  {p.rel(old)}  ->  {p.rel(d)}   (reescrito)" if old and os.path.normcase(old) != os.path.normcase(d)
+                     else f"  {p.rel(d)}   (referências atualizadas)")
+        L.append(f"  bloco do herostat: {'herostat do jogo' if self.stats_target == 'herostat' else self.stats_target[8:]}")
+        if self.warnings:
+            L += ["", "PONTOS PARA CONFERIR:"] + [f"  * {w}" for w in self.warnings]
+        return "\n".join(L)
+
+
+def renumber_plan(char: Character, new_num: str, overwrite: bool = False) -> RenumberPlan:
+    """Troca o número do personagem (o começo das skins e do set de animação), ex.: 100 -> 211:
+    skins 10001.. viram 21101.., HUDs, manequim, telas de carregamento, sets 100_x viram 211_x, pacotes
+    <nome>_10001 viram <nome>_21101 (com o conteúdo atualizado), skin_filter nos moves e o herostat."""
+    proj = char.proj
+    plan = RenumberPlan()
+    plan.proj = proj
+    new_num = new_num.strip()
+    if not char.skins:
+        plan.errors.append(f"{char.display} não tem skin no herostat")
+        return plan
+    old_num = char.skins[0][0][:-2]
+    if not re.fullmatch(r"\d{1,3}", new_num):
+        plan.errors.append("o número novo deve ter 1 a 3 dígitos")
+        return plan
+    if new_num == old_num:
+        plan.errors.append(f"{char.display} já usa o número {old_num}")
+        return plan
+    skin_map = {s: new_num + s[len(old_num):] for s, _ in char.skins if s.startswith(old_num)}
+    if len(skin_map) < len(char.skins):
+        plan.warnings.append("skins que não começam com o número do personagem ficam como estão: "
+                             + ", ".join(s for s, _ in char.skins if s not in skin_map))
+    others = []
+    try:
+        hs = proj.resolve("data/herostat")
+        if hs:
+            others = [Character(proj, s) for s in proj.load(hs).children if s.name == "stats" and s.get("name")
+                      and s.get("name").lower() != char.name.lower()]
+    except Exception:
+        pass
+    users = [o.display for o in others if o.skins and o.skins[0][0][:-2] == new_num]
+    if users:
+        (plan.warnings if overwrite else plan.errors).append(
+            f"o número {new_num} já é usado por {', '.join(users)} no herostat"
+            + ("" if overwrite else " (marque 'permitir sobrescrever' se é isso mesmo que você quer)"))
+    root = proj.root
+    targets: list[str] = []
+
+    def plan_move(rel_old: str, rel_new: str):
+        sp = _find_ci(os.path.join(root, *rel_old.split("/")))
+        if not sp:
+            return
+        dp = os.path.join(root, *rel_new.split("/"))
+        plan.moves.append((sp, dp))
+        targets.append(dp)
+
+    for s, ns in skin_map.items():
+        for d in ("actors/{}.igb", "hud/hud_head_{}.igb", "ui/models/mannequin/{}.igb", "textures/loading/{}.igb"):
+            plan_move(d.format(s), d.format(ns))
+    if f"{old_num}01" not in skin_map:
+        plan_move(f"ui/models/mannequin/{old_num}01.igb", f"ui/models/mannequin/{new_num}01.igb")
+    set_map: dict[str, str] = {}
+    for v in [char.anims] + char.package_entries("actoranimdb"):
+        if v and re.match(rf"^{re.escape(old_num)}_", v) and v.lower() not in set_map:
+            set_map[v.lower()] = new_num + v[len(old_num):]
+            sp = _find_ci(os.path.join(root, "actors", v + ".igb"))
+            if sp:
+                dp = os.path.join(root, "actors", set_map[v.lower()] + ".igb")
+                plan.sets.append((sp, dp, set_map[v.lower()]))
+                targets.append(dp)
+            else:
+                plan.warnings.append(f"o set actors/{v}.igb não existe; só o nome é trocado nas referências")
+
+    def rw(v: str, key: str) -> str:
+        if v in skin_map:
+            return skin_map[v]
+        if v.lower() in set_map:
+            return set_map[v.lower()]
+        m = re.fullmatch(r"(.*hud_head_)(\d+)", v, re.I)
+        if m and m.group(2) in skin_map:
+            return m.group(1) + skin_map[m.group(2)]
+        if key == "skin_filter":
+            return " ".join(skin_map.get(x, x) for x in v.split())
+        return v
+
+    for p in char.packages:
+        m = re.match(r"^(.+?)_(\d+)((?:_nc|_c)?)\.pkgb$", os.path.basename(p), re.I)
+        if not m or m.group(2) not in skin_map:
+            continue
+        tree = proj.load(p).clone()
+        for n in tree.walk():
+            for a in n.attrs:
+                a[1] = rw(a[1], a[0].lower())
+        dp = os.path.join(os.path.dirname(p), f"{m.group(1)}_{skin_map[m.group(2)]}{m.group(3)}.pkgb")
+        plan.trees.append((dp, tree, p))
+        targets.append(dp)
+    for p in [char.powerstyle_path, char.talents_path] + char.entity_paths:
+        if not p:
+            continue
+        tree = proj.load(p).clone()
+        hit = 0
+        for n in tree.walk():
+            for a in n.attrs:
+                nv = rw(a[1], a[0].lower()) if a[0].lower() in ("skin_filter", "skin") or a[1].lower() in set_map else a[1]
+                if nv != a[1]:
+                    a[1] = nv
+                    hit += 1
+        if hit:
+            plan.trees.append((p, tree, None))
+    st = char.stats.clone()
+    for a in st.attrs:
+        k = a[0].lower()
+        if k == "skin":
+            a[1] = skin_map.get(a[1], a[1])
+        elif k == "characteranims":
+            a[1] = set_map.get(a[1].lower(), a[1])
+    plan.stats = st
+    snippet = getattr(proj, "snippets", {}).get(char.name.lower())
+    plan.stats_target = f"snippet:{snippet}" if snippet else "herostat"
+    clash = [proj.rel(t) for t in targets if _find_ci(t) and not any(os.path.normcase(t) == os.path.normcase(s) for s, _ in plan.moves)]
+    if clash:
+        (plan.warnings if overwrite else plan.errors).append(
+            f"{len(clash)} arquivo(s) com o número novo já existem" + (" e serão sobrescritos (vão para os backups)" if overwrite
+                                                                         else " (marque 'permitir sobrescrever')") + ": "
+            + ", ".join(clash[:8]) + (" ..." if len(clash) > 8 else ""))
+    plan.info += [f"TROCAR NÚMERO de {char.display} ({char.name}): {old_num} -> {new_num}",
+                  "skins: " + ", ".join(f"{a}->{b}" for a, b in skin_map.items()),
+                  "sets de animação: " + (", ".join(f"{a}->{b}" for a, b in set_map.items()) or "nenhum começa com o número")]
+    plan.warnings.append("os .igb de skin mudam só de nome; se alguma skin ficar sem textura no jogo, o número antigo está gravado "
+                         "dentro do arquivo")
+    return plan
+
+
+def renumber_apply(plan: RenumberPlan, anim_tools=None) -> list[str]:
+    if plan.errors:
+        raise ValueError("; ".join(plan.errors))
+    proj = plan.proj
+    written = []
+    for s, d in plan.moves:
+        proj.backup(s)
+        if _find_ci(d):
+            proj.backup(_find_ci(d))
+        os.makedirs(os.path.dirname(d), exist_ok=True)
+        shutil.copy2(s, d + ".tmp~")
+        os.replace(d + ".tmp~", d)
+        if os.path.normcase(s) != os.path.normcase(d):
+            os.remove(s)
+        written.append(d)
+    for s, d, name in plan.sets:
+        proj.backup(s)
+        done = False
+        if anim_tools is not None and getattr(anim_tools, "available", False):
+            try:
+                built = anim_tools.assemble(s, set(), [], set_name=name)
+                shutil.copy2(built, d)
+                done = True
+            except Exception as e:
+                plan.warnings.append(f"set {os.path.basename(d)}: nome interno não regravado ({e}); ficou como cópia simples")
+            finally:
+                anim_tools.cleanup()
+        if not done:
+            shutil.copy2(s, d)
+        os.remove(s)
+        written.append(d)
+    for d, tree, old in plan.trees:
+        proj.save(d, tree)
+        written.append(d)
+        if old and os.path.normcase(old) != os.path.normcase(d):
+            proj.backup(old)
+            for x in (old, old + ".txt"):
+                if os.path.isfile(x):
+                    os.remove(x)
+            proj._cache.pop(old, None)
+    if plan.stats_target == "herostat":
+        hs = proj.resolve("data/herostat")
+        root = proj.load(hs).clone()
+        for i, s in enumerate(root.children):
+            if s.name == "stats" and s.get("name", "").lower() == plan.stats.get("name", "").lower():
+                root.children[i] = plan.stats
+        proj.save(hs, root)
+        written.append(hs)
+    else:
+        sp = plan.stats_target[8:]
+        shutil.copy2(sp, sp + ".bak")
+        xmlb.write_text_file(sp, xmlb.format_text(plan.stats).replace("XMLB stats {", "   stats {", 1))
+        man = os.path.splitext(sp)[0] + ".arquivos.json"
+        if os.path.isfile(man):  # a lista do que o personagem criou passa a ter os nomes novos
+            import json
+            ren = {proj.rel(s).lower(): proj.rel(d) for s, d in plan.moves}
+            ren.update({proj.rel(s).lower(): proj.rel(d) for s, d, _ in plan.sets})
+            ren.update({proj.rel(o).lower(): proj.rel(d) for d, _, o in plan.trees if o})
+            ren.update({(proj.rel(o) + ".txt").lower(): proj.rel(d) + ".txt" for d, _, o in plan.trees if o})
+            with open(man, encoding="utf-8") as f:
+                items = json.load(f)
+            with open(man, "w", encoding="utf-8") as f:
+                json.dump(sorted({ren.get(x.lower(), x) for x in items}), f, indent=1)
+        written.append(sp)
+    proj._cache.clear()
+    return written
