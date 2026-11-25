@@ -38,6 +38,40 @@ def read_mode() -> str:
         return "dark"
 
 
+def read_settings() -> dict:
+    try:
+        with open(SETTINGS, encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+# pastas padrão dos seletores de arquivo (Ajustes): mods/avulsos, skins (.igb) e HUDs
+FOLDER_KINDS = (("mods", "Mods e personagens avulsos"), ("skins", "Skins (.igb)"), ("huds", "HUDs"))
+
+
+def default_dir(kind: str) -> str | None:
+    """Pasta padrão escolhida em Ajustes (None se não houver ou se ela não existir mais)."""
+    d = (read_settings().get("folders") or {}).get(kind) or ""
+    return d if d and os.path.isdir(d) else None
+
+
+def set_default_dir(kind: str, path: str | None):
+    data = read_settings()
+    folders = dict(data.get("folders") or {})
+    if path:
+        folders[kind] = os.path.normpath(path)
+    else:
+        folders.pop(kind, None)
+    data["folders"] = folders
+    try:
+        with open(SETTINGS, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=1, ensure_ascii=False)
+    except OSError:
+        pass
+
+
 def save_mode(mode: str):
     """Grava o tema preservando o resto do settings.json."""
     data = {}

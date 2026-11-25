@@ -71,7 +71,7 @@ class FileField(tk.Frame):
 
     def browse(self):
         p = filedialog.askopenfilename(parent=self.win, filetypes=IGB_TYPES, title="Escolha o arquivo .igb",
-                                       initialdir=self.win.last_dir)
+                                       initialdir=self.win.last_dir or th.default_dir("skins"))
         if p:
             self.win.last_dir = os.path.dirname(p)
             self.var.set(os.path.normpath(p))
@@ -807,7 +807,7 @@ class CreatorWindow(tk.Toplevel):
             self.vtree.insert(root, "end", text="(nenhum .igb encontrado na pasta deste personagem)")
 
     def view_other(self):
-        p = filedialog.askopenfilename(parent=self, filetypes=IGB_TYPES, initialdir=self.last_dir)
+        p = filedialog.askopenfilename(parent=self, filetypes=IGB_TYPES, initialdir=self.last_dir or th.default_dir("skins"))
         if p:
             self.last_dir = os.path.dirname(p)
             self.view_file(os.path.normpath(p))

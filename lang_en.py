@@ -908,4 +908,16 @@ EN.update({
     'Efeitos e models': 'Effects and models',
     'Clonar / novo mod': 'Clone / new mod',
     'Compilar / exportar': 'Compile / export',
+    # pastas padrão (Ajustes)
+    'Pastas padrão': 'Default folders',
+    'Os seletores de arquivo abrem direto nestas pastas.': 'File pickers open directly in these folders.',
+    'Mods e personagens avulsos': 'Mods and standalone characters',
+    'Skins (.igb)': 'Skins (.igb)',
+    'HUDs': 'HUDs',
+    'Escolher...': 'Choose...',
+    'Limpar': 'Clear',
+    '(não definida: o seletor abre na última pasta usada)': '(not set: the picker opens in the last folder used)',
+    'Pasta padrão: {}': 'Default folder: {}',
+    'Pasta padrão ({}): {}': 'Default folder ({}): {}',
+    'nenhuma': 'none',
 })

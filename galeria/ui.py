@@ -890,7 +890,8 @@ class CharacterWindow:
         c = self._need()
         if c is None:
             return
-        p = filedialog.askopenfilename(parent=self.win, title=f"Skin nova para o traje {c[0]} ({c[1]})", filetypes=[("Skin IGB", "*.igb")])
+        p = filedialog.askopenfilename(parent=self.win, title=f"Skin nova para o traje {c[0]} ({c[1]})", filetypes=[("Skin IGB", "*.igb")],
+                                       initialdir=th.default_dir("skins"))
         if not p:
             return
         owners = core.used_skins(self.proj, self.name).get(c[1])
@@ -902,7 +903,7 @@ class CharacterWindow:
             self._done(f"Skin do traje {c[0]} trocada ({c[1]})", c[0])
 
     def _hud_source(self, title):
-        p = filedialog.askopenfilename(parent=self.win, title=title, filetypes=IMG_TYPES)
+        p = filedialog.askopenfilename(parent=self.win, title=title, filetypes=IMG_TYPES, initialdir=th.default_dir("huds"))
         if not p:
             return None
         if p.lower().endswith(".igb"):
@@ -937,7 +938,8 @@ class CharacterWindow:
         if not target:
             return messagebox.showerror("Adicionar traje", "Não há número de skin livre na faixa deste personagem.", parent=self.win)
         tpl = self.current() or core.costumes(s)[0]
-        p = filedialog.askopenfilename(parent=self.win, title=f"Skin do traje novo ({target})", filetypes=[("Skin IGB", "*.igb")])
+        p = filedialog.askopenfilename(parent=self.win, title=f"Skin do traje novo ({target})", filetypes=[("Skin IGB", "*.igb")],
+                                       initialdir=th.default_dir("skins"))
         if not p:
             return
         name = simpledialog.askstring("Adicionar traje", "Nome do traje novo (aparece no jogo):", parent=self.win)
@@ -1691,12 +1693,13 @@ class SkinPackDialog:
         self.win.destroy()
 
     def pick_dir(self):
-        p = filedialog.askdirectory(parent=self.win, title="Pasta do pacote de skins")
+        p = filedialog.askdirectory(parent=self.win, title="Pasta do pacote de skins", initialdir=th.default_dir("skins"))
         if p:
             self.open(p)
 
     def pick_zip(self):
-        p = filedialog.askopenfilename(parent=self.win, title="ZIP do pacote de skins", filetypes=[("ZIP", "*.zip")])
+        p = filedialog.askopenfilename(parent=self.win, title="ZIP do pacote de skins", filetypes=[("ZIP", "*.zip")],
+                                       initialdir=th.default_dir("skins"))
         if p:
             self.open(p)
 
@@ -2782,12 +2785,13 @@ class InstallDialog:
         self.win.destroy()
 
     def pick_dir(self):
-        p = filedialog.askdirectory(parent=self.win, title="Pasta do personagem")
+        p = filedialog.askdirectory(parent=self.win, title="Pasta do personagem", initialdir=th.default_dir("mods"))
         if p:
             self.open(p)
 
     def pick_zip(self):
-        p = filedialog.askopenfilename(parent=self.win, title="ZIP do personagem", filetypes=[("ZIP", "*.zip")])
+        p = filedialog.askopenfilename(parent=self.win, title="ZIP do personagem", filetypes=[("ZIP", "*.zip")],
+                                       initialdir=th.default_dir("mods"))
         if p:
             self.open(p)
 

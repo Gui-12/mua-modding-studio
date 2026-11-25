@@ -1121,8 +1121,9 @@ class App(th.ctk.CTk):
         if not self.settings_path:
             return
         try:
+            data = th.read_settings()  # mantém o que outras partes gravam (pastas padrão, tema...)
             with open(self.settings_path, "w", encoding="utf-8") as f:
-                json.dump({"other": [p.root for p in self.others], "loose": [p.folder for p in self.loose],
+                json.dump({**data, "other": [p.root for p in self.others], "loose": [p.folder for p in self.loose],
                            "lang": self.lang_var.get() if hasattr(self, "lang_var") else i18n.read_saved(),
                            "theme": th.read_mode()}, f, indent=1)
         except OSError:
@@ -1150,7 +1151,8 @@ class App(th.ctk.CTk):
         return proj
 
     def add_loose(self, path: str | None = None):
-        path = path or filedialog.askdirectory(parent=self, title="Pasta do personagem (a do mod, com data/actors/packages dentro)")
+        path = path or filedialog.askdirectory(parent=self, title="Pasta do personagem (a do mod, com data/actors/packages dentro)",
+                                               initialdir=th.default_dir("mods"))
         if not path:
             return None
         if self._known(path):
@@ -2056,8 +2058,10 @@ class App(th.ctk.CTk):
         """Ajustes: tema, idioma, backups, reler o herostat e o insight.exe do Alchemy (usado pelo Criador)."""
         f = tk.Frame(parent, bg=PANEL)
         th.area_title(f, "Ajustes")
-        body = tk.Frame(f, bg=PANEL)
-        body.pack(fill="both", expand=True, padx=th.px(12))
+        sf = th.ScrollFrame(f, bg=PANEL)  # o painel é mais alto que telas pequenas: rola em vez de cortar
+        sf.pack(fill="both", expand=True)
+        body = tk.Frame(sf.inner, bg=PANEL)
+        body.pack(fill="both", expand=True, padx=th.px(12), pady=(0, th.px(12)))
 
         def section(text):
             tk.Label(body, text=text, font=th.UI_SB, bg=PANEL, fg=FG, anchor="w").pack(fill="x", pady=(th.px(10), th.px(4)))
@@ -2073,6 +2077,23 @@ class App(th.ctk.CTk):
         section("Projeto")
         th.ToolButton(body, "Abrir pasta de backups", "folder", self.open_backups, bg=PANEL).pack(fill="x", pady=(0, th.px(6)))
         th.ToolButton(body, "Reler o herostat", None, self.reload_project, bg=PANEL).pack(fill="x")
+        section("Pastas padrão")
+        tk.Label(body, text="Os seletores de arquivo abrem direto nestas pastas.", font=th.UI_XS, bg=PANEL, fg=DIM,
+                 anchor="w", justify="left").pack(fill="x")
+        self.folder_lbls = {}
+        for kind, label in th.FOLDER_KINDS:
+            tk.Label(body, text=label, font=th.UI_S, bg=PANEL, fg=FG, anchor="w").pack(fill="x", pady=(th.px(8), 0))
+            lb = tk.Label(body, text="", font=th.MONO_XS, bg=PANEL, fg=DIM, anchor="w", justify="left")
+            lb.pack(fill="x")
+            self.folder_lbls[kind] = lb
+            row = tk.Frame(body, bg=PANEL)
+            row.pack(fill="x", pady=(th.px(4), 0))
+            th.ToolButton(row, "Escolher...", "folder", lambda k=kind: self.pick_default_dir(k), bg=PANEL).pack(side="left")
+            th.ToolButton(row, "Limpar", None, lambda k=kind: self.pick_default_dir(k, clear=True), bg=PANEL).pack(
+                side="left", padx=(th.px(6), 0))
+        body.bind("<Configure>", lambda e: [lb.configure(wraplength=max(th.px(120), e.width - th.px(8)))
+                                            for lb in self.folder_lbls.values()], add="+")
+        self._show_default_dirs()
         section("Insight (Alchemy)")
         self.insight_lbl = tk.Label(body, text="", font=th.MONO_XS, bg=PANEL, fg=DIM, anchor="w", justify="left")
         self.insight_lbl.pack(fill="x")
@@ -2080,6 +2101,22 @@ class App(th.ctk.CTk):
         th.ToolButton(body, "Escolher insight.exe...", None, self.pick_insight, bg=PANEL).pack(fill="x", pady=(th.px(6), 0))
         self._show_insight()
         return f
+
+    def _show_default_dirs(self):
+        for kind, lb in self.folder_lbls.items():
+            lb.configure(text=th.default_dir(kind) or "(não definida: o seletor abre na última pasta usada)")
+
+    def pick_default_dir(self, kind: str, clear: bool = False):
+        label = dict(th.FOLDER_KINDS)[kind]
+        if clear:
+            th.set_default_dir(kind, None)
+        else:
+            p = filedialog.askdirectory(parent=self, title=f"Pasta padrão: {label}", initialdir=th.default_dir(kind))
+            if not p:
+                return
+            th.set_default_dir(kind, p)
+        self._show_default_dirs()
+        self.status(f"Pasta padrão ({label}): {th.default_dir(kind) or 'nenhuma'}")
 
     _CREATOR_SETTINGS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "creator", "settings.json")
 
