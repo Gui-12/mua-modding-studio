@@ -809,7 +809,7 @@ class App(th.ctk.CTk):
         tb.pack(fill="x", padx=th.px(10), pady=th.px(7))
         self.toolbar = tb
         TB = th.ToolButton
-        tb.add(TB(tb, "Salvar e compilar", "bolt", self.save_current, kbd="Ctrl+S", kind="accent"),
+        tb.add(TB(tb, "Salvar e compilar", "play", self.save_current, kbd="Ctrl+S", kind="primary"),
                "Salvar e compilar", self.save_current, gap=0)
         tb.separator()
         grp = tk.Frame(tb, bg=PANEL)
@@ -836,45 +836,56 @@ class App(th.ctk.CTk):
         main = ttk.Panedwindow(self, orient="horizontal")
         main.pack(fill="both", expand=True)
 
-        # esquerda
+        # esquerda: Elenco (busca + Origem + uma lista) e Arquivos (vai para a área Explorar na fase 3)
         lf = tk.Frame(main, bg=PANEL)
-        # legenda das bolinhas dos personagens
-        leg = tk.Frame(lf, bg=PANEL)
-        leg.pack(side="bottom", fill="x")
-        th.hline(leg)
-        lr = tk.Frame(leg, bg=PANEL)
-        lr.pack(fill="x", padx=8, pady=4)
-        for color, text in ((th.ST_GAME, "no jogo"), (th.ST_OUT, "fora do jogo"), (th.ST_OTHER, "outro jogo"),
-                            (th.ST_CREATED, "criado")):
-            tk.Label(lr, image=th.dot(color, 12, 7), text=text, compound="left", font=th.UI_XS, bg=PANEL, fg=DIM,
-                     padx=2).pack(side="left", padx=(0, 6))
         left = ttk.Notebook(lf)
         left.pack(fill="both", expand=True)
         self.left = left
+        el = tk.Frame(left, bg=PANEL)
+        left.add(el, text="Elenco")
+        self.elenco = el
         self.filter_var = tk.StringVar()
+        self.npc_filter = self.filter_var  # um campo de busca só, para todas as origens
+        top = tk.Frame(el, bg=PANEL)
+        top.pack(fill="x", padx=th.px(8), pady=(th.px(4), th.px(8)))
+        th.SearchEntry(top, self.filter_var, "Filtrar nome ou nome interno...").pack(fill="x")
+        orow = tk.Frame(top, bg=PANEL)
+        orow.pack(fill="x", pady=(th.px(8), 0))
+        tk.Label(orow, text="Origem", font=th.UI_S, bg=PANEL, fg=DIM).pack(side="left", padx=(0, th.px(8)))
+        self.origin_cb = ttk.Combobox(orow, state="readonly")
+        self.origin_cb.pack(side="left", fill="x", expand=True)
+        self.origin_cb.bind("<<ComboboxSelected>>", lambda e: self.set_origin(self._origin_keys[self.origin_cb.current()]))
+        # legenda: forma + texto (cor nunca sozinha)
+        leg = tk.Frame(el, bg=PANEL)
+        leg.pack(side="bottom", fill="x")
+        th.hline(leg)
+        lr = tk.Frame(leg, bg=PANEL)
+        lr.pack(fill="x", padx=th.px(8), pady=th.px(4))
+        for i, (kind, text) in enumerate((("game", "no jogo"), ("out", "fora do jogo"), ("other", "outro jogo"), ("created", "criado"))):
+            tk.Label(lr, image=th.status_img(kind), text=text, compound="left", font=th.UI_XS, bg=PANEL, fg=DIM, padx=th.px(2)).grid(
+                row=i // 2, column=i % 2, sticky="w", padx=(0, th.px(14)), pady=1)
+        th.hline(el)
+        box = tk.Frame(el, bg=PANEL)
+        box.pack(fill="both", expand=True)
         self.trees: dict[str, ttk.Treeview] = {}
         self.tree_frames = {}
+        self.side_filters: dict[str, tk.StringVar] = {}
         side_btn = {"created": ("Clonar personagem / novo mod...", "copy", self.clone_character),
                     "other": ("Carregar pasta de outro jogo...", "folder", self.add_game),
                     "loose": ("Adicionar personagem (pasta)...", "people", self.add_loose)}
-        self.npc_filter = tk.StringVar()
-        self.side_filters: dict[str, tk.StringVar] = {}
-        for key, title in (("main", "Heróis"), ("npc", "NPCs"), ("created", "Criados"), ("other", "Outro jogo"), ("loose", "Avulsos")):
-            cf = ttk.Frame(left)
-            if key == "main":
-                th.SearchEntry(cf, self.filter_var, "Filtrar herói ou nome interno...").pack(fill="x", padx=8, pady=(2, 8))
-            elif key == "npc":
-                th.SearchEntry(cf, self.npc_filter, "Filtrar NPC, nome interno ou powerstyle...").pack(fill="x", padx=8, pady=(2, 8))
-            else:
+        self._origin_keys = ["all", "main", "npc", "created", "other", "loose"]
+        self._origin_names = {"all": "Todos", "main": "Jogo", "npc": "NPCs", "created": "Criados", "other": "Outro jogo",
+                              "loose": "Avulsos"}
+        for key in self._origin_keys:
+            cf = tk.Frame(box, bg=PANEL)
+            if key in side_btn:
+                # as ações da origem aparecem quando ela está escolhida
                 text, icon, cmd = side_btn[key]
-                TB(cf, text, icon, cmd, icon_color=ACCENT).pack(fill="x", padx=8, pady=(2, 4))
+                TB(cf, text, icon, cmd, icon_color=ACCENT).pack(fill="x", padx=th.px(8), pady=(th.px(6), th.px(4)))
                 if key in ("other", "loose"):
-                    TB(cf, "Limpar lista", "close", lambda k=key: self.clear_projects(k), icon_color=DIM).pack(fill="x", padx=8, pady=(0, 4))
-                fv = tk.StringVar()
-                self.side_filters[key] = fv
-                th.SearchEntry(cf, fv, "Filtrar personagem ou nome interno...").pack(fill="x", padx=8, pady=(2, 8))
-                fv.trace_add("write", lambda *a: self.fill_characters())
-            th.hline(cf)
+                    TB(cf, "Limpar lista", "close", lambda k=key: self.clear_projects(k), icon_color=DIM).pack(
+                        fill="x", padx=th.px(8), pady=(0, th.px(4)))
+                th.hline(cf)
             t = self._tree(cf, columns=("info",))
             t.bind("<<TreeviewOpen>>", self._char_open)
             t.bind("<Double-1>", lambda e: self._activate(e.widget))
@@ -884,11 +895,10 @@ class App(th.ctk.CTk):
             self.trees[key] = t
             self.tree_frames[key] = cf
             self._acts[t] = {}
-            left.add(cf, text=title)
         self.ctree = self.trees["main"]
         self.actions = self._acts[self.ctree]
+        self.origin = None
         self.filter_var.trace_add("write", lambda *a: self.fill_characters())
-        self.npc_filter.trace_add("write", lambda *a: self.fill_npcs())
         ff = ttk.Frame(left)
         self.ftree = self._tree(ff)
         self._acts[self.ftree] = {}
@@ -897,6 +907,7 @@ class App(th.ctk.CTk):
         self.ftree.bind("<Return>", lambda e: self._activate(e.widget))
         left.add(ff, text="Arquivos")
         self.fill_files()
+        self.set_origin("main")
         main.add(lf, weight=0)
 
         # centro
@@ -1141,7 +1152,7 @@ class App(th.ctk.CTk):
         self.fill_characters()
         self.fill_files()
         if show:
-            self.left.select(self.tree_frames[show])
+            self.set_origin(show)
 
     def _use(self, tree):
         """As funções da árvore trabalham sobre a árvore em que o usuário clicou."""
@@ -1163,18 +1174,45 @@ class App(th.ctk.CTk):
             self._names = names
         return self._names
 
-    def char_status(self, c: pj.Character) -> tuple[str, str]:
-        """Cor e texto do status: verde no jogo, vermelho fora, azul outro jogo, amarelo criado."""
+    def char_status(self, c: pj.Character) -> tuple[str, str, str]:
+        """Cor, texto e forma do status: ● no jogo, ○ fora do jogo, ■ outro jogo, ◆ criado."""
         p = c.proj
         if p is self.created or getattr(p, "kind", "") == "criado":
-            return th.ST_CREATED, "criado no MUA Studio"
+            return th.ST_CREATED, "criado no MUA Studio", "created"
         if p in self.others:
-            return th.ST_OTHER, f"de outro jogo ({p.label})"
+            return th.ST_OTHER, f"de outro jogo ({p.label})", "other"
         if p is self.proj:
-            return th.ST_GAME, "no npcstat do jogo" if getattr(c, "is_npc", False) else "no herostat do jogo"
+            return th.ST_GAME, "no npcstat do jogo" if getattr(c, "is_npc", False) else "no herostat do jogo", "game"
         if c.name.lower() in self._game_names():
-            return th.ST_GAME, "registrado no jogo"
-        return th.ST_OUT, "fora do jogo (não está no herostat nem no npcstat)"
+            return th.ST_GAME, "registrado no jogo", "game"
+        return th.ST_OUT, "fora do jogo (não está no herostat nem no npcstat)", "out"
+
+    def status_img(self, c: pj.Character, size: int = 14, d: int = 9):
+        return th.status_img(self.char_status(c)[2], size, d)
+
+    # ---- Elenco: origem escolhida no combobox ---------------------------------------------------
+    def set_origin(self, key: str):
+        if key not in self.tree_frames:
+            key = "main"
+        for f in self.tree_frames.values():
+            f.pack_forget()
+        self.tree_frames[key].pack(fill="both", expand=True)
+        self.origin = key
+        self._use(self.trees[key])
+        self.left.select(self.elenco)
+        self._origin_labels()
+
+    def _origin_labels(self):
+        try:
+            npcs = len(self.proj.npcs())
+        except Exception:
+            npcs = 0
+        n = {"main": len(self.proj.characters), "npc": npcs, "created": len(self.created.characters),
+             "other": sum(len(p.characters) for p in self.others), "loose": sum(len(p.characters) for p in self.loose)}
+        n["all"] = sum(n.values())
+        self.origin_cb["values"] = [f"{i18n.tr(self._origin_names[k])} ({n[k]})" for k in self._origin_keys]
+        if self.origin in self._origin_keys:
+            self.origin_cb.current(self._origin_keys.index(self.origin))
 
     def fill_characters(self):
         self._names = None
@@ -1188,23 +1226,48 @@ class App(th.ctk.CTk):
                 parent = ""
                 if key != "main":
                     parent = t.insert("", "end", text=p.label, values=(f"{len(p.characters)} personagem(ns)",), open=True,
-                                      tags=("proj",), image=th.square(ACCENT, 14, 8))
+                                      tags=("proj",), image=th.mark(ACCENT, 14, 8))
                     acts[parent] = ("proj", p)
                     if not p.characters:
                         t.insert(parent, "end", text="(nenhum personagem reconhecido; veja a aba Arquivos)", tags=("dim",))
-                qk = q if key == "main" else (self.side_filters[key].get().lower().strip() if key in getattr(self, "side_filters", {}) else "")
+                qk = q  # um campo de busca só para todas as origens
                 shown = 0
                 for c in p.characters:
                     if qk and not all(w in f"{c.display} {c.name}".lower() for w in qk.split()):
                         continue
                     shown += 1
-                    iid = t.insert(parent, "end", text=c.display, values=(c.name,), tags=("char",),
-                                   image=th.dot(self.char_status(c)[0], 14, 8))
+                    iid = t.insert(parent, "end", text=c.display, values=(c.name,), tags=("char",), image=self.status_img(c))
                     acts[iid] = ("char", c)
                     t.insert(iid, "end", text="...")
             if key != "main" and not projs:
                 t.insert("", "end", text="(nada carregado: use o botão acima)", tags=("dim",))
         self.fill_npcs()
+        self.fill_all()
+        if self.origin:
+            self._origin_labels()
+
+    def fill_all(self):
+        """Origem 'Todos': uma lista só com heróis do jogo, NPCs, criados, outro jogo e avulsos."""
+        t = self.trees.get("all")
+        if t is None:
+            return
+        acts = self._acts[t]
+        acts.clear()
+        t.delete(*t.get_children())
+        q = self.filter_var.get().lower().strip()
+        try:
+            npcs = list(self.proj.npcs())
+        except Exception:
+            npcs = []
+        chars = list(self.proj.characters) + npcs + list(self.created.characters)
+        for p in self.others + self.loose:
+            chars += list(p.characters)
+        for c in chars:
+            if q and not all(w in f"{c.display} {c.name}".lower() for w in q.split()):
+                continue
+            iid = t.insert("", "end", text=c.display, values=(c.name,), tags=("char",), image=self.status_img(c))
+            acts[iid] = ("char", c)
+            t.insert(iid, "end", text="...")
 
     def fill_npcs(self):
         """Aba NPCs: os NPCs do npcstat que lutam (têm powerstyle), com o mesmo detalhamento dos heróis."""
@@ -1223,8 +1286,7 @@ class App(th.ctk.CTk):
         for c in npcs:
             if q and q not in c.display.lower() and q not in c.name.lower() and q not in c.powerstyle.lower():
                 continue
-            iid = t.insert("", "end", text=c.display, values=(c.powerstyle,), tags=("char",),
-                           image=th.dot(self.char_status(c)[0], 14, 8))
+            iid = t.insert("", "end", text=c.display, values=(c.powerstyle,), tags=("char",), image=self.status_img(c))
             acts[iid] = ("char", c)
             t.insert(iid, "end", text="...")
         if not npcs:
@@ -1291,7 +1353,7 @@ class App(th.ctk.CTk):
 
     def _leaf(self, parent, text, action, info="", kind="", color=None):
         iid = self.ctree.insert(parent, "end", text=text, values=(info,), tags=(kind,) if kind else (),
-                                image=th.square(color, 14, 6) if color else th.blank())
+                                image=th.mark(color, 14, 6) if color else th.blank())
         self.actions[iid] = action
         return iid
 
@@ -1308,7 +1370,7 @@ class App(th.ctk.CTk):
             except Exception:
                 pass
         g = self.ctree.insert(iid, "end", text="Moves", values=(str(len(moves)),), open=True, tags=("group",),
-                              image=th.square(th.SYN_KEY, 14, 6))
+                              image=th.mark(th.SYN_KEY, 14, 6))
         for m in moves:
             nm = m.get("name")
             self._leaf(g, nm, ("open", pp, r"^\s*name\s*=\s*" + re.escape(nm) + r"\s*;"),
@@ -1366,7 +1428,7 @@ class App(th.ctk.CTk):
 
         for label, fn, color, info in (("Efeitos", fill_fx, th.SYN_PATH, ""), ("Models", fill_md, th.SYN_VAR, ""),
                                        ("Pacotes", fill_pk, th.PINK, str(len(c.packages)))):
-            g = tree.insert(iid, "end", text=label, values=(info,), image=th.square(color, 14, 6))
+            g = tree.insert(iid, "end", text=label, values=(info,), image=th.mark(color, 14, 6))
             acts[g] = ("lazy", fn)
             tree.insert(g, "end", text="...")
 
@@ -1387,7 +1449,7 @@ class App(th.ctk.CTk):
         powers = c.powers()
         if powers:
             g = self.ctree.insert(iid, "end", text="Poderes", values=(str(len(powers)),), open=True, tags=("group",),
-                                  image=th.square(th.SYN_KEY, 14, 6))
+                                  image=th.mark(th.SYN_KEY, 14, 6))
             for tn, dn, mv in powers:
                 self._leaf(g, dn or tn, ("power", c, tn, mv), info=f"[{mv}]", kind="power")
         for p in c.entity_paths:
@@ -1404,6 +1466,10 @@ class App(th.ctk.CTk):
         act = self.actions.get(tree.focus())
         if not act:
             return
+        if act[0] == "char":  # ação padrão do personagem: abrir a ficha (NPC: a ficha é o NPCStat)
+            c = act[1]
+            self.open_npcstat(c.name) if c.is_npc else self.open_sheet(c)
+            return "break"
         if act[0] == "npcstat":
             self.open_npcstat(act[1].name)
         elif act[0] == "sheet":
@@ -1735,7 +1801,7 @@ class App(th.ctk.CTk):
                 continue
             kind = n.name if n.name in ("FightMove", "talent") else "other"
             color = {"FightMove": th.SYN_BLOCK, "talent": th.SYN_KEY}.get(kind, th.FAINT)
-            o.insert("", "end", text=text, values=(n.line,), tags=(kind,), image=th.square(color, 14, 6))
+            o.insert("", "end", text=text, values=(n.line,), tags=(kind,), image=th.mark(color, 14, 6))
 
     def _outline_menu(self, e):
         iid = self.otree.identify_row(e.y)
@@ -2197,8 +2263,8 @@ class SheetTab(ttk.Frame):
         left.pack(side="left", fill="x", expand=True)
         r = tk.Frame(left, bg=BG)
         r.pack(anchor="w")
-        st_color, st_text = app.char_status(c)
-        tk.Label(r, image=th.dot(st_color, 20, 12), bg=BG).pack(side="left")
+        st_color, st_text, st_kind = app.char_status(c)
+        tk.Label(r, image=th.status_img(st_kind, 20, 13), bg=BG).pack(side="left")
         tk.Label(r, text=c.display, font=th.H1, bg=BG, fg=th.STRONG).pack(side="left", padx=(6, 12))
         th.chip(r, c.name, "red", font=th.MONO_S, padx=9, pady=2).pack(side="left")
         tk.Label(r, text=st_text, font=th.UI_XS, bg=BG, fg=st_color).pack(side="left", padx=10)

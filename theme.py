@@ -55,35 +55,40 @@ def save_mode(mode: str):
 
 
 _DARK = dict(
-    BG="#16171a", PANEL="#1e2024", SURFACE="#26292e", LINE="#2f3238", HOVER="#363940",
-    FG="#dfe1e5", DIM="#8b8f98", FAINT="#7d828b", STRONG="#ffffff",
-    ACCENT="#4a88ff", ACCENT_HOVER="#6a9dff", ACCENT_PRESS="#3b78ee", SEL="#263b5e", SEL_FG="#ffffff",
-    SCROLL="#373a41", SCROLL_HOVER="#4a4e58",
+    # perfil "Developer Tool / IDE" (redesenho fase 2)
+    BG="#0f172a", PANEL="#131b2e", SURFACE="#1b2336", LINE="#24304a", HOVER="#1e293b", CHROME="#0b1120",
+    CTRL_BORDER="#475569",
+    FG="#f8fafc", DIM="#94a3b8", FAINT="#94a3b8", STRONG="#ffffff",
+    ACCENT="#3b82f6", ACCENT_HOVER="#60a5fa", ACCENT_PRESS="#2563eb", SEL="#1e3a5f", SEL_FG="#ffffff",
+    PRIMARY="#22c55e", PRIMARY_HOVER="#16a34a", ON_PRIMARY="#0f172a",
+    SCROLL="#334155", SCROLL_HOVER="#4b5a70",
     SYN_BLOCK="#e0a45c", SYN_KEY="#7fb4f0", SYN_VAR="#d98ee0", SYN_NUM="#9bd88f", SYN_PATH="#e6d27a",
-    SYN_COMMENT="#6a8a5a", SYN_PUNCT="#6d7178",
-    ERR="#ff5d5d", ERR_SOFT="#ff8080", ERR_BG="#3a2023",
-    WARN="#e0b040", WARN_SOFT="#f0c869", WARN_BG="#2e2a1d",
-    OK="#34d399", OK_SOFT="#a7f3d0", OK_BG="#13302a",
+    SYN_COMMENT="#7a9a6a", SYN_PUNCT="#7c8799",
+    ERR="#ef4444", ERR_SOFT="#f87171", ERR_BG="#3a1d26",
+    WARN="#e0b040", WARN_SOFT="#f0c869", WARN_BG="#2c2a1f",
+    OK="#34d399", OK_SOFT="#a7f3d0", OK_BG="#10302b",
     PINK="#f472b6", PURPLE="#c084fc", AMBER="#fbbf24",
-    CURLINE="#1d1e22", FOUND_BG="#5a4b1a", BLOCKSEL_BG="#3d3418", SHEET_FG="#fcd34d",
+    CURLINE="#131d33", FOUND_BG="#4a3f14", BLOCKSEL_BG="#3a3216", SHEET_FG="#fcd34d",
     INFO_FG="#a9c7ff", PURPLE_FG="#d8b4fe", RED_FG="#fca5a5", BANNER_WARN_FG="#f3dc9b", BANNER_INFO_FG="#bcd3ff",
-    # bolinhas de status dos personagens
-    ST_GAME="#22c55e", ST_OUT="#ef4444", ST_OTHER="#3b82f6", ST_CREATED="#facc15",
+    # status dos personagens (forma + cor): no jogo ● · fora ○ · outro jogo ■ · criado ◆
+    ST_GAME="#22c55f", ST_OUT="#94a3b9", ST_OTHER="#f59e0b", ST_CREATED="#a78bfa",
 )
 _LIGHT = dict(
-    BG="#ffffff", PANEL="#f4f5f7", SURFACE="#e9ebef", LINE="#d7dae0", HOVER="#dde0e6",
-    FG="#1f2328", DIM="#5c636e", FAINT="#6f7781", STRONG="#0b0d10",
-    ACCENT="#2f6fec", ACCENT_HOVER="#4a86ff", ACCENT_PRESS="#245dcc", SEL="#d3e2ff", SEL_FG="#0b0d10",
-    SCROLL="#c9cdd4", SCROLL_HOVER="#a9aeb7",
+    BG="#ffffff", PANEL="#f4f6fa", SURFACE="#e9edf3", LINE="#d5dbe5", HOVER="#dde3ec", CHROME="#e8ecf2",
+    CTRL_BORDER="#a7b0be",
+    FG="#0f172a", DIM="#475569", FAINT="#475569", STRONG="#0b0d10",
+    ACCENT="#2563eb", ACCENT_HOVER="#3b82f6", ACCENT_PRESS="#1d4ed8", SEL="#d6e4ff", SEL_FG="#0b0d10",
+    PRIMARY="#15803c", PRIMARY_HOVER="#166534", ON_PRIMARY="#ffffff",
+    SCROLL="#c3cbd6", SCROLL_HOVER="#a3aebd",
     SYN_BLOCK="#b45309", SYN_KEY="#1d5fb8", SYN_VAR="#a21caf", SYN_NUM="#15803d", SYN_PATH="#8a6a00",
-    SYN_COMMENT="#5f7f4f", SYN_PUNCT="#8b9099",
-    ERR="#d93636", ERR_SOFT="#c62828", ERR_BG="#fde4e4",
+    SYN_COMMENT="#5f7f4f", SYN_PUNCT="#6b7280",
+    ERR="#dc2626", ERR_SOFT="#b91c1d", ERR_BG="#fde4e4",
     WARN="#c58a12", WARN_SOFT="#8a5a00", WARN_BG="#fdf3dc",
     OK="#15a36a", OK_SOFT="#0f7a4f", OK_BG="#ddf5ea",
     PINK="#db2777", PURPLE="#9333ea", AMBER="#d97706",
     CURLINE="#f2f6fc", FOUND_BG="#ffe8a3", BLOCKSEL_BG="#fff3c4", SHEET_FG="#b4530a",
     INFO_FG="#1f4fae", PURPLE_FG="#7e22ce", RED_FG="#b91c1c", BANNER_WARN_FG="#6b4700", BANNER_INFO_FG="#1f4fad",
-    ST_GAME="#16a34a", ST_OUT="#dc2626", ST_OTHER="#2563eb", ST_CREATED="#eab308",
+    ST_GAME="#16a34a", ST_OUT="#64748b", ST_OTHER="#b45410", ST_CREATED="#7c3aed",
 )
 MODE = read_mode()
 _P = _LIGHT if MODE == "light" else _DARK
@@ -123,6 +128,7 @@ I = {
     "sliders": "", "info": "", "tree": "",
 }
 I.update(sun="", moon="")
+I.update(play="\uE768")
 GLYPH_FALLBACK = {"close": "✕", "right": "›", "down": "▾", "warn": "!", "error": "×", "check": "✓",
                   "up_arrow": "↑", "down_arrow": "↓", "search": "⌕"}
 
@@ -248,7 +254,52 @@ def _paint_sq(img, color, size, d):
             img.put(color, (o + x, o + y))
 
 
-_PAINTERS = {"dot": _paint_dot, "sq": _paint_sq}
+def _paint_ring(img, color, size, d):
+    c = (size - 1) / 2
+    r = d / 2
+    w = max(1.4, d / 4.5)
+    for y in range(size):
+        for x in range(size):
+            dist = ((x - c) ** 2 + (y - c) ** 2) ** 0.5
+            if r - w - 0.3 <= dist <= r - 0.3:
+                img.put(color, (x, y))
+
+
+def _paint_diamond(img, color, size, d):
+    c = (size - 1) / 2
+    r = d / 2 + 0.6
+    for y in range(size):
+        for x in range(size):
+            if abs(x - c) + abs(y - c) <= r:
+                img.put(color, (x, y))
+
+
+def _paint_bar(img, color, size, d):
+    c = size // 2
+    o = (size - d) // 2
+    h = max(2, size // 7)
+    for y in range(c - h // 2, c - h // 2 + h):
+        for x in range(o, o + d):
+            img.put(color, (x, y))
+
+
+_PAINTERS = {"dot": _paint_dot, "sq": _paint_sq, "ring": _paint_ring, "diamond": _paint_diamond, "bar": _paint_bar}
+
+
+def mark(color: str, size: int = 14, d: int = 8) -> tk.PhotoImage:
+    """Marcador dos itens que não são personagens (arquivos, grupos, pastas): barrinha, para não parecer status."""
+    return _shape("bar", color, size, d)
+
+# status do personagem: forma + cor (nunca só cor)
+STATUS_SHAPES = {"game": ("dot", "ST_GAME"), "out": ("ring", "ST_OUT"), "other": ("sq", "ST_OTHER"),
+                 "created": ("diamond", "ST_CREATED")}
+
+
+def status_img(kind: str, size: int = 14, d: int = 9) -> tk.PhotoImage:
+    shape, token = STATUS_SHAPES.get(kind, STATUS_SHAPES["game"])
+    if shape == "sq":
+        d = max(4, d - 1)
+    return _shape(shape, globals()[token], size, d)
 
 
 def _shape(kind: str, color: str, size: int, d: int) -> tk.PhotoImage:
@@ -312,14 +363,14 @@ def setup(root: tk.Tk):
     def pick(*cands):
         return next((c for c in cands if c in fams), cands[-1])
 
-    sans = pick("Segoe UI Variable Text", "Segoe UI", "Arial")
+    sans = pick("IBM Plex Sans", "Segoe UI Variable Text", "Segoe UI", "Arial")
     head = pick("Segoe UI Variable Display", "Segoe UI Semibold", sans)
-    mono = pick("Cascadia Mono", "JetBrains Mono", "Consolas", "Courier New")
+    mono = pick("JetBrains Mono", "Cascadia Mono", "Consolas", "Courier New")
     icons = pick("Segoe Fluent Icons", "Segoe MDL2 Assets", "")
     HAS_ICONS = bool(icons)
-    UI, UI_B, UI_S, UI_SB, UI_XS = (sans, 10), (sans, 10, "bold"), (sans, 9), (sans, 9, "bold"), (sans, 8)
+    UI, UI_B, UI_S, UI_SB, UI_XS = (sans, 10), (sans, 10, "bold"), (sans, 9), (sans, 9, "bold"), (sans, 9)
     H1, H2, H3 = (head, 20, "bold"), (sans, 9, "bold"), (head, 12, "bold")
-    CODE, MONO, MONO_S, MONO_XS = (mono, 10), (mono, 10), (mono, 9), (mono, 8)
+    CODE, MONO, MONO_S, MONO_XS = (mono, 10), (mono, 10), (mono, 9), (mono, 9)
     ICON, ICON_S, ICON_L = (icons or sans, 10), (icons or sans, 8), (icons or sans, 13)
     for name in ("TkDefaultFont", "TkTextFont", "TkMenuFont"):
         try:
@@ -355,7 +406,7 @@ def _style(root):
 
     # árvores e listas
     st.configure("Treeview", background=PANEL, fieldbackground=PANEL, foreground=FG, borderwidth=0,
-                 rowheight=px(26), font=UI, bordercolor=PANEL, lightcolor=PANEL, darkcolor=PANEL, indent=px(16))
+                 rowheight=px(28), font=UI, bordercolor=PANEL, lightcolor=PANEL, darkcolor=PANEL, indent=px(16))
     st.map("Treeview", background=[("selected", SEL)], foreground=[("selected", SEL_FG)])
     st.configure("Treeview.Heading", background=PANEL, foreground=DIM, relief="flat", font=UI_S,
                  bordercolor=LINE, lightcolor=PANEL, darkcolor=PANEL, padding=(6, 3))
@@ -443,7 +494,7 @@ def _style(root):
     st.map("TMenubutton", background=[("active", LINE)], lightcolor=[("active", LINE)], darkcolor=[("active", LINE)])
 
     # campos
-    field = dict(fieldbackground=BG, foreground=FG, bordercolor=LINE, lightcolor=BG, darkcolor=BG,
+    field = dict(fieldbackground=BG, foreground=FG, bordercolor=CTRL_BORDER, lightcolor=BG, darkcolor=BG,
                  insertcolor=FG, padding=(6, 4))
     st.configure("TEntry", **field)
     st.map("TEntry", bordercolor=[("focus", ACCENT)], lightcolor=[("focus", BG)],
@@ -579,6 +630,7 @@ def switch_mode(root, mode: str) -> bool:
         for k, v in old.items():
             if isinstance(d.get(k), str) and d[k].lower() == v.lower():
                 d[k] = new[k]
+    _remap_defaults(conv)
     Banner.KINDS = Banner._kinds()
     _style(root)
     _repaint_images(conv)
@@ -588,6 +640,33 @@ def switch_mode(root, mode: str) -> bool:
         w._mua_dark = False
         dark_titlebar(w)
     return True
+
+
+def _remap_defaults(conv):
+    """Parâmetros com cor padrão (bg=PANEL...) foram avaliados na abertura: leva-os para o tema novo,
+    senão um widget criado depois da troca nasceria com a cor do tema antigo."""
+    def fix(f):
+        f = getattr(f, "__func__", f)
+        d = getattr(f, "__defaults__", None)
+        if d:
+            f.__defaults__ = tuple((conv(x) or x) if isinstance(x, str) else x for x in d)
+        kd = getattr(f, "__kwdefaults__", None)
+        if kd:
+            f.__kwdefaults__ = {k: ((conv(v) or v) if isinstance(v, str) else v) for k, v in kd.items()}
+
+    for mod in list(sys.modules.values()):
+        fpath = getattr(mod, "__file__", None) or ""
+        if not fpath or os.path.dirname(os.path.abspath(fpath)) != _HERE:
+            continue
+        for obj in list(vars(mod).values()):
+            if getattr(obj, "__module__", None) != mod.__name__:
+                continue
+            if isinstance(obj, type):
+                for v in vars(obj).values():
+                    if callable(v) or isinstance(v, (staticmethod, classmethod)):
+                        fix(v)
+            elif callable(obj):
+                fix(obj)
 
 
 def _all_toplevels(root):
@@ -618,15 +697,17 @@ class ToolButton(ctk.CTkFrame):
     def __init__(self, parent, text="", icon=None, command=None, kbd=None, kind="normal", icon_color=None,
                  bg=PANEL, font=None, padx=9, pady=4):
         base = T(bg)
-        if kind == "accent":
+        if kind == "primary":
+            self._n, self._h, self._p, border, fg = C("PRIMARY"), C("PRIMARY_HOVER"), C("PRIMARY_HOVER"), C("PRIMARY"), C("ON_PRIMARY")
+        elif kind == "accent":
             self._n, self._h, self._p, border, fg = C("ACCENT"), C("ACCENT_HOVER"), C("ACCENT_PRESS"), C("ACCENT"), (WHITE, WHITE)
         elif kind == "ghost":
             self._n, self._h, self._p, border, fg = base, C("SURFACE"), C("HOVER"), base, C("DIM")
         else:
-            self._n, self._h, self._p, border, fg = C("SURFACE"), C("LINE"), C("HOVER"), C("LINE"), C("FG")
+            self._n, self._h, self._p, border, fg = C("SURFACE"), C("HOVER"), C("LINE"), C("CTRL_BORDER"), C("FG")
         self._fg, self._kind, self.command, self._parts = fg, kind, command, []
         super().__init__(parent, fg_color=self._n, bg_color=base, border_width=0 if kind == "ghost" else 1,
-                         border_color=border, corner_radius=6)
+                         border_color=border, corner_radius=7)
         row_pad = (max(1, pady - 1), max(1, pady - 1))
         if icon:
             il = ctk.CTkLabel(self, text=glyph(icon), font=cfont(ICON), text_color=T(icon_color) if icon_color else fg,
@@ -635,13 +716,14 @@ class ToolButton(ctk.CTkFrame):
             self._parts.append(il)
         self.label = None
         if text:
-            tl = ctk.CTkLabel(self, text=text, font=cfont(font or (UI_B if kind == "accent" else UI)), text_color=fg,
+            tl = ctk.CTkLabel(self, text=text, font=cfont(font or (UI_B if kind in ("accent", "primary") else UI)), text_color=fg,
                               fg_color="transparent", width=0, height=0)
             tl.pack(side="left", padx=(6 if icon else padx, padx if not kbd else 4), pady=row_pad)
             self._parts.append(tl)
             self.label = tl
         if kbd:
-            kb, kf = (C("ACCENT_PRESS"), ("#dbe6ff", "#dbe6ff")) if kind == "accent" else (C("BG"), C("DIM"))
+            kb, kf = ((C("ACCENT_PRESS"), ("#dbe6ff", "#dbe6ff")) if kind == "accent" else
+                      (C("PRIMARY_HOVER"), C("ON_PRIMARY")) if kind == "primary" else (C("BG"), C("DIM")))
             kl = ctk.CTkLabel(self, text=" " + kbd + " ", font=cfont(MONO_XS), fg_color=kb, text_color=kf,
                               corner_radius=4, width=0, height=0)
             kl.pack(side="left", padx=(2, padx), pady=row_pad)
@@ -942,8 +1024,8 @@ class Button(_StateMixin, ctk.CTkButton):
             w = tkfont.Font(font=f).measure(text) / max(SCALE, 0.01) + 26
         except tk.TclError:
             w = len(text) * 7 + 26
-        super().__init__(master, text=text, command=command, font=cfont(f), corner_radius=6, height=30, width=int(w),
-                         border_width=0 if self._accent else 1, border_color=C("LINE"), bg_color=T(_bg_of(master)),
+        super().__init__(master, text=text, command=command, font=cfont(f), corner_radius=7, height=32, width=int(w),
+                         border_width=0 if self._accent else 1, border_color=C("CTRL_BORDER"), bg_color=T(_bg_of(master)),
                          text_color_disabled=C("FAINT"), **kw)
         self._paint_kind()
         self.reason_from = None
@@ -954,7 +1036,7 @@ class Button(_StateMixin, ctk.CTkButton):
         if self._accent and not dis:
             self.configure(fg_color=C("ACCENT"), hover_color=C("ACCENT_HOVER"), text_color=(WHITE, WHITE))
         else:
-            self.configure(fg_color=C("SURFACE"), hover_color=C("LINE"), text_color=C("FG"))
+            self.configure(fg_color=C("SURFACE"), hover_color=C("HOVER"), text_color=C("FG"))
 
     def _state_changed(self):
         self._paint_kind()
@@ -998,7 +1080,7 @@ class Check(_StateMixin, ctk.CTkCheckBox):
         on, off = kw.pop("onvalue", 1), kw.pop("offvalue", 0)
         super().__init__(master, text=text, variable=variable, command=command, onvalue=on, offvalue=off,
                          font=cfont(UI), checkbox_width=17, checkbox_height=17, corner_radius=4, border_width=2,
-                         fg_color=C("ACCENT"), hover_color=C("ACCENT_HOVER"), border_color=C("FAINT"),
+                         fg_color=C("ACCENT"), hover_color=C("ACCENT_HOVER"), border_color=C("CTRL_BORDER"),
                          text_color=C("FG"), text_color_disabled=C("FAINT"), checkmark_color=(WHITE, WHITE),
                          bg_color=T(_bg_of(master)), **kw)
 
@@ -1011,7 +1093,7 @@ class Radio(_StateMixin, ctk.CTkRadioButton):
             kw.pop(k, None)
         super().__init__(master, text=text, variable=variable, value=value, command=command, font=cfont(UI),
                          radiobutton_width=17, radiobutton_height=17, border_width_unchecked=2, border_width_checked=5,
-                         fg_color=C("ACCENT"), hover_color=C("ACCENT_HOVER"), border_color=C("FAINT"),
+                         fg_color=C("ACCENT"), hover_color=C("ACCENT_HOVER"), border_color=C("CTRL_BORDER"),
                          text_color=C("FG"), text_color_disabled=C("FAINT"), bg_color=T(_bg_of(master)), **kw)
 
 
@@ -1160,7 +1242,7 @@ class SearchEntry(tk.Frame):
     """Campo com lupa e texto de exemplo (não grava o exemplo na variável)."""
 
     def __init__(self, parent, textvariable: tk.StringVar, placeholder="", bg=BG, font=None):
-        super().__init__(parent, bg=bg, highlightthickness=1, highlightbackground=LINE, highlightcolor=ACCENT)
+        super().__init__(parent, bg=bg, highlightthickness=1, highlightbackground=CTRL_BORDER, highlightcolor=ACCENT)
         tk.Label(self, text=glyph("search"), font=ICON_S, bg=bg, fg=DIM).pack(side="left", padx=(8, 2))
         self.entry = tk.Entry(self, textvariable=textvariable, bg=bg, fg=FG, insertbackground=FG, relief="flat",
                               font=font or UI_S, highlightthickness=0, borderwidth=0,
@@ -1171,7 +1253,7 @@ class SearchEntry(tk.Frame):
         self.var = textvariable
         textvariable.trace_add("write", lambda *a: self._ph())
         self.entry.bind("<FocusIn>", lambda e: (self.configure(highlightbackground=ACCENT), self._ph()), add="+")
-        self.entry.bind("<FocusOut>", lambda e: (self.configure(highlightbackground=LINE), self._ph()), add="+")
+        self.entry.bind("<FocusOut>", lambda e: (self.configure(highlightbackground=CTRL_BORDER), self._ph()), add="+")
         self.after_idle(self._ph)
 
     def _ph(self):
@@ -1206,20 +1288,20 @@ class Header(tk.Frame):
     """Cabeçalho: logo, menus escuros, caminho do arquivo aberto e o selo de backup."""
 
     def __init__(self, parent, menus: list[tuple[str, tk.Menu]], on_backup=None):
-        super().__init__(parent, bg=PANEL)
-        row = tk.Frame(self, bg=PANEL)
+        super().__init__(parent, bg=CHROME)
+        row = tk.Frame(self, bg=CHROME)
         row.pack(fill="x", padx=8, pady=3)
-        logo = tk.Frame(row, bg=PANEL)
+        logo = tk.Frame(row, bg=CHROME)
         logo.pack(side="left", padx=(2, 10))
         tk.Label(logo, text="M", font=(UI_B[0], 9, "bold"), bg=ACCENT, fg=WHITE, width=2).pack(side="left")
-        tk.Label(logo, text="MUA Studio", font=UI_B, bg=PANEL, fg=STRONG).pack(side="left", padx=(6, 0))
+        tk.Label(logo, text="MUA Studio", font=UI_B, bg=CHROME, fg=STRONG).pack(side="left", padx=(6, 0))
         self.menu_btns = []
         for label, menu in menus:
-            b = ToolButton(row, text=label, kind="ghost", bg=PANEL, padx=7, pady=1, font=UI_S)
+            b = ToolButton(row, text=label, kind="ghost", bg=CHROME, padx=7, pady=1, font=UI_S)
             b.command = lambda b=b, m=menu: m.tk_popup(b.winfo_rootx(), b.winfo_rooty() + b.winfo_height() + 2)
             b.pack(side="left", padx=1)
             self.menu_btns.append(b)
-        self.badge = tk.Frame(row, bg=PANEL)
+        self.badge = tk.Frame(row, bg=CHROME)
         self.badge.pack(side="right")
         bd = chip(self.badge, f"{glyph('shield')}", "ok", font=ICON_S, padx=4)
         bd.pack(side="left")
@@ -1255,20 +1337,20 @@ class Header(tk.Frame):
 
 class StatusBar(tk.Frame):
     def __init__(self, parent, textvariable: tk.StringVar, on_hint=None):
-        super().__init__(parent, bg=PANEL)
+        super().__init__(parent, bg=CHROME)
         hline(self, side="top")
-        row = tk.Frame(self, bg=PANEL)
+        row = tk.Frame(self, bg=CHROME)
         row.pack(fill="x", padx=10, pady=2)
-        self.dot = tk.Label(row, image=dot(OK, 12, 7), bg=PANEL)
+        self.dot = tk.Label(row, image=dot(OK, 12, 7), bg=CHROME)
         self.dot.pack(side="left")
-        tk.Label(row, textvariable=textvariable, font=UI_S, bg=PANEL, fg=FG, anchor="w").pack(side="left", padx=(4, 0))
-        self.hint = tk.Label(row, text="F12: Ir para definição", font=MONO_XS, bg=PANEL, fg=ACCENT, cursor="hand2")
+        tk.Label(row, textvariable=textvariable, font=UI_S, bg=CHROME, fg=FG, anchor="w").pack(side="left", padx=(4, 0))
+        self.hint = tk.Label(row, text="F12: Ir para definição", font=MONO_XS, bg=CHROME, fg=ACCENT, cursor="hand2")
         self.hint.pack(side="right")
         if on_hint:
             self.hint.bind("<Button-1>", lambda e: on_hint())
-        self.ftype = tk.Label(row, font=MONO_XS, bg=PANEL, fg=DIM)
+        self.ftype = tk.Label(row, font=MONO_XS, bg=CHROME, fg=DIM)
         self.ftype.pack(side="right", padx=14)
-        self.cursor = tk.Label(row, font=MONO_XS, bg=PANEL, fg=DIM)
+        self.cursor = tk.Label(row, font=MONO_XS, bg=CHROME, fg=DIM)
         self.cursor.pack(side="right")
 
     def set_kind(self, kind: str):
@@ -1390,7 +1472,7 @@ def card(parent, bg=PANEL, hover=None, command=None, border=LINE) -> ctk.CTkFram
 
     Os filhos são widgets tk com bg=PANEL; o padding deles os mantém longe dos cantos arredondados."""
     base, hov, bord = T(bg), T(hover or SURFACE), T(border)
-    f = ctk.CTkFrame(parent, fg_color=base, border_color=bord, border_width=1, corner_radius=8,
+    f = ctk.CTkFrame(parent, fg_color=base, border_color=bord, border_width=1, corner_radius=10,
                      bg_color=T(_bg_of(parent)))
     if command:
         def cur(t):

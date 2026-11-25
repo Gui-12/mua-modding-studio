@@ -881,4 +881,9 @@ EN.update({
     'Poder › {}: {}': 'Power › {}: {}',
     'personagem': 'character',
     'poder': 'power',
+    # redesenho fase 2: Elenco
+    'Elenco': 'Cast',
+    'Origem': 'Source',
+    'Filtrar nome ou nome interno...': 'Filter name or internal name...',
+    'Limpar lista': 'Clear list',
 })
