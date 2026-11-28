@@ -2,7 +2,7 @@
 
 ### The All-in-One Modding IDE for Marvel: Ultimate Alliance (2006)
 
-**Version 1.1** · **Versão 1.1**
+**Version 1.5** · **Versão 1.5**
 
 An integrated modding environment designed to simplify, accelerate, and centralize the creation of mods and boosters for **Marvel: Ultimate Alliance (2006)**.
 
@@ -23,6 +23,32 @@ The goal is to bring together all the essential tools needed for game modificati
 With MUA Modding Studio, you can transfer powers between characters, assign abilities to NPCs, copy fightmoves, edit character configurations, manage animations, and experiment with new gameplay possibilities.
 
 Instead of switching between multiple utilities and manually editing different game files, you can perform many of these tasks directly within one environment.
+
+## 🆕 What's New in Version 1.5
+
+### New interface
+- **Activity bar** on the left (Roster, Game, Assets, Create, Explore, Settings; `Ctrl+1..6`) and a single roster list with an **Origin** filter (All, Game, NPCs, Created, Other game, Standalone).
+- **Character sheet** with tabs (Overview, Powers, Skins & HUDs, Animations, Sounds, Files, Check) and a **power inspector**: description, unlock order, effects used by the power, and reordering.
+- Clearer status shapes (● in game, ○ not in game, ■ other game, ◆ created), keyboard focus everywhere, text never below 9 pt, and an "unsaved changes" dialog before anything is lost.
+- **Searchable pickers:** every character/power list opens a search box as soon as you click or type.
+
+### Powers, effects and models
+- **Copy several powers or FightMoves at once**, and pick many items with a simple click.
+- **Effects per power:** every effect shows which power uses it; effects nothing uses are shown in red as *Not used*.
+- **Rename an effect** and every powerstyle, entity, talent, herostat and package that references it is updated too.
+- **Copy effects and models** between characters (also between different game folders), with a new **Models** section per character (boltons, weapons, effect models).
+- **Power colours:** recolour every effect of a power at once.
+- When the destination already has a different effect with the same name, the copy comes in as `<source>_<name>` with a warning.
+
+### Characters, NPCs and maps
+- **Change a character's internal number** (e.g. 100 → 211): skins, HUDs, mannequin, loading screens, animation sets, packages and herostat.
+- **Deleting a created character** first compiles it into a folder and sends that folder to the Windows Recycle Bin.
+- **NPCs tab**, NPCStat editor fixes, **compile an NPC** to a folder, and **Swap map NPCs / build fights** (new `spawner/` module).
+- **Gallery** module: IGB viewer (skins, HUDs, mannequins) without Insight, visual roster and character installer.
+
+### Editor and audio
+- **Find & replace** (`Ctrl+H`, exact match, replace next / replace all), and **copy / delete whole blocks** from the right-click menu or the file structure panel.
+- **Audio editor:** mark many sounds with a single click, Shift+click for ranges, **move** sounds between banks.
 
 ## 🆕 What's New in Version 1.1
 
@@ -208,6 +234,19 @@ The project focuses on:
 
 ---
 
+## 🙏 Credits
+
+MUA Modding Studio stands on the work and research of the MUA modding community. Special thanks to:
+
+- **nikita488** – animation tools for MUA (Animation Creation Tool and the Alchemy version hack used by the Animation Mixer).
+- **ak2yny** – Animation Creation Tool for MUA and community tools and research.
+- **UltraMegaMagnus** – knowledge and contributions shared with the community.
+- **Folv** – *Folv's MUA Mod Manager 2.0*; the Gallery module (IGB viewer, roster and installer) adapts its ideas and IGB reading rules.
+
+Also thanks to Vicarious Visions, defogexa and everyone at MarvelMods.com who documented the game files.
+
+---
+
 ## ⚠️ Disclaimer
 
 MUA Modding Studio is an independent community project created for modding and customization purposes.
@@ -231,6 +270,32 @@ A proposta é reunir todas as ferramentas essenciais para modificação do jogo 
 Com o MUA Modding Studio, você pode transferir poderes entre personagens, atribuir habilidades a NPCs, copiar fightmoves, editar configurações de personagens, gerenciar animações e experimentar novas possibilidades de gameplay.
 
 Em vez de alternar entre diversos utilitários e editar manualmente diferentes arquivos do jogo, você pode realizar várias dessas tarefas diretamente em um único ambiente.
+
+## 🆕 Novidades da Versão 1.5
+
+### Interface nova
+- **Barra de atividades** à esquerda (Elenco, Jogo, Assets, Criar, Explorar, Ajustes; `Ctrl+1..6`) e uma lista única de personagens com filtro de **Origem** (Todos, Jogo, NPCs, Criados, Outro jogo, Avulsos).
+- **Ficha do personagem** com abas (Visão geral, Poderes, Skins e HUDs, Animações, Sons, Arquivos, Verificar) e **inspetor do poder**: descrição, ordem de liberação, efeitos usados pelo poder e reordenação.
+- Status com forma e cor (● no jogo, ○ fora do jogo, ■ outro jogo, ◆ criado), foco por teclado em tudo, texto nunca abaixo de 9 pt e aviso de "alterações não salvas" antes de perder algo.
+- **Listas com busca:** toda lista de personagem e de poder abre um campo de busca ao clicar ou digitar.
+
+### Poderes, efeitos e models
+- **Copiar vários poderes ou FightMoves de uma vez**, marcando com um clique simples.
+- **Efeitos por poder:** cada efeito mostra qual poder o usa; os que nada usa aparecem em vermelho como *Não usado*.
+- **Renomear efeito** atualiza junto todo powerstyle, entidade, talento, herostat e pacote que o cita.
+- **Copiar efeitos e models** entre personagens (inclusive entre pastas de jogo diferentes), com a seção **Models** de cada personagem (boltons, armas, models de efeitos).
+- **Cores do poder:** recolore todos os efeitos de um poder de uma vez.
+- Se o destino já tem um efeito diferente com o mesmo nome, a cópia entra como `<origem>_<nome>`, com aviso.
+
+### Personagens, NPCs e mapas
+- **Trocar o número interno** do personagem (ex.: 100 → 211): skins, HUDs, manequim, telas de carregamento, sets de animação, pacotes e herostat.
+- **Excluir personagem criado** primeiro compila o personagem numa pasta e manda essa pasta para a Lixeira do Windows.
+- **Aba NPCs**, correções no editor de NPCStat, **compilar NPC** numa pasta e **Trocar NPC do mapa / montar lutas** (módulo novo `spawner/`).
+- Módulo **Galeria**: visualizador de IGB (skins, HUDs, manequins) sem o Insight, roster visual e instalador de personagens.
+
+### Editor e áudio
+- **Localizar e substituir** (`Ctrl+H`, string exata, substituir próximo / todos) e **copiar / excluir blocos inteiros** pelo botão direito ou pela estrutura do arquivo.
+- **Editor de áudio:** marca vários sons com um clique, Shift+clique para intervalo, e **move** sons entre bancos.
 
 ## 🆕 Novidades da Versão 1.1
 
@@ -411,6 +476,19 @@ O projeto busca:
 - Tornar a criação de mods e boosters mais organizada e acessível.
 
 **Menos tempo com edições manuais repetitivas. Mais tempo criando, experimentando e aprimorando o jogo.**
+
+---
+
+## 🙏 Créditos
+
+O MUA Modding Studio se apoia no trabalho e na pesquisa da comunidade de modding do MUA. Agradecimentos especiais a:
+
+- **nikita488** – ferramentas de animação do MUA (Animation Creation Tool e o version hack do Alchemy usado pelo Mixer de animações).
+- **ak2yny** – Animation Creation Tool do MUA e ferramentas e pesquisa da comunidade.
+- **UltraMegaMagnus** – conhecimento e contribuições compartilhados com a comunidade.
+- **Folv** – *Folv's MUA Mod Manager 2.0*; o módulo Galeria (visualizador de IGB, roster e instalador) adapta as ideias e as regras de leitura de IGB dele.
+
+Obrigado também à Vicarious Visions, ao defogexa e a todos do MarvelMods.com que documentaram os arquivos do jogo.
 
 ---
 

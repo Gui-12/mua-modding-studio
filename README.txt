@@ -1,5 +1,5 @@
-MUA STUDIO
-==========
+MUA STUDIO  v1.5
+================
 IDE desktop para editar os arquivos de personagem do Marvel Ultimate Alliance (mod DC).
 Abre os binarios do jogo (.engb / .xmlb / .pkgb) direto como texto, valida a sintaxe,
 compila ao salvar (sempre com backup) e automatiza o trabalho repetitivo de mod:
@@ -85,3 +85,12 @@ audio_ui.py   editor de audio                      creator\    criador de person
 
 Para adicionar uma traducao: escreva o texto em portugues no codigo e a versao em ingles
 em lang_en.py (o que nao estiver la continua em portugues).
+
+
+CREDITOS
+--------
+- nikita488        ferramentas de animacao do MUA (Animation Creation Tool e version hack do Alchemy)
+- ak2yny           Animation Creation Tool do MUA, ferramentas e pesquisa da comunidade
+- UltraMegaMagnus  conhecimento e contribuicoes compartilhados com a comunidade
+- Folv             Folv's MUA Mod Manager 2.0 (o modulo Galeria adapta as ideias e as regras de IGB)
+Obrigado tambem a Vicarious Visions, defogexa e a comunidade MarvelMods.com.
