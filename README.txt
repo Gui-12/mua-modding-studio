@@ -1,4 +1,4 @@
-MUA STUDIO  v1.5
+MUA STUDIO  v2.0
 ================
 IDE desktop para editar os arquivos de personagem do Marvel Ultimate Alliance (mod DC).
 Abre os binarios do jogo (.engb / .xmlb / .pkgb) direto como texto, valida a sintaxe,
@@ -13,7 +13,8 @@ O QUE E PRECISO PARA RODAR
 --------------------------
 - Windows 10/11 (usa fontes Segoe e a barra de titulo escura do Windows).
 - Python 3.10 ou mais novo, COM tkinter. (Testado no Python 3.13.)
-- Nenhum pacote pip. O CustomTkinter (visual) ja vem embutido em vendor/pylibs.
+- CustomTkinter (visual) ja vem embutido em vendor/pylibs. Galeria, Editor de Imagem e
+  Loadscreens usam Pillow e numpy ("Install dependencies.bat" instala).
 
 Instalar as dependencias:
   Duplo clique em  "Install dependencies.bat"
@@ -87,10 +88,24 @@ Para adicionar uma traducao: escreva o texto em portugues no codigo e a versao e
 em lang_en.py (o que nao estiver la continua em portugues).
 
 
+NOVIDADES 2.0
+-------------
+Modulos novos: Simulations, Dialogos (roteiro), Loadscreens, Editor de Imagem,
+Catalogo de poderes e Automap. Cada um roda sozinho pelo seu "Run ... .bat".
+
+OBSERVACOES
+- O Editor de Imagem nao e perfeito, e uma versao bem simplificada. Para algo mais
+  complexo, edite no Photoshop ou similar e carregue a imagem.
+- As partes que envolvem NPC e afins sao bem experimentais. Foram testadas trocando
+  poderes, reescrevendo dialogos e trocando o chefe na simulacao, mas podem haver bugs.
+
+
 CREDITOS
 --------
 - nikita488        ferramentas de animacao do MUA (Animation Creation Tool e version hack do Alchemy)
 - ak2yny           Animation Creation Tool do MUA, ferramentas e pesquisa da comunidade
 - UltraMegaMagnus  conhecimento e contribuicoes compartilhados com a comunidade
 - Folv             Folv's MUA Mod Manager 2.0 (o modulo Galeria adapta as ideias e as regras de IGB)
+- Pessoal do ArtCraft  pelo trabalho e pelas ferramentas para a comunidade
+- Outsider e JZS   pelos tutoriais
 Obrigado tambem a Vicarious Visions, defogexa e a comunidade MarvelMods.com.

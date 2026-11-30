@@ -2,7 +2,7 @@
 
 ### The All-in-One Modding IDE for Marvel: Ultimate Alliance (2006)
 
-**Version 1.5** · **Versão 1.5**
+**Version 2.0** · **Versão 2.0**
 
 An integrated modding environment designed to simplify, accelerate, and centralize the creation of mods and boosters for **Marvel: Ultimate Alliance (2006)**.
 
@@ -23,6 +23,22 @@ The goal is to bring together all the essential tools needed for game modificati
 With MUA Modding Studio, you can transfer powers between characters, assign abilities to NPCs, copy fightmoves, edit character configurations, manage animations, and experiment with new gameplay possibilities.
 
 Instead of switching between multiple utilities and manually editing different game files, you can perform many of these tasks directly within one environment.
+
+## 🆕 What's New in Version 2.0
+
+New modules, each one also runs on its own through its `.bat`:
+
+- **Simulations** (`simulador/`, `Run Simulations.bat`): edit the simulator missions — title, hero, arena, **swap the boss** (bossname, spawner villain and must-die together), time, health/damage.
+- **Dialogues / script** (`dialogos/`, `Run Dialogos.bat`): read and **rewrite conversations** in a screenplay-like editor; right-click a hero/NPC to list only the conversations where they speak.
+- **Loadscreens** (`loadscreens/`, `Run Loadscreens.bat`): see which loading screen the game uses for each costume, zone or boss and replace it.
+- **Image Editor** (`imagem/`, `Run Editor de Imagem.bat`): a light editor for HUDs, power icons, loading screens and textures; opens and saves layered `.psd` and writes straight back into the game (with backup).
+- **Power catalog** in the character creator: search every power of a game folder by name, description, type, tier and character.
+- **Automap** reader for zone maps.
+
+### ⚠️ Notes for 2.0
+
+- **The Image Editor is not perfect** — it is a very simplified version. For anything more complex, edit the image in Photoshop (or similar) and then load it into the app.
+- **Everything involving NPCs (and related features) is very experimental.** It was tested by swapping powers, rewriting dialogues and swapping the boss in simulations, but there may still be bugs. Keep backups.
 
 ## 🆕 What's New in Version 1.5
 
@@ -189,8 +205,8 @@ Getting started is simple. No complicated installation process is required.
 1. Open your *Marvel: Ultimate Alliance (2006)* installation directory.
 2. Create a folder named `tools` in the game's root directory.
 3. Place the MUA Modding Studio files inside the newly created `tools` folder.
-4. Make sure Python, Tkinter, and the required Alchemy version are installed.
-5. Run the provided `.bat` file.
+4. Run `Install dependencies.bat` (checks Python 3.10+ with Tkinter and installs Pillow and numpy). Alchemy is optional (Insight viewer).
+5. Run `Run MUA Studio.bat`. See `INSTALL.md` for a step-by-step guide.
 6. The application will launch and be ready to use.
 
 **That's it!**
@@ -242,6 +258,8 @@ MUA Modding Studio stands on the work and research of the MUA modding community.
 - **ak2yny** – Animation Creation Tool for MUA and community tools and research.
 - **UltraMegaMagnus** – knowledge and contributions shared with the community.
 - **Folv** – *Folv's MUA Mod Manager 2.0*; the Gallery module (IGB viewer, roster and installer) adapts its ideas and IGB reading rules.
+- **The ArtCraft team** – for their work and tools for the community.
+- **Outsider** and **JZS** – for the tutorials that taught a lot of what is automated here.
 
 Also thanks to Vicarious Visions, defogexa and everyone at MarvelMods.com who documented the game files.
 
@@ -270,6 +288,22 @@ A proposta é reunir todas as ferramentas essenciais para modificação do jogo 
 Com o MUA Modding Studio, você pode transferir poderes entre personagens, atribuir habilidades a NPCs, copiar fightmoves, editar configurações de personagens, gerenciar animações e experimentar novas possibilidades de gameplay.
 
 Em vez de alternar entre diversos utilitários e editar manualmente diferentes arquivos do jogo, você pode realizar várias dessas tarefas diretamente em um único ambiente.
+
+## 🆕 Novidades da Versão 2.0
+
+Módulos novos, cada um também roda sozinho pelo seu `.bat`:
+
+- **Simulations** (`simulador/`, `Run Simulations.bat`): edita as missões do simulador — título, herói, arena, **troca do chefe** (bossname, vilão do spawner e must-die juntos), tempo, vida/dano.
+- **Diálogos / roteiro** (`dialogos/`, `Run Dialogos.bat`): lê e **reescreve conversas** num editor em formato de roteiro; clique direito num herói/NPC lista só as conversas em que ele fala.
+- **Loadscreens** (`loadscreens/`, `Run Loadscreens.bat`): mostra qual tela de loading o jogo usa para cada traje, zona ou chefe e permite trocar.
+- **Editor de Imagem** (`imagem/`, `Run Editor de Imagem.bat`): editor leve para HUDs, ícones de poder, telas de loading e texturas; abre e salva `.psd` com camadas e grava direto no jogo (com backup).
+- **Catálogo de poderes** no criador de personagem: busca todos os poderes de uma pasta de jogo por nome, descrição, tipo, tier e personagem.
+- Leitor de **Automap** (mapas das zonas).
+
+### ⚠️ Observações da 2.0
+
+- **O Editor de Imagem não é perfeito** — é uma versão bem simplificada. Caso queira algo mais complexo, é melhor editar no Photoshop ou similar e depois carregar a imagem no app.
+- **As partes que envolvem NPCs e afins são bem experimentais.** Fiz testes trocando poderes, reescrevendo diálogos e trocando o chefe na simulação, mas ainda assim podem haver bugs. Mantenha backups.
 
 ## 🆕 Novidades da Versão 1.5
 
@@ -487,6 +521,8 @@ O MUA Modding Studio se apoia no trabalho e na pesquisa da comunidade de modding
 - **ak2yny** – Animation Creation Tool do MUA e ferramentas e pesquisa da comunidade.
 - **UltraMegaMagnus** – conhecimento e contribuições compartilhados com a comunidade.
 - **Folv** – *Folv's MUA Mod Manager 2.0*; o módulo Galeria (visualizador de IGB, roster e instalador) adapta as ideias e as regras de leitura de IGB dele.
+- **Pessoal do ArtCraft** – pelo trabalho e pelas ferramentas para a comunidade.
+- **Outsider** e **JZS** – pelos tutoriais que ensinaram muito do que é automatizado aqui.
 
 Obrigado também à Vicarious Visions, ao defogexa e a todos do MarvelMods.com que documentaram os arquivos do jogo.
 
