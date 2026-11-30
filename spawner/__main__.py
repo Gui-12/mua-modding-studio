@@ -9,6 +9,8 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # tools/MUAS
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
+import i18n  # noqa: E402
+i18n.install()  # idioma salvo no settings.json; antes de qualquer widget
 import theme as th  # noqa: E402
 import project as pj  # noqa: E402
 

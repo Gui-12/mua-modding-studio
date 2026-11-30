@@ -16,6 +16,9 @@ import extras
 
 from . import core
 
+# cores bem diferentes entre si para os NPCs no mapa (azul, vermelho, verde, amarelo, roxo, rosa, ciano, lima, laranja, cinza)
+NPC_COLORS = ("#60a5fa", "#f87171", "#34d399", "#fbbf24", "#c084fc", "#f472b6", "#22d3ee", "#a3e635", "#fb923c", "#94a3b8")
+
 HELP = """COMO FUNCIONA
 
 O NPC de cada luta não está nos scripts: está no mapa, numa entidade 'monsterspawnerent', no atributo 'character'.
@@ -98,12 +101,13 @@ class SpawnerWindow(tk.Toplevel):
         self._job = None
         self.nb = ttk.Notebook(self)
         self.nb.pack(fill="both", expand=True, padx=8, pady=(6, 8))
-        self.t_map, self.t_where, self.t_hist, self.t_scen, self.t_help = (ttk.Frame(self.nb) for _ in range(5))
-        for f, name in ((self.t_map, "Mapa e spawners"), (self.t_where, "Onde aparece um NPC"),
+        self.t_map, self.t_view, self.t_where, self.t_hist, self.t_scen, self.t_help = (ttk.Frame(self.nb) for _ in range(6))
+        for f, name in ((self.t_map, "Mapa e spawners"), (self.t_view, "Ver no mapa"), (self.t_where, "Onde aparece um NPC"),
                         (self.t_scen, "Cenários"), (self.t_hist, "Histórico / desfazer"), (self.t_help, "Guia")):
             self.nb.add(f, text=f"  {name}  ")
         self._load_npcs()
         self._build_map()
+        self._build_view()
         self._build_where()
         self._build_scen()
         self._build_hist()
@@ -193,6 +197,7 @@ class SpawnerWindow(tk.Toplevel):
         self.npcstat_btn = fl.add(th.Button(fl, text="Editar no NPCStat", command=self.edit_npc))
         fl.add(th.Button(fl, text="Onde está o som", command=self.find_sound))
         fl.add(th.Button(fl, text="Onde mais aparece", command=self.where_selected))
+        fl.add(th.Button(fl, text="Atualizar pacote do mapa", command=self.refresh_map))
         qty = tk.Frame(top, bg=th.PANEL)
         qty.pack(fill="x", pady=(4, 0))
         _lbl(qty, "Quantidade de pontos (experimental):", "dim", th.UI_S).pack(side="left")
@@ -279,8 +284,9 @@ class SpawnerWindow(tk.Toplevel):
             for i in ids:
                 self.st.see(i)
             self.st.selection_set(ids)
-        if self.nb.select() != str(self.t_map):
+        if self.nb.select() not in (str(self.t_map), str(self.t_view)):
             self.nb.select(self.t_map)
+        self.fill_view(fit=True)
         if not self.mt.selection() or self.mt.selection()[0] != "m:" + rel:
             self.fill_maps(rel)
         self.refresh_preview()
@@ -306,7 +312,11 @@ class SpawnerWindow(tk.Toplevel):
                 pts = f"{s.insts} -> {cnt}" if cnt is not None else (str(s.insts) if s.insts else "modelo")
                 scripts = "  ".join(f"{k.replace('monster_', '').replace('script', '')}: {os.path.basename(v)}" for k, v in s.scripts)
                 tags = ("changed",) if (n or cnt is not None) else (("dim",) if not s.insts else ())
-                t.insert(gid, "end", iid="s:" + s.name, text=s.name, values=(n, pts, s.get("monster_name"), scripts, ", ".join(s.refs)),
+                iid = "s:" + s.name
+                k = 2
+                while t.exists(iid):  # o mapa pode ter duas entidades com o mesmo nome (ex.: astral2)
+                    iid, k = f"s:{s.name}#{k}", k + 1
+                t.insert(gid, "end", iid=iid, text=s.name, values=(n, pts, s.get("monster_name"), scripts, ", ".join(s.refs)),
                          tags=tags)
         keep = [i for i in sel if t.exists(i)]
         if keep:
@@ -316,9 +326,9 @@ class SpawnerWindow(tk.Toplevel):
         out = []
         for i in self.st.selection():
             if i.startswith("g:"):
-                out += [c[2:] for c in self.st.get_children(i)]
+                out += [c[2:].split("#")[0] for c in self.st.get_children(i)]
             elif i.startswith("s:"):
-                out.append(i[2:])
+                out.append(i[2:].split("#")[0])
         return list(dict.fromkeys(out))
 
     def current_npc(self) -> str | None:
@@ -463,35 +473,104 @@ class SpawnerWindow(tk.Toplevel):
         if st is None or not st.get("sounddir"):
             return self.status("Escolha um NPC que tenha sounddir no npcstat.", "warn")
         sd = st.get("sounddir")
-        self.status(f"Procurando os sons de {sd} em todos os bancos (alguns segundos)...")
+        refs = core.npc_sound_refs(self.proj, st)
+        self.status(f"Procurando os sons de {name} em todos os bancos (alguns segundos)...")
+
+        box = []  # a thread só guarda o resultado; a interface confere aqui na thread principal
 
         def work():
             try:
-                res = core.find_sound_banks(self.proj, sd)
-                err = None
+                box.append((core.find_sound_banks(self.proj, sd, refs), None))
             except Exception as e:
-                res, err = [], e
-            self.after(0, lambda: done(res, err))
+                box.append(([], e))
+
+        def poll():
+            if not self.winfo_exists():
+                return
+            if box:
+                done(*box[0])
+            else:
+                self.after(150, poll)
 
         def done(res, err):
             if not self.winfo_exists():
                 return
-            here = core.map_bank(self.proj, self.md.soundfile) if self.md else None
+            here = [b for b in (core.map_bank(self.proj, self.md.soundfile), core.voice_bank(self.proj, self.md.soundfile))
+                    if b] if self.md else []
+            foreign = sorted({r.split("/")[1] for r in refs if r.count("/") >= 2 and r.split("/")[1].lower() != sd.lower()})
             if err:
                 msg = f"Erro lendo os bancos: {err}"
             elif not res:
-                msg = f"Nenhum banco .zsm deste mod tem sons de char/{sd}/ (pode estar só no jogo base)."
+                msg = f"Nenhum banco deste mod tem sons de {name} (char/{sd}/...): pode estar só no jogo base."
             else:
-                msg = f"Sons de char/{sd}/ estão em:\n" + "\n".join("  " + self.proj.rel(p) for p in res)
+                msg = (f"Sons de {name} (char/{sd}/..., gritos char/{core.voice_base(sd)}_v/... e os {len(refs)} sons dos "
+                       "poderes) estão em:\n" + "\n".join(f"  {self.proj.rel(p)}   ({n} som(ns))" for p, n in res))
+                for h in here:
+                    hit = next((n for p, n in res if os.path.normcase(p) == os.path.normcase(h)), 0)
+                    msg += f"\n\nBanco deste mapa {os.path.basename(h)}: {hit} som(ns) de {name}."
                 if here:
-                    have = any(os.path.normcase(p) == os.path.normcase(here) for p in res)
-                    msg += (f"\n\nO banco deste mapa ({os.path.basename(here)}) {'já tem' if have else 'NÃO tem'} esses sons.")
-                    if not have:
-                        msg += "\nPara o NPC ter som aqui, copie os sons para o banco do mapa no Editor de áudio do MUA Studio."
+                    msg += "\nPara o NPC ter som aqui, copie os sons para o banco do mapa no Editor de áudio do MUA Studio."
+            if foreign:
+                msg += ("\n\nPoderes copiados de outro personagem usam sons destes bancos: " + ", ".join(foreign) +
+                        ". Eles também precisam estar no banco do mapa.")
             self.status("")
             messagebox.showinfo("Onde está o som", msg, parent=self)
 
         threading.Thread(target=work, daemon=True).start()
+        self.after(150, poll)
+
+    def _apply_plans(self, plans, title):
+        """Confirma e grava vários planos (um por mapa). Devolve os mapas gravados."""
+        todo = [p for p in plans if p.ok]
+        text = "\n\n".join(("=" * 70 + "\n" if len(plans) > 1 else "") + p.text() for p in plans)
+        if not todo:
+            messagebox.showinfo(title, text or "Nada para atualizar.", parent=self)
+            return []
+        if not extras.confirm_plan(self, title, text, "Aplicar e gravar"):
+            return []
+        done = []
+        for p in todo:
+            try:
+                core.apply_plan(self.proj, p, label="atualizar pacote")
+                done.append(p.md.ref.rel)
+            except Exception as e:
+                messagebox.showerror(title, f"{p.md.ref.rel}: nada gravado ({e})", parent=self)
+        if hasattr(self.host, "editors"):
+            try:
+                extras.reload_tabs(self.host, [f for p in todo for f in p.changes])
+            except Exception:
+                pass
+        self.fill_hist()
+        if self.ref and self.ref.rel in done:
+            self.open_map(self.ref.rel)
+        return done
+
+    def refresh_map(self):
+        """Depois de copiar/converter um poder para um NPC que já está no mapa: traz os arquivos novos para o pacote."""
+        if not self.md:
+            return self.status("Escolha um mapa primeiro.", "warn")
+        if self.assign or self.counts:
+            return self.status("Aplique ou limpe as trocas pendentes antes de atualizar o pacote.", "warn")
+        sel = self.selected_spawners()
+        names = sorted({self.md.spawner(n).character for n in sel}) if sel else core.swapped_in(self.proj, self.ref.rel)
+        if not names:
+            return self.status("Selecione o grupo do NPC que ganhou o poder (ou troque um NPC aqui antes).", "warn")
+        done = self._apply_plans([core.build_refresh_plan(self.proj, self.md, names)], "Atualizar pacote do mapa")
+        if done:
+            self.status(f"Pacote de {self.ref.name} atualizado.", "ok")
+
+    def refresh_npc_maps(self):
+        i = self.w_cb.current()
+        if i < 0:
+            return self.status("Escolha um NPC.", "warn")
+        name = self.w_names[i]
+        plans = [core.build_refresh_plan(self.proj, core.read_map(self.proj, ref), [name])
+                 for ref, _ in core.where_used(self.proj, name)]
+        if not plans:
+            return messagebox.showinfo("Atualizar mapas", f"{name} não aparece em nenhum mapa.", parent=self)
+        done = self._apply_plans(plans, f"Atualizar os mapas de {name}")
+        if done:
+            self.status(f"Pacote atualizado em {len(done)} mapa(s): " + ", ".join(done), "ok")
 
     def where_selected(self):
         name = self.current_npc()
@@ -499,6 +578,136 @@ class SpawnerWindow(tk.Toplevel):
             name = self.md.spawner(self.selected_spawners()[0]).character
         if name:
             self.show_where(name)
+
+    # ================================================================== ver no mapa
+    def _build_view(self):
+        import automap_ui
+        f = self.t_view
+        top = tk.Frame(f, bg=th.PANEL)
+        top.pack(fill="x", padx=12, pady=(8, 4))
+        self.view_names = tk.BooleanVar(value=False)
+        th.Check(top, text="nomes de todos", variable=self.view_names,
+                 command=lambda: (setattr(self.viewc, "show_labels", self.view_names.get()), self.viewc.redraw())).pack(side="left")
+        c = automap_ui._colors()
+        for kind, txt in (("link", "saída para outro mapa"), ("start", "entrada"), ("npc", "disco do simulador")):
+            tk.Label(top, text="  ▲" if kind == "start" else "  ■" if kind == "link" else "  ●", fg=c[kind], bg=th.PANEL,
+                     font=th.UI).pack(side="left")
+            _lbl(top, txt, "dim", th.UI_S).pack(side="left")
+        _lbl(top, "   cores dos NPCs na legenda de baixo · anel = selecionado · duplo clique numa saída = abre o mapa vizinho",
+             "dim", th.UI_XS).pack(side="left")
+        self.viewc = automap_ui.MapCanvas(f, on_click=self._view_click, on_double=self._view_double)
+        self.viewc.pack(fill="both", expand=True, padx=12, pady=4)
+        self.view_legend = th.Flow(f)
+        self.view_legend.pack(fill="x", padx=12)
+        self.view_info = _lbl(f, "Escolha um mapa na aba 'Mapa e spawners'.", "dim", th.UI_S, wraplength=th.px(1000))
+        self.view_info.pack(fill="x", padx=12, pady=(0, 8))
+        self._view_zone = None
+
+    def fill_view(self, fit: bool = False):
+        if not hasattr(self, "viewc") or not self.md:
+            return
+        import automap
+        rel = self.ref.rel
+        if rel != self._view_zone:
+            zp = automap.find(self.proj.root, rel)
+            self.viewc.load(zp, "" if zp else f"automaps/{rel}.zam não está no mod: só os pontos aparecem.")
+            self._view_zone, fit = rel, True
+        root = self.md.root
+        pos: dict[str, list] = {}
+        for ei in root.children:
+            if ei.name == "entinst" and ei.get("type"):
+                for inst in ei.children:
+                    try:
+                        x, y = (float(t) for t in (inst.get("pos") or "").split()[:2])
+                    except ValueError:
+                        continue
+                    pos.setdefault(ei.get("type"), []).append((x, y))
+        sel = set(self.selected_spawners()) if hasattr(self, "st") else set()
+        # uma cor por NPC, distintas, na ordem de quem tem mais pontos
+        tally: dict[str, int] = {}
+        for s in self.md.spawners:
+            who = self.assign.get(s.name) or s.character
+            tally[who] = tally.get(who, 0) + len(pos.get(s.name, []))
+        self._view_colors = {w: NPC_COLORS[i % len(NPC_COLORS)]
+                             for i, (w, _n) in enumerate(sorted(tally.items(), key=lambda kv: (-kv[1], kv[0].lower())))}
+        marks = []
+        for s in self.md.spawners:
+            new = self.assign.get(s.name)
+            who = new or s.character
+            for x, y in pos.get(s.name, []):
+                marks.append({"key": "s:" + s.name, "x": x, "y": y, "kind": "enemy", "color": self._view_colors.get(who),
+                              "label": who + (f"  (era {s.character})" if new else ""),
+                              "tip": f"{s.name}: {s.character}" + (f" -> {new}" if new else "") +
+                                     (f"   ·   monster_name {s.get('monster_name')}" if s.get("monster_name") else "")})
+        for e in root.children:
+            if e.name != "entity":
+                continue
+            cls = (e.get("classname") or "").lower()
+            nm = e.get("name") or ""
+            for x, y in pos.get(nm, []):
+                if cls == "zonelinkent" and e.get("nextzone"):
+                    marks.append({"key": "z:" + nm, "x": x, "y": y, "kind": "link", "zone": e.get("nextzone"),
+                                  "label": f"-> {e.get('nextzone').rsplit('/', 1)[-1]}",
+                                  "tip": f"saída para {e.get('nextzone')}" + (f" ({e.get('description')})" if e.get("description") else "")})
+                elif cls == "playerstartent":
+                    prev = e.get("prevzone")
+                    marks.append({"key": "p:" + nm, "x": x, "y": y, "kind": "start", "zone": prev,
+                                  "label": f"<- {prev.rsplit('/', 1)[-1]}" if prev else "início",
+                                  "tip": f"entrada vindo de {prev}" if prev else "início da fase"})
+                elif "loadSimulatorComicMission" in (e.get("actscript") or ""):
+                    import re as _re
+                    m = _re.search(r"Mission\(\s*['\"]([A-Za-z0-9_]+)", e.get("actscript"))
+                    marks.append({"key": "d:" + nm, "x": x, "y": y, "kind": "npc", "label": f"disco {m.group(1) if m else ''}",
+                                  "tip": "disco do simulador: " + (m.group(1) if m else "?")})
+        self.viewc.set_markers(marks, keep_view=not fit)
+        # legenda: uma cor por NPC (clicar seleciona o grupo na aba 'Mapa e spawners')
+        for w in self.view_legend.items:
+            w.destroy()
+        self.view_legend.items = []
+        counts: dict[str, int] = {}
+        for m in marks:
+            if m["key"].startswith("s:"):
+                who = m["label"].split("  (")[0]
+                counts[who] = counts.get(who, 0) + 1
+        for who, n in sorted(counts.items(), key=lambda kv: -kv[1]):
+            lb = tk.Label(self.view_legend, text=f"● {who} ×{n}", fg=self._view_colors.get(who, th.FG), bg=th.PANEL, font=th.UI_S,
+                          cursor="hand2")
+            lb.bind("<Button-1>", lambda e, w=who: self._view_pick_char(w))
+            self.view_legend.add(lb)
+        self.viewc.select([m["key"] for m in marks if m["key"][2:] in sel])
+        links = sorted({m["zone"] for m in marks if m["kind"] == "link"})
+        nopos = [s.name for s in self.md.spawners if s.name not in pos]
+        self.view_info.configure(text=f"maps/{rel}   ·   {sum(1 for m in marks if m['key'].startswith('s:'))} pontos de spawn"
+                                      + (f"   ·   saídas: {', '.join(links)}" if links else "")
+                                      + (f"   ·   {len(nopos)} spawner(s) sem ponto fixo (modelos usados por spawn())" if nopos else ""))
+
+    def _view_pick_char(self, who):
+        keys = [m["key"] for m in self.viewc.markers if m["key"].startswith("s:") and m["label"].split("  (")[0] == who]
+        self.viewc.select(keys)
+        ids = [k for k in keys if self.st.exists(k)]
+        self.st.selection_set(ids)
+        self.view_info.configure(text=f"{who}: {len(keys)} ponto(s). Selecionados na aba 'Mapa e spawners' para trocar o NPC.")
+
+    def _view_click(self, m, ev):
+        if m is None:
+            return
+        if m["key"].startswith("s:"):
+            name = m["key"][2:]
+            if self.st.exists("s:" + name):
+                self.st.see("s:" + name)
+                self.st.selection_set("s:" + name)
+            self.viewc.select([m["key"]])
+            self.view_info.configure(text=m.get("tip", "") + "   (selecionado na aba 'Mapa e spawners': lá você troca o NPC)")
+        else:
+            self.view_info.configure(text=m.get("tip", ""))
+
+    def _view_double(self, m):
+        z = m.get("zone")
+        if m["kind"] in ("link", "start") and z:
+            if core.map_ref(self.proj, z):
+                self.open_map(z)
+            else:
+                self.view_info.configure(text=f"{z} não está no mod.")
 
     # ================================================================== aba 2: onde aparece
     def _build_where(self):
@@ -511,6 +720,7 @@ class SpawnerWindow(tk.Toplevel):
         self.w_cb.pack(side="left", padx=6)
         self.w_cb.bind("<<ComboboxSelected>>", lambda e: self.after_idle(self._where_fill), add="+")
         th.Button(top, text="Usar como NPC novo", command=self._where_use).pack(side="left", padx=6)
+        th.Button(top, text="Atualizar os mapas deste NPC", command=self.refresh_npc_maps).pack(side="left")
         self.w_info = _lbl(f, "Escolha um NPC para ver em quais mapas e spawners ele aparece. Duplo clique abre o mapa.",
                            "dim", th.UI_S)
         self.w_info.pack(fill="x", padx=12)
@@ -789,5 +999,7 @@ class SpawnerWindow(tk.Toplevel):
         extras.show_plan(t, HELP)
 
     def _tab_changed(self):
+        if self.nb.select() == str(self.t_view):
+            self.after(30, lambda: self.fill_view(fit=True))
         if self.nb.select() == str(self.t_hist):
             self.fill_hist()

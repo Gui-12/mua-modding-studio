@@ -24,25 +24,74 @@ STANDARD = ("epitaph", "bored", "cantgo", "cmdattackany", "cmdattacktarget", "cm
             "jump", "land", "pickup", "throw", "lift", "locked", "stats", "sight", "incoming", "flyloop", "footstep")
 
 
-def scan_sound_refs(projects) -> set[str]:
-    """Todas as referências de som (char/<pasta>/<nome>) que aparecem nos arquivos das pastas carregadas."""
-    refs = set()
+_CACHE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cache", "sound_refs.json")
+_mem_refs: dict = {}  # chave das pastas -> (assinatura, refs): reabrir o editor na mesma sessão é instantâneo
+
+
+def _file_refs(path: str) -> list[str]:
+    out = set()
+    for n in xmlb.load_file(path).walk():
+        for k, v in n.attrs:
+            if k.lower() in pj.SOUND_KEYS and v.count("/") >= 1 and v.strip():
+                out.add(v.strip().replace("\\", "/").lower())
+    return sorted(out)
+
+
+def scan_sound_refs(projects, progress=None) -> set[str]:
+    """Todas as referências de som (char/<pasta>/<nome>) que aparecem nos arquivos das pastas carregadas.
+    São milhares de arquivos: o resultado de cada um fica em cache/sound_refs.json (por data e tamanho),
+    então só a primeira vez lê tudo. Seguro para rodar fora da thread da interface (não mexe no Tk
+    nem no cache de árvores do Project). progress(feitos, total) é chamado de vez em quando."""
+    import json
+    files = []
     for proj in projects:
         for d in ("data/powerstyles", "data/entities", "data/fightstyles"):
             full = os.path.join(proj.root, *d.split("/"))
             if not os.path.isdir(full):
                 continue
-            for f in os.listdir(full):
-                if not f.lower().endswith((".engb", ".xmlb")):
-                    continue
-                try:
-                    root = proj.load(os.path.join(full, f))
-                except Exception:
-                    continue
-                for n in root.walk():
-                    for k, v in n.attrs:
-                        if k.lower() in pj.SOUND_KEYS and v.count("/") >= 1 and v.strip():
-                            refs.add(v.strip().replace("\\", "/").lower())
+            with os.scandir(full) as it:
+                for e in it:
+                    if e.name.lower().endswith((".engb", ".xmlb")) and e.is_file():
+                        st = e.stat()
+                        files.append((os.path.normcase(e.path), st.st_mtime, st.st_size))
+    sig = hash(tuple(sorted(files)))
+    key = tuple(sorted(os.path.normcase(p.root) for p in projects))
+    hit = _mem_refs.get(key)
+    if hit and hit[0] == sig:
+        return set(hit[1])
+    try:
+        with open(_CACHE_FILE, encoding="utf-8") as f:
+            disk = json.load(f)
+    except Exception:
+        disk = {}
+    refs, new, changed = set(), {}, False
+    for i, (path, mt, size) in enumerate(files):
+        c = disk.get(path)
+        if c and c[0] == mt and c[1] == size:
+            r = c[2]
+        else:
+            try:
+                r = _file_refs(path)
+            except Exception:
+                r = []
+            changed = True
+        new[path] = [mt, size, r]
+        refs.update(r)
+        if progress and i % 50 == 0:
+            progress(i, len(files))
+    if changed or len(new) != len(disk):
+        try:
+            os.makedirs(os.path.dirname(_CACHE_FILE), exist_ok=True)
+            # mantém o que é de outras pastas (outros jogos abertos em outra ocasião)
+            keep = {k: v for k, v in disk.items() if k not in new and os.path.exists(k)}
+            keep.update(new)
+            tmp = _CACHE_FILE + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(keep, f, separators=(",", ":"))
+            os.replace(tmp, _CACHE_FILE)
+        except Exception:
+            pass
+    _mem_refs[key] = (sig, frozenset(refs))
     return refs
 
 
@@ -78,9 +127,9 @@ class AudioEditor(tk.Toplevel):
         self._tmp = tempfile.mkdtemp(prefix="muaaudio_")
         self.s = {"A": Side(), "B": Side()}
         self.w = {}
-        self.msg = ttk.Label(self, style="Dim.TLabel", padding=(12, 0, 12, 10), wraplength=1280, justify="left", text=(
-            "Escolha um personagem (ou abra um .zsm/.zss) de cada lado. Copiar leva o áudio e o registro do som; o nome no banco de destino "
-            "vira char/<banco>/<nome>. Nada é gravado até 'Salvar banco' (o arquivo anterior vai para os backups)."))
+        self._msg_text = ("Escolha um personagem (ou abra um .zsm/.zss) de cada lado. Copiar leva o áudio e o registro do som; o nome no banco de destino "
+                          "vira char/<banco>/<nome>. Nada é gravado até 'Salvar banco' (o arquivo anterior vai para os backups).")
+        self.msg = ttk.Label(self, style="Dim.TLabel", padding=(12, 0, 12, 10), wraplength=1280, justify="left", text=self._msg_text)
         self.msg.pack(side="bottom", anchor="w")
         body = ttk.Frame(self, padding=12)
         body.pack(fill="both", expand=True)
@@ -97,7 +146,8 @@ class AudioEditor(tk.Toplevel):
         th.Button(mid, text="<<  Mover", command=lambda: self.copy("B", "A", move=True)).pack(pady=6)
         th.Button(mid, text="Parar som", command=self.stop).pack(pady=(24, 6))
         if winsound is None:
-            self.msg.configure(text="Reprodução indisponível neste sistema; o resto funciona.")
+            self._msg_text = "Reprodução indisponível neste sistema; o resto funciona."
+            self.msg.configure(text=self._msg_text)
         for key, ch in (("A", left), ("B", right)):
             if ch is not None:
                 i = next((i for i, c in enumerate(self.chars) if c is ch or (c.name == ch.name and c.proj is ch.proj and c.is_npc == ch.is_npc)), -1)
@@ -161,12 +211,48 @@ class AudioEditor(tk.Toplevel):
 
     # ---- nomes ------------------------------------------------------------------------
     def refs(self) -> set[str]:
+        """Referências de som de todos os arquivos. A primeira leitura demora (milhares de arquivos), então
+        roda em segundo plano: enquanto isso os sons aparecem pelo código/nome do .wav e os nomes entram depois."""
         if self._refs is None:
-            self.configure(cursor="watch")
-            self.update_idletasks()
-            self._refs = scan_sound_refs(self.app.all_projects())
-            self.configure(cursor="")
+            self._start_refs_scan()
+            return set()
         return self._refs
+
+    def _start_refs_scan(self):
+        if getattr(self, "_scan", None) is not None:
+            return
+        import threading
+        st = self._scan = {"done": None, "prog": (0, 0), "err": None}
+        projects = self.app.all_projects()
+
+        def work():
+            try:
+                st["done"] = scan_sound_refs(projects, progress=lambda i, n: st.__setitem__("prog", (i, n)))
+            except Exception as e:  # sem nomes não é fatal: os sons continuam pelo código
+                st["err"] = e
+                st["done"] = set()
+        threading.Thread(target=work, daemon=True).start()
+        self._poll_scan()
+
+    def _poll_scan(self):
+        if not self.winfo_exists():
+            return
+        st = self._scan
+        if st["done"] is None:
+            i, n = st["prog"]
+            pct = f" {i * 100 // n}%" if n else ""
+            self.msg.configure(text=f"Carregando os nomes dos sons (lendo os arquivos do jogo){pct}... "
+                                    "Você já pode usar o editor; os nomes aparecem quando terminar.")
+            self.after(150, self._poll_scan)
+            return
+        self._refs = st["done"]
+        self.msg.configure(text=self._msg_text)
+        for k in ("A", "B"):
+            side = self.s[k]
+            if side.bank is not None:
+                sel = self.w[k]["tv"].selection()
+                self.resolve_names(side)
+                self.fill(k, select=[int(x) for x in sel])
 
     def resolve_names(self, side: Side):
         """Código -> nome legível. O arquivo só guarda o código; o nome vem das referências dos arquivos,

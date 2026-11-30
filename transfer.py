@@ -553,6 +553,7 @@ def build_plan(proj: Project, info: PowerInfo, dst: Character, new_talent: str, 
 
     # ---- recursos ------------------------------------------------------------
     effects, sounds, models, anims, skin_filters, interactions = [], [], [], [], [], []
+    actor_skins, actor_sets = [], []  # boltons animados (actorskin = actors/<n>.igb, anim_set = set de animação dele)
     for root in src_moves + new_events + new_ents:
         for n in root.walk():
             for k, v in n.attrs:
@@ -571,8 +572,24 @@ def build_plan(proj: Project, info: PowerInfo, dst: Character, new_talent: str, 
                     interactions.append(v)
                 elif kl == "skin_filter" and v not in skin_filters:
                     skin_filters.append(v)
+                elif kl == "actorskin" and v not in actor_skins:
+                    actor_skins.append(v)
+                elif kl == "anim_set" and v not in actor_sets:
+                    actor_sets.append(v)
 
     effects_src = list(effects)
+    fx_models: list[str] = []  # models usados dentro dos arquivos de efeito (estilhaços, pedaços...)
+    for fx in effects_src:
+        sp = sproj.effect_path(fx)
+        if not sp:
+            continue
+        try:
+            for n in sproj.load(sp).walk():
+                for k, v in n.attrs:
+                    if k.lower() == "model" and v.strip() and v not in fx_models and v not in models:
+                        fx_models.append(v)
+        except Exception:
+            pass
     fx_map: dict[str, str] = {}
 
     # ---- efeitos: cópia para effects/char/<destino>/ -------------------------------
@@ -672,6 +689,9 @@ def build_plan(proj: Project, info: PowerInfo, dst: Character, new_talent: str, 
             if p:
                 bring([sproj.rel(p)])
             bring([f"actors/{strip_ext(v.replace(chr(92), '/')).split('/')[-1]}.igb"])
+        for v in actor_skins + actor_sets:
+            if not bring([f"actors/{strip_ext(v.replace(chr(92), '/')).split('/')[-1]}.igb"]):
+                plan.warnings.append(f"actors/{v}.igb (bolton animado do poder) não está na pasta da origem")
 
     # ---- sons: copia do banco da origem para o banco do destino -----------------------
     sound_left = list(sounds)
@@ -806,6 +826,27 @@ def build_plan(proj: Project, info: PowerInfo, dst: Character, new_talent: str, 
     # ---- pacotes --------------------------------------------------------------------
     for v in interactions:
         add_want("fightstyle", strip_ext(v.replace("\\", "/")))
+    # boltons e models do poder: o jogo base lista todos no pacote (models/bolton/..., models/effects/...,
+    # actorskin/actoranimdb dos boltons animados), mesmo quando o pacote da origem esqueceu de listar
+    copied_dst = {os.path.normcase(d) for _, d in plan.copies}
+
+    def _exists(rel):
+        fp = os.path.join(proj.root, *rel.split("/"))
+        return os.path.isfile(fp) or os.path.normcase(fp) in copied_dst
+
+    for v in models + fx_models:
+        b = strip_ext(v.replace("\\", "/").lstrip("/"))
+        name = next((c for c in (b, "models/" + b) if _exists(c + ".igb")), None)
+        if name:
+            add_want("model", name)
+        else:
+            plan.warnings.append(f"model {v} não existe na pasta do destino (o bolton/efeito não vai aparecer)")
+    for v in actor_skins:
+        if _exists(f"actors/{v}.igb"):
+            add_want("actorskin", v)
+    for v in actor_sets:
+        if _exists(f"actors/{v}.igb"):
+            add_want("actoranimdb", v)
     refs = {norm(strip_ext(x)) for x in effects + sounds + models + interactions}
     refs |= {norm(strip_ext(x)).split("/")[-1] for x in interactions}
     refs |= {"models/" + norm(strip_ext(x)) for x in models} | {norm(strip_ext(x)).removeprefix("models/") for x in models}

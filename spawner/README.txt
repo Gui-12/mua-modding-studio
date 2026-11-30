@@ -13,6 +13,9 @@ ABAS
   Mapa e spawners      mapas de maps/ (Ato > zona > mapa) e os spawners (monsterspawnerent) agrupados pelo NPC atual.
                        Escolha o NPC novo para um grupo ou spawners avulsos, veja a prévia e aplique.
                        "Quantidade de pontos" (experimental) duplica/remove os pontos 'inst' do spawner.
+  Ver no mapa          o minimapa da fase (automaps/<mapa>.zam) com cada ponto de spawn colorido pelo NPC (legenda
+                       clicável), as saídas para outros mapas (zonelinkent nextzone), as entradas (playerstartent
+                       prevzone) e os discos do simulador. Duplo clique numa saída abre o mapa vizinho.
   Onde aparece um NPC  em quais mapas/spawners um NPC está (duplo clique abre o mapa com eles selecionados)
   Cenários             conjuntos de trocas salvos (vários mapas); aplica tudo de uma vez
   Histórico / desfazer cada aplicação guarda os arquivos originais; Desfazer volta o mapa como estava
@@ -37,5 +40,19 @@ O QUE A TROCA GRAVA (guia técnico: tools\functions\trocar_npc_spawner.md)
   Antes de gravar: cada XMLB gerado é relido e regravado (tem que dar idêntico); depois: relê e confere os spawners.
 
 AVISOS DA PRÉVIA
-  som (banco do mapa sem char/<sounddir>/...), arquivos do pacote que não estão no mod, vida/nível muito diferentes,
-  voo, time, NPC sem powerstyle, animações EA_ chamadas pelos scripts do spawner, painscript/actscript do NPC antigo.
+  som: cada som citado no powerstyle/entidades do NPC é conferido no banco do mapa (<soundfile>_m.zsm / _v.zss);
+       sons de poderes copiados de outro personagem (char/<outro>_m/...) aparecem à parte
+  gritos de combate: char/<base>_v/iseeyou, taunt, victory, epitaph... no banco de voz do mapa (avisa se o antigo
+       tinha e o novo não)
+  sons dos scripts do spawner: sound("PLAY_SOUND", ...) e playBossSound(...) feitos para o NPC antigo
+  arquivos do pacote que não estão no mod, vida/nível muito diferentes, voo, time, NPC sem powerstyle,
+  animações EA_ chamadas pelos scripts do spawner, painscript/actscript do NPC antigo.
+
+PODER COPIADO DEPOIS DA TROCA
+  "Converter poder de herói para NPC" / "Copiar poder" põem efeitos, models e entidades no pacote do personagem
+  (packages/generated/characters/<npc>_<skin>.pkgb). A troca copia esse pacote para o mapa NA HORA em que é aplicada.
+  Se o NPC ganhar um poder depois, use:
+    aba Mapa e spawners > "Atualizar pacote do mapa"  (NPCs selecionados; sem seleção, os que o trocador colocou aqui)
+    aba Onde aparece um NPC > "Atualizar os mapas deste NPC"  (todos os mapas em que ele está)
+  Os sons do poder copiado precisam estar no banco do mapa: a prévia lista os que faltam e "Onde está o som" mostra
+  em que banco eles estão; copie no Editor de áudio.

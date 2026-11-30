@@ -190,28 +190,160 @@ def herostat_snippet(char: Character) -> str:
     return xmlb.format_text(char.stats).replace("XMLB stats {", "   stats {", 1)
 
 
-def export_character(char: Character, out_dir: str, with_assets: bool = True) -> tuple[list[str], list[str]]:
-    """Copia tudo que o personagem precisa para out_dir, na estrutura de pastas do jogo."""
-    files, missing = character_files(char, with_assets)
-    os.makedirs(out_dir, exist_ok=True)
-    for rel in files:
-        dst = os.path.join(out_dir, *rel.split("/"))
-        os.makedirs(os.path.dirname(dst), exist_ok=True)
-        shutil.copy2(os.path.join(char.proj.root, *rel.split("/")), dst)
-    stat_file = "npcstat.txt" if char.is_npc else "herostat.txt"
+def default_readme(char: Character) -> str:
+    """Texto inicial do LEIAME (o usuário pode reescrever na janela de compilar; a lista de arquivos é opcional)."""
+    stat_file = stat_file_name(char)
     stat_game = "data/npcstat.engb" if char.is_npc else "data/herostat.engb"
-    xmlb.write_text_file(os.path.join(out_dir, stat_file), herostat_snippet(char))
     lines = [f"{char.display}  ({char.name})  -  {'NPC ' if char.is_npc else ''}gerado pelo MUA Studio", "",
              "INSTALAR: copie as pastas (actors, data, effects, packages, sounds...) para a pasta do jogo",
              f"e cole o conteúdo de {stat_file} dentro do {stat_game} do jogo.",
              "", f"skins: {', '.join(s for s, _ in char.skins)}",
              (f"powerstyle: {char.powerstyle}   som: {char.sounddir or '-'} (som de NPC costuma ficar no banco do mapa)"
-              if char.is_npc else f"menulocation: {char.stats.get('menulocation', '-')}"),
-             "", f"ARQUIVOS ({len(files)}):"] + ["  " + f for f in files]
+              if char.is_npc else f"menulocation: {char.stats.get('menulocation', '-')}")]
+    return "\n".join(lines) + "\n"
+
+
+def file_list_text(files: list[str], missing: list[str]) -> str:
+    lines = [f"ARQUIVOS ({len(files)}):"] + ["  " + f for f in files]
     if missing:
         lines += ["", "REFERENCIADOS MAS NÃO ENCONTRADOS NA PASTA DE ORIGEM (podem ser do jogo original):"] + ["  " + m for m in missing]
-    xmlb.write_text_file(os.path.join(out_dir, "LEIAME.txt"), "\n".join(lines) + "\n")
+    return "\n".join(lines) + "\n"
+
+
+def stat_file_name(char: Character) -> str:
+    return "npcstat.txt" if char.is_npc else "herostat.txt"
+
+
+def export_character(char: Character, out_dir: str, with_assets: bool = True, only: list[str] | None = None,
+                     readme: str | None = None, readme_name: str = "LEIAME.txt", file_list: bool = True,
+                     stat: bool = True) -> tuple[list[str], list[str]]:
+    """Copia tudo que o personagem precisa para out_dir, na estrutura de pastas do jogo.
+    only: copia só estes arquivos (caminhos relativos: só os alterados / só as pastas escolhidas).
+    readme: texto do LEIAME (None = texto padrão; "" = não grava LEIAME). stat: grava o herostat.txt/npcstat.txt."""
+    files, missing = character_files(char, with_assets)
+    if only is not None:
+        keep = {f.lower() for f in only}
+        files = [f for f in files if f.lower() in keep]
+    os.makedirs(out_dir, exist_ok=True)
+    for rel in files:
+        dst = os.path.join(out_dir, *rel.split("/"))
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copy2(os.path.join(char.proj.root, *rel.split("/")), dst)
+    if stat:
+        xmlb.write_text_file(os.path.join(out_dir, stat_file_name(char)), herostat_snippet(char))
+    text = default_readme(char) if readme is None else readme
+    if text.strip() and readme_name.strip():
+        text = text.rstrip() + "\n"
+        if file_list:
+            text += "\n" + file_list_text(files, missing)
+        xmlb.write_text_file(os.path.join(out_dir, readme_name.strip()), text)
     return files, missing
+
+
+# ------------------------------------------------- registro da última compilação (para "só os alterados")
+COMPILE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "compilados")
+
+
+def _record_path(char: Character) -> str:
+    label = re.sub(r"[^A-Za-z0-9_. -]", "_", getattr(char.proj, "label", "") or "jogo")
+    return os.path.join(COMPILE_DIR, f"{label}__{char.name.lower()}{'_npc' if char.is_npc else ''}.json")
+
+
+def load_compile_record(char: Character) -> dict:
+    import json
+    try:
+        with open(_record_path(char), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def save_compile_record(char: Character, rec: dict):
+    import json
+    os.makedirs(COMPILE_DIR, exist_ok=True)
+    with open(_record_path(char), "w", encoding="utf-8") as f:
+        json.dump(rec, f, ensure_ascii=False, indent=1)
+
+
+def _sha1(path: str) -> str:
+    import hashlib
+    h = hashlib.sha1()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _sha1_text(text: str) -> str:
+    import hashlib
+    return hashlib.sha1(text.encode("utf-8")).hexdigest()
+
+
+def file_signature(path: str, old: list | None = None) -> list:
+    """[tamanho, mtime, sha1]; reaproveita o sha1 antigo se tamanho e data não mudaram."""
+    st = os.stat(path)
+    if old and len(old) == 3 and old[0] == st.st_size and abs(old[1] - st.st_mtime) < 0.01:
+        return old
+    return [st.st_size, st.st_mtime, _sha1(path)]
+
+
+def changed_files(char: Character, files: list[str], rec: dict, out_dir: str = "") -> tuple[set[str], str]:
+    """Quais arquivos mudaram (em minúsculas; inclui herostat.txt/npcstat.txt). Com registro: desde a última
+    compilação. Sem registro: comparado com out_dir (se já tem arquivos). Sem nada: todos. Devolve (conjunto, explicação)."""
+    sigs = rec.get("files") or {}
+    root = char.proj.root
+    out = set()
+    stat_rel = stat_file_name(char).lower()
+    if sigs:
+        for rel in files:
+            old = sigs.get(rel.lower())
+            try:
+                new = file_signature(os.path.join(root, *rel.split("/")), old)
+            except OSError:
+                continue
+            if not old or old[2] != new[2]:
+                out.add(rel.lower())
+        if rec.get("stat") != _sha1_text(herostat_snippet(char)):
+            out.add(stat_rel)
+        return out, f"desde a última compilação ({rec.get('when', '?')})"
+    if out_dir and os.path.isdir(out_dir) and os.listdir(out_dir):
+        for rel in files:
+            src, dst = os.path.join(root, *rel.split("/")), os.path.join(out_dir, *rel.split("/"))
+            try:
+                if not os.path.isfile(dst) or os.path.getsize(src) != os.path.getsize(dst) or _sha1(src) != _sha1(dst):
+                    out.add(rel.lower())
+            except OSError:
+                out.add(rel.lower())
+        try:
+            with open(os.path.join(out_dir, stat_file_name(char)), encoding="utf-8", errors="replace") as f:
+                same = f.read().strip() == herostat_snippet(char).strip()
+        except OSError:
+            same = False
+        if not same:
+            out.add(stat_rel)
+        return out, "comparando com o que já está na pasta de destino"
+    return {f.lower() for f in files} | {stat_rel}, "nunca compilado: todos contam como alterados"
+
+
+def record_compile(char: Character, copied: list[str], stat_written: bool, out_dir: str, extra: dict | None = None) -> dict:
+    """Guarda a assinatura dos arquivos copiados agora (os não copiados continuam 'alterados' na próxima vez)."""
+    import datetime
+    rec = load_compile_record(char)
+    sigs = rec.get("files") or {}
+    root = char.proj.root
+    for rel in copied:
+        try:
+            sigs[rel.lower()] = file_signature(os.path.join(root, *rel.split("/")), sigs.get(rel.lower()))
+        except OSError:
+            pass
+    rec["files"] = sigs
+    if stat_written:
+        rec["stat"] = _sha1_text(herostat_snippet(char))
+    rec["out"] = out_dir
+    rec["when"] = datetime.datetime.now().strftime("%d/%m/%Y %H:%M")
+    rec.update(extra or {})
+    save_compile_record(char, rec)
+    return rec
 
 
 # ====================================================================== clonar
@@ -1680,3 +1812,110 @@ def renumber_apply(plan: RenumberPlan, anim_tools=None) -> list[str]:
         written.append(sp)
     proj._cache.clear()
     return written
+
+
+# ============================================================ trocar o ícone de um poder
+def power_icon(char: Character, talent_name: str) -> str | None:
+    """Número do ícone que o talento usa hoje (ou None)."""
+    if not char.talents_path:
+        return None
+    t = next((x for x in char.proj.load(char.talents_path).children
+              if x.name == "talent" and x.get("name", "").lower() == talent_name.lower()), None)
+    return t.get("icon") if t is not None else None
+
+
+def set_power_icon_plan(char: Character, talent_name: str, icon: int) -> transfer.Plan:
+    """Troca o número do ícone no talento e nos FightMoves do poder no powerstyle (o move principal sempre; os outros
+    moves do poder só se já tinham 'icon'), para os dois ficarem iguais."""
+    proj = char.proj
+    plan = transfer.Plan()
+    plan.proj = plan.sproj = proj
+    icon = int(icon)
+    if not char.talents_path or not char.powerstyle_path:
+        plan.errors.append(f"{char.display}: talentos ou powerstyle não encontrados")
+        return plan
+    try:
+        info = transfer.PowerInfo(proj, char, talent_name)
+    except ValueError as e:
+        plan.errors.append(str(e))
+        return plan
+    one_file = os.path.normcase(char.talents_path) == os.path.normcase(char.powerstyle_path)
+    tal = proj.load(char.talents_path).clone()
+    ps = tal if one_file else proj.load(char.powerstyle_path).clone()
+    t = next(x for x in tal.children if x.name == "talent" and x.get("name", "").lower() == info.talent_name.lower())
+    old = t.get("icon")
+    t.set("icon", str(icon))
+    tal_notes = [f"talento {info.talent_name} ({t.get('descname', '')}): icon {old if old is not None else '(nenhum)'} -> {icon}"]
+    main = (info.main or "").lower()
+    ps_notes = []
+    for m in ps.children:
+        nm = (m.get("name") or "").lower()
+        if m.name != "FightMove" or nm not in info.own:
+            continue
+        if nm == main or m.get("icon") is not None:
+            before = m.get("icon")
+            if before != str(icon):
+                m.set("icon", str(icon))
+                ps_notes.append(f"FightMove {m.get('name')}: icon {before if before is not None else '(nenhum)'} -> {icon}")
+    if one_file:
+        plan.changes.append(transfer.FileChange(char.talents_path, tal, tal_notes + ps_notes))
+    else:
+        plan.changes.append(transfer.FileChange(char.talents_path, tal, tal_notes))
+        if ps_notes:
+            plan.changes.append(transfer.FileChange(char.powerstyle_path, ps, ps_notes))
+    plan.info.append(f"ÍCONE de {t.get('descname') or info.talent_name} ({char.display}): {old} -> {icon}")
+    return plan
+
+
+# ============================================================ nome e descrição do poder
+def power_text(char: Character, talent_name: str) -> dict:
+    """{'descname', 'description', 'descshort'} do talento (description com \n trocados por quebras de linha)."""
+    t = next((x for x in char.proj.load(char.talents_path).children
+              if x.name == "talent" and x.get("name", "").lower() == talent_name.lower()), None) if char.talents_path else None
+    if t is None:
+        return {}
+    bs = chr(92)
+    return {"descname": t.get("descname", "") or "", "descshort": t.get("descshort", "") or "",
+            "description": (t.get("description", "") or "").replace(bs + "n", chr(10))}
+
+
+def set_power_text_plan(char: Character, talent_name: str, descname: str, description: str,
+                        descshort: str | None = None) -> transfer.Plan:
+    """Troca o nome exibido (descname), a descrição e, se dado, o tipo curto (descshort) do talento.
+    Quebras de linha na descrição viram \n, como o jogo usa."""
+    proj = char.proj
+    plan = transfer.Plan()
+    plan.proj = plan.sproj = proj
+    if not char.talents_path:
+        plan.errors.append(f"{char.display}: arquivo de talentos não encontrado")
+        return plan
+    bs = chr(92)
+    vals = {"descname": descname.strip(),
+            "description": description.strip().replace(chr(13), "").replace(chr(10), bs + "n")}
+    if descshort is not None:
+        vals["descshort"] = descshort.strip()
+    if not vals["descname"]:
+        plan.errors.append("o nome do poder não pode ficar vazio")
+    for k, v in vals.items():
+        if ";" in v or "{" in v or "}" in v:
+            plan.errors.append(f"{k}: não use ; {{ ou }} (o formato do jogo usa esses caracteres)")
+    if plan.errors:
+        return plan
+    tal = proj.load(char.talents_path).clone()
+    t = next((x for x in tal.children if x.name == "talent" and x.get("name", "").lower() == talent_name.lower()), None)
+    if t is None:
+        plan.errors.append(f"talento {talent_name} não encontrado em {proj.rel(char.talents_path)}")
+        return plan
+    notes = []
+    for k, v in vals.items():
+        old = t.get(k)
+        if (old or "") == v:
+            continue
+        if not v and old is None:
+            continue
+        t.set(k, v)
+        notes.append(f"talento {t.get('name')}: {k}: '{old or ''}' -> '{v}'")
+    if notes:
+        plan.changes.append(transfer.FileChange(char.talents_path, tal, notes))
+        plan.info.append(f"PODER {t.get('name')} ({char.display}): nome/descrição alterados")
+    return plan

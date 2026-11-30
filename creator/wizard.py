@@ -18,6 +18,8 @@ import project as pj
 
 from . import builder, knowledge, viewer, powers
 from .powers_ui import PowersPanel
+from .catalog_ui import CatalogTab
+from . import catalog
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SETTINGS = os.path.join(HERE, "settings.json")
@@ -167,7 +169,9 @@ class CreatorWindow(tk.Toplevel):
         self.step = 0
         self._job = None
         self.rows: list[SkinRow] = []
-        self.chars = [c for c in host.all_characters() if c.skins and c.powerstyle_path and c.talents_path and not c.is_npc]
+        self.catalog_root = self.settings.get("catalog_root") or (catalog.DEFAULT_BASE if os.path.isdir(catalog.DEFAULT_BASE) else "")
+        self.cat_proj = self._load_catalog_proj(self.catalog_root)
+        self.chars = [c for c in self._all_chars() if c.skins and c.powerstyle_path and c.talents_path and not c.is_npc]
 
         self.nb = ttk.Notebook(self)
         self.nb.pack(fill="both", expand=True, padx=8, pady=(6, 8))
@@ -175,16 +179,60 @@ class CreatorWindow(tk.Toplevel):
         self.view_tab = ttk.Frame(self.nb)
         self.faq_tab = ttk.Frame(self.nb)
         self.edit_tab = ttk.Frame(self.nb)
+        self.cat_tab = ttk.Frame(self.nb)
         self.nb.add(self.wiz, text="  Assistente  ")
+        self.nb.add(self.cat_tab, text="  Catálogo de poderes  ")
         self.nb.add(self.edit_tab, text="  Editar poderes  ")
         self.nb.add(self.view_tab, text="  Visualizar (Insight)  ")
         self.nb.add(self.faq_tab, text="  FAQ / Guia  ")
         self._build_wizard()
         self._build_edit()
+        self.catalog = CatalogTab(self.cat_tab, self)
+        self.catalog.pack(fill="both", expand=True)
         self._build_viewer()
         self._build_faq()
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.show_step(0)
+
+    # ================================================================== jogo base (catálogo)
+    @staticmethod
+    def _load_catalog_proj(root):
+        if not root or not pj.find_game_root(root):
+            return None
+        try:
+            p = pj.Project(pj.find_game_root(root))
+            p.label = "MUA original"
+            return p
+        except Exception:
+            return None
+
+    def _all_chars(self):
+        """Personagens do MUA Studio + os do jogo base do catálogo (quando é outra pasta)."""
+        chars = list(self.host.all_characters())
+        cp = self.cat_proj
+        roots = {os.path.normcase(c.proj.root) for c in chars} | {os.path.normcase(self.host.proj.root)}
+        if cp is not None and os.path.normcase(cp.root) not in roots:  # a mesma pasta já aberta no MUA Studio não entra duas vezes
+            chars += [c for c in cp.characters if c.talents_path and c.powerstyle_path]
+        return chars
+
+    def set_catalog_root(self, root):
+        self.catalog_root = root
+        self.settings["catalog_root"] = root
+        save_settings(self.settings)
+        self.cat_proj = self._load_catalog_proj(root)
+        if self.cat_proj is not None:
+            extra = [c for c in self.cat_proj.characters if c.talents_path and c.powerstyle_path and c.skins]
+            self.chars = [c for c in self.chars if c.proj is not self.cat_proj] + extra
+            self.pp.add_chars(extra)
+            self.ed_pp.add_chars(extra)
+            self._base_labels()
+
+    def _base_labels(self):
+        self.base_cb.set_values([f"{c.display}   ({c.name})" + ("" if c.proj is self.host.proj else f"      [{c.proj.label}]")
+                                 for c in self.chars])
+
+    def show_catalog(self):
+        self.nb.select(self.cat_tab)
 
     # ================================================================== assistente
     def _build_wizard(self):
@@ -260,8 +308,8 @@ class CreatorWindow(tk.Toplevel):
         row = ttk.Frame(f)
         row.pack(fill="x")
         _lbl(row, "Personagem-base:").pack(side="left")
-        labels = [f"{c.display}   ({c.name})" + ("" if c.proj is self.host.proj else f"      [{c.proj.label}]") for c in self.chars]
-        self.base_cb = extras.SearchCombo(row, values=labels, width=60)
+        self.base_cb = extras.SearchCombo(row, values=[], width=60)
+        self._base_labels()
         self.base_cb.pack(side="left", padx=8)
         self.base_cb.bind("<<ComboboxSelected>>", lambda e: self.after_idle(self.base_changed), add="+")
         th.Button(row, text="Ver skins no Insight", command=lambda: (self.nb.select(self.view_tab), self.view_char(self.base))).pack(side="left")
@@ -464,7 +512,8 @@ class CreatorWindow(tk.Toplevel):
 
     # ---- etapa 6: revisão --------------------------------------------------------------------------------
     def _page_powers(self, f):
-        self.pp = PowersPanel(f, self.host.all_characters(), on_change=self.changed)
+        self.pp = PowersPanel(f, self._all_chars(), on_change=self.changed, main_proj=self.host.proj,
+                              on_catalog=self.show_catalog)
         self.pp.pack(fill="both", expand=True)
 
     def _page_review(self, f):
@@ -602,14 +651,34 @@ class CreatorWindow(tk.Toplevel):
                 s2.src, s2.talent = new, new_pw[s.orig][0]
             slots.append(s2)
         try:
-            w, warns = powers.apply(new, slots, getattr(self.host, "anim_tools", None), True)
+            res = {}
+            w, warns = powers.apply(new, slots, getattr(self.host, "anim_tools", None), True, result=res)
         except Exception as e:
             return [f"poderes não montados: {e} (o personagem foi criado com os poderes do base)"]
+        warns += self._sync_snippet(new, res)
         written += w
         self._add_to_manifest(cp.snippet_path, cp.proj, w)
         if hasattr(self.host, "editors"):
             extras.reload_tabs(self.host, w)
         return warns
+
+    def _sync_snippet(self, ch, res) -> list[str]:
+        """Acerta os talentos iniciais no herostat guardado do personagem criado (criados/<nome>.txt)."""
+        snip = getattr(ch.proj, "snippets", {}).get(ch.name.lower())
+        if not snip or not res:
+            if res and res.get("removed") and getattr(ch.proj, "kind", "") != "criado":
+                return []  # personagem do jogo: remove_power_plan já tira do herostat do jogo
+            return []
+        stats = pj.read_herostat_snippet(snip)
+        st = next((x for x in stats if (x.get("name") or "").lower() == ch.name.lower()), None)
+        if st is None:
+            return ["não achei o herostat guardado para acertar os talentos iniciais"]
+        notes = powers.sync_stats(st, res.get("removed", []), res.get("first", ""))
+        if notes:
+            import xmlb
+            xmlb.write_text_file(snip, xmlb.format_text(st).replace("XMLB stats {", "   stats {", 1))
+            ch.proj.reload_characters()
+        return notes
 
     @staticmethod
     def _add_to_manifest(snippet_path, proj, paths):
@@ -648,7 +717,8 @@ class CreatorWindow(tk.Toplevel):
                 "Nada é gravado até 'Aplicar'; os arquivos atuais vão para os backups.", "dim", th.UI_S).pack(fill="x", pady=(8, 8))
         self.ed_out = extras._text(f, height=4)
         self.ed_out.pack(side="bottom", fill="x", pady=(8, 0))
-        self.ed_pp = PowersPanel(f, self.host.all_characters(), on_change=self._ed_changed)
+        self.ed_pp = PowersPanel(f, self._all_chars(), on_change=self._ed_changed, main_proj=self.host.proj,
+                                 on_catalog=self.show_catalog)
         self.ed_pp.pack(fill="both", expand=True)
         self.ed_apply.state(["disabled"])
 
@@ -683,7 +753,9 @@ class CreatorWindow(tk.Toplevel):
         self.configure(cursor="watch")
         self.update_idletasks()
         try:
-            w, warns = powers.apply(c, self.ed_pp.slots, getattr(self.host, "anim_tools", None), True)
+            res = {}
+            w, warns = powers.apply(c, self.ed_pp.slots, getattr(self.host, "anim_tools", None), True, result=res)
+            warns += self._sync_snippet(c, res)
         except Exception as e:
             self.configure(cursor="")
             return messagebox.showerror("Editar poderes", str(e), parent=self)

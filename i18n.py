@@ -24,6 +24,7 @@ _exact: dict[str, str] = {}
 _templates: list[tuple[re.Pattern, str]] = []
 _fragments: list[tuple[str, str]] = []
 _cache: dict[str, str] = {}
+_upper: dict[str, str] = {}
 _installed = False
 
 
@@ -63,14 +64,27 @@ def _load_table(lang: str):
         return
     mod = __import__("lang_" + lang.replace("-", "_").lower())
     table = mod.EN if lang == "en" else getattr(mod, "TABLE")
+    if lang == "en":
+        import lang_en_modules  # módulos apartados e telas novas
+        table = {**lang_en_modules.EN, **table}
+    # chaves com espaços nas pontas também valem sem eles (pedaços de textos compostos)
+    for pt, en in list(table.items()):
+        if pt != pt.strip():
+            table.setdefault(pt.strip(), en.strip())
     for pt, tr in table.items():
         if "{}" in pt:
             pat = "".join("(.*?)" if p == "{}" else re.escape(p) for p in re.split(r"(\{\})", pt))
-            _templates.append((re.compile(pat + r"\Z", re.S), tr))
+            short = len(re.findall(r"[A-Za-zÀ-ÿ]", pt.replace("{}", ""))) < 5
+            _templates.append((re.compile(pat + r"\Z", re.S), tr, short))
         else:
             _exact[pt] = tr
-            if len(pt.strip()) >= 8:
-                _fragments.append((pt, tr))
+            if len(pt.strip()) >= 10:
+                # só troca o trecho quando ele não está no meio de uma palavra
+                a = r"(?<![A-Za-zÀ-ÿ])" if pt[0].isalpha() else ""
+                b = r"(?![A-Za-zÀ-ÿ])" if pt[-1].isalpha() else ""
+                _fragments.append((pt, re.compile(a + re.escape(pt) + b), tr))
+    _upper.clear()
+    _upper.update({k.upper(): v.upper() for k, v in _exact.items()})
     _templates.sort(key=lambda t: -len(t[0].pattern))
     _fragments.sort(key=lambda t: -len(t[0]))
 
@@ -79,14 +93,33 @@ def _one(s: str) -> str | None:
     r = _exact.get(s)
     if r is not None:
         return r
-    for rx, tr in _templates:
+    if s.isupper() and s in _upper:  # títulos de seção em maiúsculas
+        return _upper[s]
+    for rx, tr, short in _templates:
         m = rx.match(s)
-        if m:
+        # modelos com quase nenhum texto fixo ("{} de {}") só valem para números
+        if not m or (short and not all(_NUMERIC.match(g) for g in m.groups())):
+            continue
+        if not any(_SENTENCE.search(g) for g in m.groups()):  # senão é texto composto: traduz por pedaços
             try:
-                return tr.format(*m.groups())
+                return tr.format(*(_exact.get(g, g) for g in m.groups()))
             except (IndexError, KeyError, ValueError):
                 return None
     return None
+
+
+def _piece(p: str) -> str:
+    """Um pedaço de texto composto, mantendo os espaços das pontas."""
+    r = _one(p)
+    if r is None and p.strip() != p:
+        r = _one(p.strip())
+        r = p.replace(p.strip(), r, 1) if r is not None else None
+    return p if r is None else r
+
+
+# separadores usados ao montar textos: quebra de linha, "   |   ", "  ·  " e fim de frase + 2 espaços
+_SPLIT = re.compile(r"(\n|   \|   |\s{2,}·\s{2,}|(?<=\.)\s{2,})")
+_NUMBERED = re.compile(r"(\d+\. )(.+)\Z", re.S)
 
 
 def tr(s, fragments: bool = True):
@@ -97,16 +130,26 @@ def tr(s, fragments: bool = True):
     if hit is not None:
         return hit
     out = _one(s)
-    if out is None and "\n" in s:
-        parts = [_one(p) or p for p in s.split("\n")]
-        joined = "\n".join(parts)
-        if joined != s:
-            out = joined
+    core = s.strip()
+    if out is None and core != s:  # rótulos com espaços em volta ("  Mapa  ")
+        inner = _one(core)
+        if inner is not None:
+            out = s.replace(core, inner, 1)
+    if out is None:  # texto montado em pedaços: traduz cada um (linhas, colunas, frases)
+        parts = _SPLIT.split(s)
+        if len(parts) > 1:
+            joined = "".join(p if i % 2 else (_piece(p) if p else p) for i, p in enumerate(parts))
+            if joined != s:
+                out = joined
+    if out is None:
+        numbered = _NUMBERED.match(s)  # "6. Poderes"
+        if numbered and _one(numbered.group(2)) is not None:
+            out = numbered.group(1) + _one(numbered.group(2))
     if out is None and fragments:
         cur = s
-        for pt, en in _fragments:
+        for pt, rx, en in _fragments:
             if pt in cur:
-                cur = cur.replace(pt, en)
+                cur = rx.sub(lambda _m, en=en: en, cur)
         if cur != s:
             out = cur
     if out is None:
@@ -116,6 +159,8 @@ def tr(s, fragments: bool = True):
     return out
 
 
+_SENTENCE = re.compile(r"\.\s{2,}")
+_NUMERIC = re.compile(r"[\d.,:x/+\-% ]*\Z")
 _LETTERS = re.compile(r"[A-Za-zÀ-ÿ]{2}")
 
 
@@ -138,6 +183,31 @@ def _tr_dict(d, keys=OPT_KEYS):
     return out if out is not None else d
 
 
+_var_rev: dict[str, dict[str, str]] = {}  # nome da variável -> {mostrado: original}
+
+
+def _tr_combo(widget, d):
+    """Traduz os 'values' de uma Combobox e guarda o caminho de volta."""
+    if not isinstance(d, dict):
+        return d
+    if d.get("textvariable") is not None:
+        widget._i18n_var = str(d["textvariable"])
+    v = d.get("values")
+    if isinstance(v, (list, tuple)):
+        rev, out = {}, []
+        for x in v:
+            t = tr(x, fragments=False) if isinstance(x, str) else x
+            if t != x:
+                rev[t] = x
+            out.append(t)
+        widget._i18n_rev = rev
+        d = dict(d, values=out)
+    name = getattr(widget, "_i18n_var", None)
+    if name:
+        _var_rev[name] = getattr(widget, "_i18n_rev", {})
+    return d
+
+
 def install(lang: str | None = None):
     """Escolhe o idioma e instala os ganchos no tkinter (uma vez só)."""
     global _lang, _installed
@@ -151,6 +221,9 @@ def install(lang: str | None = None):
     orig_options = tk.Misc._options
 
     def _options(self, cnf, kw=None):
+        if isinstance(self, ttk.Combobox):
+            kw = _tr_combo(self, kw)
+            cnf = _tr_combo(self, cnf)
         if isinstance(kw, dict):
             kw = _tr_dict(kw)
         if isinstance(cnf, dict):
@@ -177,10 +250,48 @@ def install(lang: str | None = None):
     orig_set = tk.Variable.set
 
     def vset(self, value):
+        self._i18n_pair = None
         if isinstance(value, str):
-            value = tr(value, fragments=False)
+            shown = tr(value, fragments=False)
+            if shown != value:
+                self._i18n_pair = (shown, value)
+                value = shown
         return orig_set(self, value)
     tk.Variable.set = vset
+
+    # quem lê a variável de volta recebe o texto original (o código compara em português)
+    orig_get = tk.StringVar.get
+
+    def sget(self):
+        value = orig_get(self)
+        pair = getattr(self, "_i18n_pair", None)
+        if pair and pair[0] == value:
+            return pair[1]
+        return _var_rev.get(str(self), {}).get(value, value)
+    tk.StringVar.get = sget
+
+    # listas suspensas: mostram a tradução, mas get() devolve o item original
+    orig_combo_get = ttk.Combobox.get
+
+    def cget_(self):
+        value = orig_combo_get(self)
+        return getattr(self, "_i18n_rev", {}).get(value, value)
+    ttk.Combobox.get = cget_
+
+    # células das tabelas (só tradução exata/modelo)
+    def cells(kw):
+        v = kw.get("values")
+        if isinstance(v, (list, tuple)):
+            kw["values"] = type(v)(tr(x, fragments=False) if isinstance(x, str) else x for x in v)                 if type(v) in (list, tuple) else v
+        return kw
+    orig_tinsert, orig_titem = ttk.Treeview.insert, ttk.Treeview.item
+
+    def tinsert(self, parent, index, iid=None, **kw):
+        return orig_tinsert(self, parent, index, iid, **cells(kw))
+
+    def titem(self, item, option=None, **kw):
+        return orig_titem(self, item, option, **cells(kw))
+    ttk.Treeview.insert, ttk.Treeview.item = tinsert, titem
 
     # caixas de mensagem
     from tkinter import messagebox

@@ -396,28 +396,271 @@ def delete_created(app, char: pj.Character) -> bool:
 
 
 # ============================================================= compilar personagem
-def export_character(app, char: pj.Character, parent_dir: str | None = None) -> str | None:
-    parent_dir = parent_dir or filedialog.askdirectory(parent=app, title=f"Onde criar a pasta de {char.display}?")
-    if not parent_dir:
-        return None
-    out = os.path.join(parent_dir, re.sub(r'[\\/:*?"<>|]', "_", f"{char.display} ({char.name})" + (" NPC" if char.is_npc else "")))
-    if os.path.isdir(out) and os.listdir(out):
-        if not messagebox.askyesno("Compilar personagem", f"A pasta já existe e tem arquivos:\n{out}\n\nCopiar por cima?", parent=app):
-            return None
-    app.configure(cursor="watch")
-    app.update_idletasks()
-    try:
-        files, missing = ops.export_character(char, out)
-    except Exception as e:
-        messagebox.showerror("Compilar personagem", str(e), parent=app)
-        return None
-    finally:
-        app.configure(cursor="")
-    app.status(f"{char.display} compilado: {len(files)} arquivos em {out}")
-    messagebox.showinfo("Compilar personagem", f"{len(files)} arquivos copiados para:\n{out}\n\n"
-                        + (f"{len(missing)} itens referenciados não estavam na pasta (veja LEIAME.txt); costumam ser arquivos do jogo original."
-                           if missing else "Nenhum arquivo referenciado ficou faltando."), parent=app)
-    return out
+def export_character(app, char: pj.Character, parent_dir: str | None = None):
+    """Abre a janela de compilar (pasta de destino, só os alterados, pastas escolhidas e LEIAME editável)."""
+    return CompileDialog(app, char, parent_dir)
+
+
+def _safe_folder(char) -> str:
+    return re.sub(r'[\\/:*?"<>|]', "_", f"{char.display} ({char.name})" + (" NPC" if char.is_npc else ""))
+
+
+class CompileDialog(tk.Toplevel):
+    ON, OFF, PART = "☑", "☐", "◩"
+    ROOT = "(raiz)"
+
+    def __init__(self, app, char: pj.Character, parent_dir: str | None = None):
+        super().__init__(app)
+        self.app, self.char = app, char
+        self.title(f"Compilar personagem: {char.display}")
+        self.configure(bg=PANEL)
+        fit(self, 1080, 760)
+        self.minsize(820, 560)
+        self.transient(app)
+        th.dialog_header(self, f"Compilar {char.display}  ({char.name})", "package", th.ACCENT)
+        self.rec = ops.load_compile_record(char)
+        try:
+            self.files, self.missing = ops.character_files(char)
+        except Exception as e:  # noqa: BLE001
+            self.after(10, self.destroy)
+            messagebox.showerror("Compilar personagem", str(e), parent=app)
+            return
+        self.stat_rel = ops.stat_file_name(char)
+        self.changed: set[str] = set()
+        self.changed_why = ""
+        self.off_dirs: set[str] = {d.lower() for d in self.rec.get("off_dirs", [])}
+
+        top = ttk.Frame(self, padding=(14, 10, 14, 4))
+        top.pack(fill="x")
+        top.columnconfigure(1, weight=1)
+        ttk.Label(top, text="Pasta de destino:").grid(row=0, column=0, sticky="w")
+        out = os.path.join(parent_dir, _safe_folder(char)) if parent_dir else self.rec.get("out", "")
+        self.out_var = tk.StringVar(value=out)
+        ttk.Entry(top, textvariable=self.out_var).grid(row=0, column=1, sticky="ew", padx=8)
+        th.Button(top, text="Escolher...", command=self.browse).grid(row=0, column=2)
+        self.out_var.trace_add("write", lambda *a: self._schedule())
+        self.mode = tk.StringVar(value=self.rec.get("mode", "all") if self.rec else "all")
+        mf = ttk.Frame(top)
+        mf.grid(row=1, column=0, columnspan=3, sticky="w", pady=(8, 0))
+        th.Radio(mf, text="Todos os arquivos", variable=self.mode, value="all", command=self.refresh).pack(side="left")
+        th.Radio(mf, text="Só os arquivos alterados", variable=self.mode, value="changed",
+                 command=self.refresh).pack(side="left", padx=(18, 0))
+        self.why = ttk.Label(top, style="Dim.TLabel", text="")
+        self.why.grid(row=2, column=0, columnspan=3, sticky="w", pady=(4, 0))
+
+        body = tk.PanedWindow(self, orient="horizontal", bg=PANEL, sashwidth=6, borderwidth=0)
+        body.pack(fill="both", expand=True, padx=14, pady=(6, 0))
+        # --- pastas
+        left = tk.Frame(body, bg=PANEL)
+        hl = tk.Frame(left, bg=PANEL)
+        hl.pack(fill="x")
+        tk.Label(hl, text="Pastas a compilar (clique para marcar/desmarcar)", font=th.UI_SB, bg=PANEL, fg=DIM).pack(side="left")
+        th.Button(hl, text="Nenhuma", command=lambda: self.set_all(False)).pack(side="right")
+        th.Button(hl, text="Todas", command=lambda: self.set_all(True)).pack(side="right", padx=6)
+        tf = tk.Frame(left, bg=PANEL)
+        tf.pack(fill="both", expand=True, pady=(6, 0))
+        tv = ttk.Treeview(tf, columns=("n", "ch"), selectmode="browse")
+        sb = ttk.Scrollbar(tf, orient="vertical", command=tv.yview)
+        tv.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        tv.pack(side="left", fill="both", expand=True)
+        tv.heading("#0", text="Pasta / arquivo")
+        tv.heading("n", text="Arquivos")
+        tv.heading("ch", text="Alterados")
+        tv.column("#0", width=th.px(330), stretch=True)
+        tv.column("n", width=th.px(70), stretch=False, anchor="center")
+        tv.column("ch", width=th.px(80), stretch=False, anchor="center")
+        tv.tag_configure("changed", foreground=th.WARN_SOFT)
+        tv.tag_configure("off", foreground=th.FAINT)
+        tv.bind("<Button-1>", self._click)
+        tv.bind("<space>", lambda e: (self.toggle(tv.focus()), "break")[1])
+        self.tv = tv
+        body.add(left, minsize=th.px(380), stretch="always")
+        # --- LEIAME
+        right = tk.Frame(body, bg=PANEL)
+        hr = tk.Frame(right, bg=PANEL)
+        hr.pack(fill="x")
+        tk.Label(hr, text="LEIAME (escreva o que quiser)", font=th.UI_SB, bg=PANEL, fg=DIM).pack(side="left")
+        th.Button(hr, text="Texto padrão", command=self.default_readme).pack(side="right")
+        nr = tk.Frame(right, bg=PANEL)
+        nr.pack(fill="x", pady=(6, 0))
+        self.readme_on = tk.BooleanVar(value=self.rec.get("readme_on", True))
+        th.Check(nr, text="Gravar o arquivo", variable=self.readme_on, command=self.refresh).pack(side="left")
+        self.readme_name = tk.StringVar(value=self.rec.get("readme_name", "LEIAME.txt"))
+        ttk.Entry(nr, textvariable=self.readme_name, width=18).pack(side="left", padx=(8, 0))
+        self.list_on = tk.BooleanVar(value=self.rec.get("file_list", True))
+        th.Check(nr, text="Lista de arquivos no fim", variable=self.list_on).pack(side="left", padx=(12, 0))
+        self.readme = tk.Text(right, wrap="word", undo=True, font=th.UI_S, bg=BG, fg=FG, insertbackground=FG,
+                              relief="flat", borderwidth=0, highlightthickness=1, highlightbackground=th.LINE,
+                              highlightcolor=th.ACCENT, padx=8, pady=6)
+        self.readme.pack(fill="both", expand=True, pady=(6, 0))
+        self.readme.insert("1.0", self.rec.get("readme") or ops.default_readme(char))
+        self.readme.edit_reset()
+        body.add(right, minsize=th.px(300), stretch="always")
+
+        bot = ttk.Frame(self, padding=(14, 10))
+        bot.pack(fill="x", side="bottom", before=body)
+        self.stat_var = tk.BooleanVar(value=True)
+        self.stat_chk = th.Check(bot, text=f"Gravar {self.stat_rel}", variable=self.stat_var, command=self.refresh)
+        self.stat_chk.pack(side="left")
+        self.summary = ttk.Label(bot, text="")
+        self.summary.pack(side="left", padx=(14, 0))
+        th.Button(bot, text="Fechar", command=self.destroy).pack(side="right")
+        self.go = th.Button(bot, text="Compilar", style="Accent.TButton", command=self.compile)
+        self.go.pack(side="right", padx=8)
+        self.bind("<Escape>", lambda e: self.destroy())
+        self._job = None
+        self.recompute()
+
+    # ------------------------------------------------------------ dados
+    def _dir(self, rel: str) -> str:
+        return rel.rsplit("/", 1)[0] if "/" in rel else self.ROOT
+
+    def browse(self):
+        start = os.path.dirname(self.out_var.get()) if self.out_var.get() else ""
+        d = filedialog.askdirectory(parent=self, title=f"Onde criar a pasta de {self.char.display}?", initialdir=start or None)
+        if d:
+            d = os.path.normpath(d)
+            # escolheu a própria pasta do personagem (ex.: a da compilação anterior): usa ela; senão cria a subpasta
+            self.out_var.set(d if os.path.basename(d) == _safe_folder(self.char) else os.path.join(d, _safe_folder(self.char)))
+
+    def _schedule(self):
+        if self._job:
+            self.after_cancel(self._job)
+        self._job = self.after(500, self.recompute)
+
+    def recompute(self):
+        self._job = None
+        self.configure(cursor="watch")
+        self.update_idletasks()
+        try:
+            self.changed, self.changed_why = ops.changed_files(self.char, self.files, self.rec, self.out_var.get().strip())
+        except Exception as e:  # noqa: BLE001
+            self.changed, self.changed_why = {f.lower() for f in self.files}, f"não foi possível comparar: {e}"
+        finally:
+            self.configure(cursor="")
+        self.refresh()
+
+    def selected(self) -> list[str]:
+        only_changed = self.mode.get() == "changed"
+        return [f for f in self.files if self._dir(f).lower() not in self.off_dirs
+                and (not only_changed or f.lower() in self.changed)]
+
+    def stat_selected(self) -> bool:
+        return bool(self.stat_var.get()) and self.ROOT.lower() not in self.off_dirs and (
+            self.mode.get() != "changed" or self.stat_rel.lower() in self.changed)
+
+    def refresh(self):
+        tv = self.tv
+        open_ = {iid for iid in tv.get_children() if tv.item(iid, "open")}
+        tv.delete(*tv.get_children())
+        groups: dict[str, list[str]] = {}
+        for f in self.files:
+            groups.setdefault(self._dir(f), []).append(f)
+        groups.setdefault(self.ROOT, []).insert(0, self.stat_rel)
+        only_changed = self.mode.get() == "changed"
+        for d in sorted(groups, key=lambda d: (d != self.ROOT, d.lower())):
+            fs = groups[d]
+            ch = sum(1 for f in fs if f.lower() in self.changed)
+            off = d.lower() in self.off_dirs
+            empty = only_changed and not ch
+            mark = self.OFF if off or empty else self.ON
+            iid = "d:" + d
+            tv.insert("", "end", iid=iid, text=f"{mark}  {d}", values=(len(fs), ch or "-"), open=iid in open_,
+                      tags=("off",) if off or empty else ("changed",) if ch else ())
+            for f in fs:
+                is_ch = f.lower() in self.changed
+                tv.insert(iid, "end", iid="f:" + f, text=f.rsplit("/", 1)[-1], values=("", "alterado" if is_ch else ""),
+                          tags=("off",) if off or (only_changed and not is_ch) else ("changed",) if is_ch else ())
+        n = len(self.selected()) + (1 if self.stat_selected() else 0)
+        why = f"Alterados: {len(self.changed)} de {len(self.files) + 1} — {self.changed_why}."
+        if self.missing:
+            why += f"  {len(self.missing)} referência(s) não estão na pasta (vão listadas no LEIAME)."
+        self.why.configure(text=why)
+        rd = " + " + (self.readme_name.get().strip() or "LEIAME") if self.readme_on.get() else ""
+        self.summary.configure(text=f"Vai gravar {n} arquivo(s){rd}.")
+        if n or self.readme_on.get():
+            self.go.state(["!disabled"])
+        else:
+            self.go.state(["disabled"])
+
+    # ------------------------------------------------------------ marcar pastas
+    def _click(self, e):
+        iid = self.tv.identify_row(e.y)
+        if not iid or not iid.startswith("d:"):
+            return
+        if self.tv.identify_element(e.x, e.y) in ("Treeitem.indicator", "indicator"):
+            return  # setinha: só abre/fecha
+        self.toggle(iid)
+        return "break"
+
+    def toggle(self, iid: str):
+        if not iid:
+            return
+        if iid.startswith("f:"):
+            iid = self.tv.parent(iid)
+        d = iid[2:].lower()
+        if d in self.off_dirs:
+            self.off_dirs.discard(d)
+        else:
+            self.off_dirs.add(d)
+        self.refresh()
+        if self.tv.exists(iid):
+            self.tv.focus(iid)
+            self.tv.selection_set(iid)
+
+    def set_all(self, on: bool):
+        if on:
+            self.off_dirs.clear()
+        else:
+            self.off_dirs = {self._dir(f).lower() for f in self.files} | {self.ROOT.lower()}
+        self.refresh()
+
+    def default_readme(self):
+        self.readme.delete("1.0", "end")
+        self.readme.insert("1.0", ops.default_readme(self.char))
+
+    # ------------------------------------------------------------ gravar
+    def compile(self):
+        out = self.out_var.get().strip()
+        if not out:
+            self.browse()
+            out = self.out_var.get().strip()
+            if not out:
+                return
+        out = os.path.normpath(out)
+        only = self.selected()
+        stat = self.stat_selected()
+        text = self.readme.get("1.0", "end-1c")
+        readme_on = bool(self.readme_on.get()) and bool(text.strip())
+        if not only and not stat and not readme_on:
+            return messagebox.showinfo("Compilar personagem", "Nada marcado para compilar.", parent=self)
+        if os.path.isdir(out) and os.listdir(out) and os.path.normcase(out) != os.path.normcase(self.rec.get("out", "")):
+            if not messagebox.askyesno("Compilar personagem", f"A pasta já existe e tem arquivos:\n{out}\n\nCopiar por cima?", parent=self):
+                return
+        self.configure(cursor="watch")
+        self.update_idletasks()
+        try:
+            files, missing = ops.export_character(self.char, out, only=only, readme=text if readme_on else "",
+                                                  readme_name=self.readme_name.get().strip() or "LEIAME.txt",
+                                                  file_list=bool(self.list_on.get()), stat=stat)
+            self.rec = ops.record_compile(self.char, files, stat, out, extra={
+                "readme": text, "readme_on": bool(self.readme_on.get()), "readme_name": self.readme_name.get().strip(),
+                "file_list": bool(self.list_on.get()), "mode": self.mode.get(), "off_dirs": sorted(self.off_dirs)})
+        except Exception as e:  # noqa: BLE001
+            return messagebox.showerror("Compilar personagem", str(e), parent=self)
+        finally:
+            self.configure(cursor="")
+        n = len(files) + (1 if stat else 0)
+        self.app.status(f"{self.char.display} compilado: {n} arquivo(s) em {out}")
+        if messagebox.askyesno("Compilar personagem", f"{n} arquivo(s) gravados em:\n{out}\n\n"
+                               + (f"{len(missing)} itens referenciados não estavam na pasta; costumam ser arquivos do jogo original.\n\n"
+                                  if missing else "") + "Abrir a pasta?", parent=self):
+            try:
+                os.startfile(out)
+            except OSError:
+                pass
+        self.destroy()
 
 
 # ================================================================ editor de herostat
@@ -1187,7 +1430,8 @@ class NpcstatTab(ttk.Frame):
         st = xmlb.Node("stats", sorted([["name", name], ["charactername", hero.display], ["skin", skin], ["characteranims", hero.anims],
                                         ["powerstyle", ps], ["sounddir", hero.sounddir], ["team", "enemy"], ["level", "10"],
                                         ["body", "40"], ["mind", "40"], ["strength", "40"], ["specific_health", "800"],
-                                        ["npchealthscale", "2"], ["npcdamagescale", "0.7"], ["combolevel", "basic"], ["dangerrating", "50"]],
+                                        ["npchealthscale", "2"], ["npcdamagescale", "0.7"], ["combolevel", "basic"], ["dangerrating", "50"],
+                                        ["spawnorbs", "3"]],
                                        key=lambda a: a[0]))
         st.children = [xmlb.Node("talent", [["level", lv], ["name", n]]) for n, lv in self.VILLAIN_TALENTS]
         self.root.children.append(st)
@@ -1197,12 +1441,22 @@ class NpcstatTab(ttk.Frame):
         if not self.proj.resolve(f"data/powerstyles/{ps}"):
             files.append((ps_path, xmlb.Node("PowerStyle")))
 
+        # NPC tem um set de animação só; o de herói guarda os golpes em <anims>_4_combat (os NPCs "Simple" do jogo
+        # carregam os dois). fightstyle_villain = talento padrão de vilão: precisa das animações e do fightstyle dele.
+        combat = f"{hero.anims}_4_combat"
+        has_combat = os.path.isfile(os.path.join(self.proj.root, "actors", combat + ".igb"))
+
         def pk(with_ps: bool) -> xmlb.Node:
             r = xmlb.Node("packagedef")
-            r.children = [xmlb.Node("actorskin", [["filename", skin]]), xmlb.Node("actoranimdb", [["filename", hero.anims]]),
-                          xmlb.Node("model", [["filename", f"HUD/hud_head_{skin}"]])]
+            r.children = [xmlb.Node("actorskin", [["filename", skin]]),
+                          xmlb.Node("actoranimdb", [["filename", "fightstyle_villain"]])]
+            if has_combat:
+                r.children.append(xmlb.Node("actoranimdb", [["filename", combat]]))
+            r.children += [xmlb.Node("actoranimdb", [["filename", hero.anims]]),
+                           xmlb.Node("model", [["filename", f"HUD/hud_head_{skin}"]])]
             if with_ps:
                 r.children.append(xmlb.Node("fightstyle", [["filename", f"data/powerstyles/{ps}"]]))
+            r.children.append(xmlb.Node("fightstyle", [["filename", "data/fightstyles/fightstyle_villain"]]))
             return r
 
         for suffix, with_ps in (("", True), ("_nc", False)):
@@ -1301,7 +1555,7 @@ class NpcPowerDialog(tk.Toplevel):
         th.dialog_header(self, "Converter poder de herói para NPC", "robot", th.ERR_SOFT)
         self.transient(app)
         self.chars = app.all_characters()
-        self.npcs = app.proj.npcs()
+        self.npcs = app.proj.npcs(combat_only=True)
         self.info = self.plan = None
         self.powers = []
         self._done = ""

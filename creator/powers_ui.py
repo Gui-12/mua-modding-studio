@@ -61,8 +61,9 @@ class ScaleRow(tk.Frame):
 class PowersPanel(tk.Frame):
     """owner: personagem dono dos poderes (para saber o que é 'mantido'); chars: de quem dá para aprender."""
 
-    def __init__(self, parent, chars, on_change=None):
+    def __init__(self, parent, chars, on_change=None, main_proj=None, on_catalog=None):
         super().__init__(parent, bg=th.PANEL)
+        self.main_proj = main_proj
         self.chars = [c for c in chars if not getattr(c, "is_npc", False) and c.talents_path and c.powerstyle_path]
         self.on_change = on_change
         self.owner = None
@@ -80,6 +81,8 @@ class PowersPanel(tk.Frame):
         th.Button(bar, text="Remover", command=self.remove).pack(side="left", padx=4)
         th.Button(bar, text="↑", command=lambda: self.move(-1)).pack(side="left")
         th.Button(bar, text="↓", command=lambda: self.move(1)).pack(side="left", padx=4)
+        if on_catalog:
+            th.Button(bar, text="Catálogo...", command=on_catalog).pack(side="left")
         self.tree = ttk.Treeview(left, columns=("info",), show="tree", selectmode="browse")
         self.tree.column("#0", width=th.px(190))
         self.tree.column("info", width=th.px(120))
@@ -175,6 +178,18 @@ class PowersPanel(tk.Frame):
         self.refresh_list(select=len(self.slots) - 1)
         self.nb.select(0)
 
+    def _char_labels(self):
+        return [f"{c.display}   ({c.name})" + ("" if (c.proj is self.main_proj if self.main_proj is not None
+                                                       else getattr(c.proj, "kind", "jogo") == "jogo") else f"   [{c.proj.label}]")
+                for c in self.chars]
+
+    def add_chars(self, chars):
+        """Personagens de outra pasta (ex.: catálogo do jogo base) passam a valer como fonte de técnica."""
+        new = [c for c in chars if not any(x is c for x in self.chars)]
+        if new:
+            self.chars += new
+            self.src_cb.set_values(self._char_labels())
+
     def remove(self):
         if self.cur in self.slots:
             i = self.slots.index(self.cur)
@@ -199,8 +214,7 @@ class PowersPanel(tk.Frame):
         row = ttk.Frame(f)
         row.pack(fill="x", pady=(6, 4))
         _lbl(row, "Personagem:", width=12).pack(side="left")
-        self.src_cb = extras.SearchCombo(row, values=[f"{c.display}   ({c.name})" + ("" if getattr(c.proj, "kind", "jogo") == "jogo"
-                                                                                      else f"   [{c.proj.label}]") for c in self.chars], width=44)
+        self.src_cb = extras.SearchCombo(row, values=self._char_labels(), width=44)
         self.src_cb.pack(side="left", padx=6)
         self.src_cb.bind("<<ComboboxSelected>>", lambda e: self.after_idle(self._src_picked), add="+")
         row = ttk.Frame(f)

@@ -10,6 +10,10 @@ Para atualizar o módulo basta trocar esta pasta.
 
 ABAS
   Assistente   7 etapas: personagem-base > identidade > skins e HUD > menu e loading > atributos > poderes > revisão e criar
+  Catálogo de poderes  busca em todos os poderes do MUA original (pasta "Jogo base", padrão
+               D:\Program Files\Activision\Marvel) com tier, nível, categoria, dano e energia; manda direto
+               para a lista de poderes do Assistente ou de Editar poderes (catalog.py / catalog_ui.py,
+               cache em creator\cache)
   Editar poderes  a mesma lista de poderes para um personagem que já existe (criado aqui ou do jogo)
   Visualizar   lista os .igb de um personagem (skins, HUDs, mannequin, loading, retrato, ícones) e abre no Insight
   FAQ / Guia   perguntas e respostas do guia "Creating a Character from Scratch" (MarvelMods, tópico 10705), com busca

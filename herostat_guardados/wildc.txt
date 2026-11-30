@@ -1,0 +1,68 @@
+   stats {
+ailevel = 1 ;
+autospend = bruiser ;
+body = 6 ;
+characteranims = 199_wildc ;
+charactername = Wildcat ;
+level = 1 ;
+menulocation = 2 ;
+mind = 9 ;
+name = wildc ;
+playable = true ;
+powerstyle = ps_wildc ;
+scriptlevel = 3 ;
+skin = 19914 ;
+skin_01_name = Classic ;
+skin_02 = 15 ;
+skin_02_name = Ted Grant ;
+skin_03 = 16 ;
+skin_03_name = Tom Bronson ;
+skin_04 = 17 ;
+skin_04_name = Green Lantern Corps ;
+sounddir = wildc_m ;
+strength = 6 ;
+team = hero ;
+   StatEffect {
+   bolt = Bip01 R Hand ;
+   effect = char/glantern/special_aura_hand ;
+   menuonly = true ;
+   skin = 04 ;
+   zoneonly = false ;
+   }
+
+   StatEffect {
+   bolt = Bip01 R Hand ;
+   effect = char/glantern/ability_fly_hand ;
+   fxlevel = 1 ;
+   menuonly = false ;
+   skin = 04 ;
+   zoneonly = true ;
+   }
+
+   talent {
+   level = 1 ;
+   name = wildc_p1 ;
+   }
+
+   talent {
+   level = 1 ;
+   name = fightstyle_default ;
+   }
+
+   talent {
+   level = 1 ;
+   name = critical ;
+   }
+
+   talent {
+   descname = Bob and Weave ;
+   level = 1 ;
+   name = acrobatics ;
+   }
+
+   talent {
+   level = 1 ;
+   name = melee_moves ;
+   }
+
+}

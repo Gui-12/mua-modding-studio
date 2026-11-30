@@ -297,31 +297,45 @@ def describe(slots: list[PowerSlot], owner: Character | None) -> list[str]:
 
 
 def apply(owner: Character, slots: list[PowerSlot], anim_tools=None, organize: bool = True,
-          find_owner=None) -> tuple[list[str], list[str]]:
+          find_owner=None, result: dict | None = None) -> tuple[list[str], list[str]]:
     """Monta os poderes de 'owner' conforme os slots. find_owner() relê o personagem depois de cada gravação.
     Devolve (arquivos gravados, avisos). Um poder com problema vira aviso, os outros continuam."""
     refresh = find_owner or (lambda: owner)
     written, warns = [], []
     orig = owner.powers()
     orig_names = [t for t, _, _ in orig]
-    used = {s.orig for s in slots if s.orig >= 0}
-    # 1) poderes originais que saíram da lista
-    for i, t in enumerate(orig_names):
-        if i in used:
-            continue
+
+    def is_keep(s: PowerSlot) -> bool:
+        return s.orig >= 0 and s.src is not None and s.orig < len(orig_names) and s.talent == orig_names[s.orig] and             (s.src is owner or s.src.name.lower() == owner.name.lower() and s.src.proj.root == owner.proj.root)
+
+    kept_idx = {s.orig for s in slots if is_keep(s)}
+    leaving = [t for i, t in enumerate(orig_names) if i not in kept_idx]  # saem ou dão lugar a uma técnica de fora
+    use_anims = anim_tools is not None and getattr(anim_tools, "available", False)
+    drop = _orphan_anims(owner, leaving, anim_tools) if use_anims and leaving else (None, set())
+    # 1) tira os poderes originais que não ficam (inclusive os que serão trocados: assim os nomes de
+    #    animação deles ficam livres para as técnicas novas)
+    for t in leaving:
         ch = refresh()
         plan = ops.remove_power_plan(ch, t)
         if plan.errors:
             warns.append(f"não consegui remover {t}: {'; '.join(plan.errors)}")
             continue
         written += transfer.apply_plan(ch.proj, plan)
+    # 1b) limpa do set de combate as animações que só esses poderes usavam
+    target, names = drop
+    if target and names:
+        try:
+            anim_tools.change_set(refresh().proj, target, names, [])
+            written.append(target)
+            warns.append(f"{len(names)} animação(ões) dos poderes que saíram foram tiradas de {os.path.basename(target)}: "
+                         + ", ".join(sorted(names)))
+        except Exception as e:
+            warns.append(f"não consegui limpar as animações antigas de {os.path.basename(target)} ({e}); "
+                         "as técnicas novas podem ficar sem nome de animação livre")
     # 2) poderes vindos de outro personagem (ou de outro talento)
     final: list[tuple[int, PowerSlot, str]] = []  # (número, slot, talento no personagem)
     for n, s in enumerate(slots, 1):
-        ch = refresh()
-        keep = s.orig >= 0 and s.src is not None and s.talent == orig_names[s.orig] and \
-            (s.src is owner or s.src.name.lower() == owner.name.lower() and s.src.proj.root == owner.proj.root)
-        if keep:
+        if is_keep(s):
             final.append((n, s, orig_names[s.orig]))
             continue
         try:
@@ -329,14 +343,14 @@ def apply(owner: Character, slots: list[PowerSlot], anim_tools=None, organize: b
         except Exception as e:
             warns.append(f"Poder {n}: {e}")
             continue
-        replace = orig_names[s.orig] if s.orig >= 0 else None
-        if replace:
-            nt, nm = replace, next((m for t, _, m in orig if t == replace), "")
-        else:
+        for attempt in (1, 2):  # a ferramenta de animação às vezes trava uma vez; tenta de novo
+            ch = refresh()
             nt, nm = transfer.suggest_names(ch.proj, ch)
-        plan = transfer.build_plan(ch.proj, info, ch, nt, nm, replace=replace, independent=True,
-                                   anim_tools=anim_tools if (s.anims and anim_tools is not None and anim_tools.available) else None,
-                                   copy_sounds=s.sounds)
+            plan = transfer.build_plan(ch.proj, info, ch, nt, nm, independent=True,
+                                       anim_tools=anim_tools if (s.anims and use_anims) else None, copy_sounds=s.sounds)
+            if attempt == 1 and any("timed out" in w for w in plan.warnings):
+                continue
+            break
         if plan.errors:
             warns.append(f"Poder {n} ({info.talent.get('descname', s.talent)}): " + "; ".join(plan.errors))
             continue
@@ -361,4 +375,48 @@ def apply(owner: Character, slots: list[PowerSlot], anim_tools=None, organize: b
             warns.append("ordem/níveis não reorganizados: " + "; ".join(plan.errors) + " (use 'Organizar poderes' depois)")
         else:
             written += transfer.apply_plan(ch.proj, plan)
+    if result is not None:  # para quem chama acertar os talentos iniciais do herostat
+        kept = {t.lower() for _, _, t in final}
+        result["removed"] = [t for t in orig_names if t.lower() not in kept]
+        result["first"] = final[0][2] if final else ""
     return written, warns
+
+
+def _orphan_anims(owner: Character, leaving: list[str], anim_tools) -> tuple[str | None, set[str]]:
+    """(set de combate, nomes de animação usados só pelos poderes que saem). Os golpes comuns ficam."""
+    try:
+        ps = owner.proj.load(owner.powerstyle_path)
+        own = set()
+        for t in leaving:
+            own |= transfer.PowerInfo(owner.proj, owner, t).own
+        out_enums, keep_enums = set(), set()
+        for m in ps.children:
+            if m.name != "FightMove":
+                continue
+            es = {(n.get("animenum") or "").lower() for n in m.walk() if n.get("animenum")}
+            (out_enums if (m.get("name") or "").lower() in own else keep_enums).update(es)
+        table = anim_tools.enums(owner.proj)
+        keep_names = {table[e] for e in keep_enums if e in table}
+        names = {table[e] for e in out_enums - keep_enums if e in table} - keep_names
+        sets = [p for p in anim_tools.char_sets(owner) if not os.path.basename(p).lower().startswith(("interact_", "fightstyle_"))]
+        if not sets or not names:
+            return None, set()
+        target = max(sets, key=lambda p: sum(1 for n in anim_tools.names(p) if n.startswith("power")))
+        # só power_*: golpes comuns (ataques, pulo, bloqueio) moram no fightstyle_default e não podem sair
+        return target, {n for n in names if n.startswith("power") and n in set(anim_tools.names(target))}
+    except Exception:
+        return None, set()
+
+
+def sync_stats(stats, removed: list[str], first: str) -> list[str]:
+    """Herostat do personagem: tira talentos iniciais de poderes que saíram e garante o 1º poder liberado no nível 1."""
+    notes = []
+    gone = {t.lower() for t in removed}
+    for t in [c for c in stats.children if c.name == "talent" and (c.get("name") or "").lower() in gone]:
+        stats.children.remove(t)
+        notes.append(f"talento inicial {t.get('name')} tirado do herostat (o poder saiu)")
+    if first and not any(c.name == "talent" and (c.get("name") or "").lower() == first.lower() for c in stats.children):
+        from xmlb import Node
+        stats.children.append(Node("talent", [["level", "1"], ["name", first]]))
+        notes.append(f"talento inicial {first} (1º poder) colocado no herostat")
+    return notes

@@ -26,12 +26,15 @@ SCENARIO_DIR = os.path.join(HERE, "cenarios")
 
 WORLD_EXTS = ("engb", "xmlb", "itab")  # os três têm o mesmo mundo; o jogo usa o .engb
 SPAWNER, TREASURE = "monsterspawnerent", "treasureent"
+MAX_CHRB = 13  # máximo de NPCs na lista de personagens de um mapa (.chrb)
 SCRIPT_KEYS = ("firstspawnscript", "monster_spawnscript", "monster_actscript", "monster_painscript", "monster_deathscript")
 KEEP_KEYS = ("monster_name", "monster_team", "monster_deathspawn", "monster_deathtargets", "monster_leader")
 # nomes de som comuns de NPC (char/<sounddir>/<nome>), usados só para descobrir em que banco o som está
 SOUND_NAMES = ("pain", "death", "attack", "grunt", "jump", "land", "taunt", "lift", "throw", "alert", "block",
                "p1_power", "p1_impact", "p2_power", "p2_impact", "p3_power", "p3_impact", "p4_power", "p4_impact",
                "p5_power", "p5_impact")
+# gritos de combate (banco de voz do mapa, char/<base>_v/<nome>)
+VOICE_NAMES = ("iseeyou", "taunt", "tauntkd", "laugh_long", "laugh_med", "laugh_short", "victory", "epitaph", "struggle")
 
 
 # ------------------------------------------------------------------ utilidades
@@ -345,19 +348,77 @@ def map_bank(proj, soundfile: str) -> str | None:
     return p if p and p.lower().endswith(".zsm") else None
 
 
-def find_sound_banks(proj, sounddir: str, limit: int = 6) -> list[str]:
-    """Bancos de efeitos (.zsm) que têm sons de char/<sounddir>/ (demora alguns segundos: lê todos)."""
+def voice_bank(proj, soundfile: str) -> str | None:
+    """Banco de vozes do mapa (<soundfile>_v.zss): falas dos diálogos e gritos de combate dos vilões."""
+    if not soundfile:
+        return None
+    import zsnd
+    p = zsnd.bank_path(proj.root, soundfile + "_v")
+    return p if p and p.lower().endswith(".zss") else None
+
+
+def voice_base(sounddir: str) -> str:
+    """greyg_m -> greyg (os gritos ficam em char/greyg_v/...)."""
+    return re.sub(r"_m$", "", (sounddir or "").lower())
+
+
+def voice_names(sounddir: str) -> list[str]:
+    b = voice_base(sounddir)
+    return [f"char/{b}_v/{n}" for n in VOICE_NAMES] if b else []
+
+
+def has_sound(path: str | None, name: str) -> bool:
+    if not path:
+        return False
+    try:
+        return bool(_bank(path).find(name))
+    except Exception:
+        return False
+
+
+def npc_sound_refs(proj, st: Node) -> list[str]:
+    """Sons citados pelo powerstyle e pelas entidades do NPC (inclui os de poderes copiados de outro personagem)."""
+    import project as pj
+    try:
+        c = pj.Character(proj, st)
+        return [v for v in c.referenced(pj.SOUND_KEYS) if "/" in v]
+    except Exception:
+        return []
+
+
+def script_sounds(proj, script: str) -> list[str]:
+    """Sons tocados por um script de fase: sound("PLAY_SOUND", "<nome>", ...) e playBossSound("<nome>", ...)."""
+    p = os.path.join(proj.root, "scripts", *script.replace("\\", "/").split("/")) + ".py"
+    try:
+        with open(p, encoding="latin-1") as fh:
+            t = fh.read()
+    except OSError:
+        return []
+    out = re.findall(r"""\bsound\s*\(\s*["']PLAY_SOUND["']\s*,\s*["']([^"']+)["']""", t, re.I)
+    out += re.findall(r"""\bplayBossSound\s*\(\s*["']([^"']+)["']""", t, re.I)
+    return list(dict.fromkeys(out))
+
+
+def find_sound_banks(proj, sounddir: str, names=(), limit: int = 8) -> list[tuple[str, int]]:
+    """Bancos (.zsm e .zss) com sons do NPC: char/<sounddir>/<comuns>, gritos char/<base>_v/... e os nomes dados
+    (sons do powerstyle). Devolve [(banco, quantos achou)]. Demora alguns segundos: lê todos os bancos."""
+    want = [f"char/{sounddir}/{n}" for n in SOUND_NAMES] + voice_names(sounddir) + list(names)
+    want = list(dict.fromkeys(w for w in want if w))
     base = os.path.join(proj.root, "sounds")
     found = []
     for dirpath, _d, files in os.walk(base):
         for f in files:
-            if f.lower().endswith(".zsm"):
+            if f.lower().endswith((".zsm", ".zss")):
                 p = os.path.join(dirpath, f)
-                if sound_hits(p, sounddir):
-                    found.append(p)
-                    if len(found) >= limit:
-                        return found
-    return found
+                try:
+                    b = _bank(p)
+                except Exception:
+                    continue
+                n = sum(1 for w in want if b.find(w))
+                if n:
+                    found.append((p, n))
+    found.sort(key=lambda x: -x[1])
+    return found[:limit]
 
 
 # ------------------------------------------------------------------ plano
@@ -383,6 +444,85 @@ class Plan:
         if self.warnings:
             L += ["", "PONTOS DE ATENÇÃO:"] + [f"  * {w}" for w in self.warnings]
         return "\n".join(L)
+
+
+def _merge_pkg(proj, plan: "Plan", pkg_path: str, stats: list):
+    """Acrescenta ao pacote do mapa o que falta dos NPCs (pacote do personagem + skins extras, animações, powerstyle).
+    O pacote do personagem já inclui o que 'Converter/Copiar poder' acrescentou nele (efeitos, models, entidades)."""
+    L, W, E = plan.lines, plan.warnings, plan.errors
+    pkg = xmlb.load_file(pkg_path)
+    have = {(c.name, (c.get("filename") or "").lower()) for c in pkg.children}
+    added0 = len(plan.added)
+    for st in stats:
+        n = st.get("name")
+        src, _cands = npc_package(proj, st)
+        if not src:
+            E.append(f"{n}: não achei o pacote do personagem (packages/generated/characters/*_{st.get('skin')}.pkgb).")
+            continue
+        if not os.path.basename(src).lower().startswith(n.lower() + "_"):
+            W.append(f"{n}: não existe {n.lower()}_{st.get('skin')}.pkgb; usei {os.path.basename(src)} (mesma skin).")
+        try:
+            entries = [c.clone() for c in xmlb.load_file(src).children]
+        except Exception as ex:
+            E.append(f"{n}: pacote {os.path.basename(src)} ilegível ({ex}).")
+            continue
+        extra = []
+        for sk in {st.get("leaderskin"), st.get("mutantskin")} - {None, "", st.get("skin")}:
+            extra.append(Node("actorskin", [["filename", sk]]))
+        if st.get("characteranims"):
+            extra.append(Node("actoranimdb", [["filename", st.get("characteranims")]]))
+        if st.get("powerstyle"):
+            extra.append(Node("fightstyle", [["filename", "data/powerstyles/" + st.get("powerstyle")]]))
+        for c in entries + extra:
+            key = (c.name, (c.get("filename") or "").lower())
+            if key in have or not key[1]:
+                continue
+            have.add(key)
+            pkg.children.append(c)
+            plan.added.append((c.name, c.get("filename"), asset_exists(proj, c.name, c.get("filename")), n))
+    new = plan.added[added0:]
+    if new:
+        plan.changes[pkg_path] = pkg
+    L.append("")
+    L.append(f"PACOTE DO MAPA ({os.path.basename(pkg_path)}): {len(new)} entrada(s) nova(s)")
+    for tag, fn, ex, n in new:
+        mark = "" if ex in (True, None) else "   * não está no mod (pode estar no jogo base)"
+        L.append(f"  + {tag:<12} {fn}{mark}")
+    miss = [a for a in new if a[2] is False]
+    if miss:
+        W.append(f"{len(miss)} arquivo(s) do pacote não estão no mod. Se também não estiverem no jogo base, "
+                 "o NPC pode aparecer invisível ou o jogo pode travar ao carregar o mapa.")
+
+
+def _sound_warnings(proj, md: "MapData", st: Node, W: list, old: Node | None = None):
+    """Som do NPC no mapa: sons comuns, sons do powerstyle (inclusive de poderes copiados) e gritos de combate."""
+    n, sd = st.get("name"), (st.get("sounddir") or "")
+    bm, bv = map_bank(proj, md.soundfile), voice_bank(proj, md.soundfile)
+    if not bm:
+        W.append(f"Som: não achei o banco do mapa (soundfile = {md.soundfile or '?'}).")
+        return
+    refs = npc_sound_refs(proj, st)
+    miss = [r for r in refs if not has_sound(bm, r) and not has_sound(bv, r)]
+    own = [r for r in miss if sd and r.lower().startswith(f"char/{sd.lower()}/")]
+    foreign = [r for r in miss if r not in own]
+    if sd and not sound_hits(bm, sd) and (not refs or own):
+        W.append(f"Som: o banco do mapa ({os.path.basename(bm)}) não tem os sons de {sd}; {n} vai lutar sem som "
+                 f"(faltam {len(own)} de {len(refs)} sons dos poderes). Use 'Onde está o som' e copie no Editor de áudio.")
+    elif own:
+        W.append(f"Som: faltam {len(own)} som(ns) dos poderes de {n} no banco do mapa: " + ", ".join(own[:6]) +
+                 (" ..." if len(own) > 6 else ""))
+    if foreign:
+        banks = sorted({r.split("/")[1] for r in foreign if r.count("/") >= 2})
+        W.append(f"Som de poder copiado: {n} usa {len(foreign)} som(ns) de outro banco ({', '.join(banks)}) que não estão "
+                 "no banco do mapa: " + ", ".join(foreign[:5]) + (" ..." if len(foreign) > 5 else "") +
+                 ". Esses golpes ficam mudos aqui; copie os sons para o banco do mapa no Editor de áudio.")
+    if bv and sd:
+        mine = sum(1 for v in voice_names(sd) if has_sound(bv, v))
+        theirs = sum(1 for v in voice_names(old.get("sounddir") or "") if has_sound(bv, v)) if old is not None else 0
+        if not mine and theirs:
+            W.append(f"Gritos de combate: o banco de voz do mapa ({os.path.basename(bv)}) tem {theirs} grito(s) de "
+                     f"{old.get('name')} (char/{voice_base(old.get('sounddir'))}_v/...) e nenhum de {n}: ele luta calado "
+                     "(sem 'I see you', provocações, vitória).")
 
 
 def _set_inst_count(world: Node, name: str, n: int) -> int:
@@ -516,57 +656,20 @@ def build_plan(proj, md: MapData, assign: dict, counts: dict | None = None, chec
             if msgs:
                 plan.changes[ref.chrb] = chrb
                 L.append(f"LISTA DE PERSONAGENS ({os.path.basename(ref.chrb)}): " + ", ".join(msgs))
+            n_chars = len([c for c in chrb.children if c.get("name")])
+            if n_chars > MAX_CHRB:
+                W.append(f"A lista de personagens do mapa fica com {n_chars} NPCs; o limite do jogo é {MAX_CHRB} "
+                         "(tutorial de NPC do MarvelMods). Troque um NPC por outro que já está no mapa em vez de somar um novo.")
 
     # ---- pacote do mapa (.pkgb)
     if assign:
         if not ref.pkg:
             E.append(f"packages/generated/maps/{ref.rel}.pkgb não existe: sem ele o NPC novo não carrega.")
         else:
-            pkg = xmlb.load_file(ref.pkg)
-            have = {(c.name, (c.get("filename") or "").lower()) for c in pkg.children}
-            for n in news:
-                st = npcs[n.lower()]
-                src, cands = npc_package(proj, st)
-                entries: list[Node] = []
-                if not src:
-                    E.append(f"{n}: não achei o pacote do personagem (packages/generated/characters/*_{st.get('skin')}.pkgb).")
-                    continue
-                if not os.path.basename(src).lower().startswith(n.lower() + "_"):
-                    W.append(f"{n}: não existe {n.lower()}_{st.get('skin')}.pkgb; usei {os.path.basename(src)} (mesma skin).")
-                try:
-                    entries = [c.clone() for c in xmlb.load_file(src).children]
-                except Exception as ex:
-                    E.append(f"{n}: pacote {os.path.basename(src)} ilegível ({ex}).")
-                    continue
-                extra = []
-                for sk in {st.get("leaderskin"), st.get("mutantskin")} - {None, "", st.get("skin")}:
-                    extra.append(Node("actorskin", [["filename", sk]]))
-                if st.get("characteranims"):
-                    extra.append(Node("actoranimdb", [["filename", st.get("characteranims")]]))
-                if st.get("powerstyle"):
-                    extra.append(Node("fightstyle", [["filename", "data/powerstyles/" + st.get("powerstyle")]]))
-                for c in entries + extra:
-                    key = (c.name, (c.get("filename") or "").lower())
-                    if key in have or not key[1]:
-                        continue
-                    have.add(key)
-                    pkg.children.append(c)
-                    plan.added.append((c.name, c.get("filename"), asset_exists(proj, c.name, c.get("filename")), n))
-            if plan.added:
-                plan.changes[ref.pkg] = pkg
-            L.append("")
-            L.append(f"PACOTE DO MAPA ({os.path.basename(ref.pkg)}): {len(plan.added)} entrada(s) nova(s)")
-            for tag, fn, ex, n in plan.added:
-                mark = "" if ex in (True, None) else "   * não está no mod (pode estar no jogo base)"
-                L.append(f"  + {tag:<12} {fn}{mark}")
-            miss = [a for a in plan.added if a[2] is False]
-            if miss:
-                W.append(f"{len(miss)} arquivo(s) do pacote não estão no mod. Se também não estiverem no jogo base, "
-                         "o NPC pode aparecer invisível ou o jogo pode travar ao carregar o mapa.")
+            _merge_pkg(proj, plan, ref.pkg, [npcs[n.lower()] for n in news])
             L.append("  (as entradas do NPC antigo ficam: não atrapalham e protegem quem ainda usa ele)")
 
     # ---- avisos (seção 6 do guia)
-    bank = map_bank(proj, md.soundfile)
     for n in news:
         st = npcs[n.lower()]
         olds_n = sorted({md.spawner(k).character for k, v in assign.items() if v == n}, key=str.lower)
@@ -587,15 +690,12 @@ def build_plan(proj, md: MapData, assign: dict, counts: dict | None = None, chec
             W.append(f"{n} não tem powerstyle no npcstat: ele não luta.")
         if (st.get("team") or "enemy").lower() != "enemy":
             W.append(f"{n} é do time '{st.get('team')}' no npcstat (o spawner pode forçar com monster_team).")
-        sd = st.get("sounddir")
-        if check_sound and sd and bank:
-            if not sound_hits(bank, sd):
-                W.append(f"Som: o banco do mapa ({os.path.basename(bank)}) não tem os sons de {sd}; {n} vai lutar sem som. "
-                         "Use 'Onde está o som' e copie os sons no Editor de áudio.")
-        elif check_sound and sd and not bank:
-            W.append(f"Som: não achei o banco do mapa (soundfile = {md.soundfile or '?'}).")
+        if check_sound:
+            old1 = npcs.get(olds_n[0].lower()) if olds_n else None
+            _sound_warnings(proj, md, st, W, old1)
     anims = set()
     mech = []
+    snd: dict[str, list[str]] = {}
     for k in assign:
         s = md.spawner(k)
         for key, val in s.scripts:
@@ -605,8 +705,16 @@ def build_plan(proj, md: MapData, assign: dict, counts: dict | None = None, chec
                     anims |= set(re.findall(r"""playanim\s*\(\s*["'](EA_\w+)""", fh.read(), re.I))
             except OSError:
                 pass
+            for x in script_sounds(proj, val):
+                lst = snd.setdefault(x, [])
+                if os.path.basename(val) not in lst:
+                    lst.append(os.path.basename(val))
             if key in ("monster_painscript", "monster_actscript"):
                 mech.append(f"{k}.{key} = {val}")
+    if snd:
+        W.append("Sons feitos para o NPC antigo nos scripts destes spawners (continuam tocando com o novo): " +
+                 "; ".join(f"{x} ({', '.join(f)}.py)" for x, f in snd.items()) +
+                 ". Para mudar, troque o nome no script ou o áudio no banco do mapa.")
     if anims:
         W.append("Os scripts destes spawners tocam " + ", ".join(sorted(anims)) +
                  ". Se o set de animações do NPC novo não tiver, a animação só não toca.")
@@ -616,6 +724,40 @@ def build_plan(proj, md: MapData, assign: dict, counts: dict | None = None, chec
         W.append("Falas e cutscenes que citam o NPC antigo pelo nome continuam iguais. monster_name foi mantido para os scripts acharem o NPC.")
     if not plan.changes and not E:
         E.append("Nenhum arquivo mudaria.")
+    return plan
+
+
+def swapped_in(proj, rel: str) -> list[str]:
+    """NPCs que o trocador colocou neste mapa (trocas do histórico que não foram desfeitas)."""
+    out = set()
+    for r in history(proj.root):
+        if r.get("map") == rel and not r.get("undone"):
+            out |= {v[1] for v in r.get("assign", {}).values()}
+    return sorted(out, key=str.lower)
+
+
+def build_refresh_plan(proj, md: MapData, names=None) -> Plan:
+    """Atualiza o pacote do mapa com o que os NPCs ganharam depois da troca (poder copiado/convertido: efeitos, models,
+    entidades no pacote do personagem). names = só estes NPCs; None = todos os NPCs dos spawners do mapa."""
+    plan = Plan(md, {}, {})
+    npcs = npc_nodes(proj)
+    used = sorted({s.character for s in md.spawners if s.character}, key=str.lower)
+    if names:
+        low = {x.lower() for x in names}
+        used = [u for u in used if u.lower() in low]
+    stats = [npcs[u.lower()] for u in used if u.lower() in npcs]
+    plan.lines.append(f"MAPA maps/{md.ref.rel}  -  ATUALIZAR PACOTE")
+    plan.lines.append("NPCs: " + (", ".join(used) or "(nenhum)"))
+    if not md.ref.pkg:
+        plan.errors.append(f"packages/generated/maps/{md.ref.rel}.pkgb não existe.")
+        return plan
+    if stats:
+        _merge_pkg(proj, plan, md.ref.pkg, stats)
+        for st in stats:
+            _sound_warnings(proj, md, st, plan.warnings)
+    if not plan.changes and not plan.errors:
+        plan.lines.append("")
+        plan.lines.append("O pacote do mapa já tem tudo dos NPCs.")
     return plan
 
 

@@ -149,6 +149,7 @@ def build(ch: Choices, proj: Project, store_dir: str) -> CreatePlan:
     cp.errors[:] = [e for e in cp.errors if "já existem (marque" not in e] + E
     if cp.errors or cp.stats is None:
         return plan
+    _restore_renamed_assets(cp, base, proj, ch, plan)
 
     root = proj.root
     new_name = ch.name.strip().lower()
@@ -288,6 +289,60 @@ def build(ch: Choices, proj: Project, store_dir: str) -> CreatePlan:
         cp.errors.append(f"{len(clash)} arquivo(s) já existem (marque 'Permitir sobrescrever' para continuar): "
                          + ", ".join(clash[:8]) + (" ..." if len(clash) > 8 else ""))
     return plan
+
+
+ASSET_EXTS = (".igb", ".png", ".tga", ".dds")
+
+
+def _find_asset(root: str, value: str) -> list[tuple[str, str]]:
+    """[(arquivo, caminho relativo)] de um modelo/textura citado como 'effects/x', 'textures/x.png'... (+ o .igt ao lado)."""
+    v = value.replace("\\", "/").strip()
+    base = os.path.splitext(v)[0] if v.lower().endswith(ASSET_EXTS) else v
+    for pre in ("", "models/", "textures/"):
+        rel = pre + base + ".igb"
+        p = os.path.join(root, *rel.split("/"))
+        if os.path.isfile(p):
+            out = [(p, rel)]
+            if os.path.isfile(p[:-4] + ".igt"):
+                out.append((p[:-4] + ".igt", rel[:-4] + ".igt"))
+            return out
+    return []
+
+
+def _restore_renamed_assets(cp, base, proj, ch, plan):
+    """O clonador troca o prefixo/nome do personagem também em caminhos de modelos e texturas
+    (ex.: models/effects/captam_shield_0701 -> capteste_shield_0701) sem copiar o arquivo. Aqui cada
+    caminho renomeado que não existe é procurado na origem com o nome antigo e copiado com o novo."""
+    old = ops.suggest_clone(base)
+    pairs = [(ch.prefix.strip().lower(), old["prefix"]), (ch.name.strip().lower(), base.name.lower())]
+    pairs = [(n, o) for n, o in pairs if n and o and n != o]
+    if not pairs:
+        return
+    planned = {os.path.normcase(d) for _, d in cp.copies} | {os.path.normcase(d) for d, _ in cp.trees}
+    done = set()
+    for _, tree in cp.trees:
+        for node in tree.walk():
+            for k, v in node.attrs:
+                if "/" not in v or not any(n in v.lower() for n, _ in pairs):
+                    continue
+                if _find_asset(proj.root, v) or any(os.path.normcase(os.path.join(proj.root, *r.split("/"))) in planned
+                                                     for r in (v, "models/" + v, "textures/" + v)):
+                    continue
+                for n, o in pairs:
+                    orig = re.sub(re.escape(n), o, v, flags=re.I)
+                    found = _find_asset(base.proj.root, orig)
+                    if not found:
+                        continue
+                    for src, rel in found:
+                        new_rel = re.sub(re.escape(o), n, rel, flags=re.I)
+                        dst = os.path.join(proj.root, *new_rel.split("/"))
+                        if os.path.normcase(dst) not in planned:
+                            planned.add(os.path.normcase(dst))
+                            cp.copies.append((src, dst))
+                            done.add(new_rel)
+                    break
+    if done:
+        plan.notes.append("modelos/texturas com o nome trocado pelo clone e copiados da origem: " + ", ".join(sorted(done)))
 
 
 def apply(plan: CreatePlan, anim_tools=None) -> list[str]:

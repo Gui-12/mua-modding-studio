@@ -105,7 +105,7 @@ _DARK = dict(
     CURLINE="#131d33", FOUND_BG="#4a3f14", BLOCKSEL_BG="#3a3216", SHEET_FG="#fcd34d",
     INFO_FG="#a9c7ff", PURPLE_FG="#d8b4fe", RED_FG="#fca5a5", BANNER_WARN_FG="#f3dc9b", BANNER_INFO_FG="#bcd3ff",
     # status dos personagens (forma + cor): no jogo ● · fora ○ · outro jogo ■ · criado ◆
-    ST_GAME="#22c55f", ST_OUT="#94a3b9", ST_OTHER="#f59e0b", ST_CREATED="#a78bfa",
+    ST_GAME="#22c55f", ST_OUT="#94a3b9", ST_OTHER="#f59e0b", ST_CREATED="#a78bfa", ST_NONCOMBAT="#3b9cf7",
 )
 _LIGHT = dict(
     BG="#ffffff", PANEL="#f4f6fa", SURFACE="#e9edf3", LINE="#d5dbe5", HOVER="#dde3ec", CHROME="#e8ecf2",
@@ -122,7 +122,7 @@ _LIGHT = dict(
     PINK="#db2777", PURPLE="#9333ea", AMBER="#d97706",
     CURLINE="#f2f6fc", FOUND_BG="#ffe8a3", BLOCKSEL_BG="#fff3c4", SHEET_FG="#b4530a",
     INFO_FG="#1f4fae", PURPLE_FG="#7e22ce", RED_FG="#b91c1c", BANNER_WARN_FG="#6b4700", BANNER_INFO_FG="#1f4fad",
-    ST_GAME="#16a34a", ST_OUT="#64748b", ST_OTHER="#b45410", ST_CREATED="#7c3aed",
+    ST_GAME="#16a34a", ST_OUT="#64748b", ST_OTHER="#b45410", ST_CREATED="#7c3aed", ST_NONCOMBAT="#1f6fd6",
 )
 MODE = read_mode()
 _P = _LIGHT if MODE == "light" else _DARK
@@ -163,8 +163,9 @@ I = {
 }
 I.update(sun="", moon="")
 I.update(play="\uE768", game="\uE7FC", picture="\uE8B9", add="\uE710")
+I.update(sync="\uE895")
 GLYPH_FALLBACK = {"close": "✕", "right": "›", "down": "▾", "warn": "!", "error": "×", "check": "✓",
-                  "up_arrow": "↑", "down_arrow": "↓", "search": "⌕"}
+                  "up_arrow": "↑", "down_arrow": "↓", "search": "⌕", "sync": "⟳"}
 
 
 def glyph(name: str) -> str:
@@ -326,7 +327,7 @@ def mark(color: str, size: int = 14, d: int = 8) -> tk.PhotoImage:
 
 # status do personagem: forma + cor (nunca só cor)
 STATUS_SHAPES = {"game": ("dot", "ST_GAME"), "out": ("ring", "ST_OUT"), "other": ("sq", "ST_OTHER"),
-                 "created": ("diamond", "ST_CREATED")}
+                 "created": ("diamond", "ST_CREATED"), "noncombat": ("dot", "ST_NONCOMBAT")}
 
 
 def status_img(kind: str, size: int = 14, d: int = 9) -> tk.PhotoImage:
@@ -1889,3 +1890,84 @@ def enable_hover(tree: ttk.Treeview, color=None):
     tree.bind("<Leave>", lambda e: clear(), add="+")
     tree.bind("<<TreeviewSelect>>", lambda e: clear(), add="+")
     tree.bind("<ButtonPress-1>", lambda e: clear(), add="+")
+
+
+class loading:
+    """Aviso "Abrindo..." enquanto um módulo pesado monta a janela (o Tk não redesenha nada nesse tempo,
+    e sem aviso parece que o programa travou). Uso:
+
+        with th.loading(app, "Criar personagem", "Lendo os personagens...") as ld:
+            ...
+            ld.step("Montando as telas...")   # opcional: troca o texto e redesenha na hora
+    """
+
+    def __init__(self, parent, title: str, detail: str = "Só um instante..."):
+        self.parent = parent
+        self.title, self.detail = title, detail
+        self.win = None
+
+    def __enter__(self):
+        try:
+            top = self.parent.winfo_toplevel()
+            w = self.win = tk.Toplevel(top)
+            w.overrideredirect(True)
+            w.configure(bg=LINE)
+            w.transient(top)
+            box = tk.Frame(w, bg=PANEL)
+            box.pack(fill="both", expand=True, padx=1, pady=1)
+            row = tk.Frame(box, bg=PANEL)
+            row.pack(fill="x", padx=22, pady=(18, 4))
+            tk.Label(row, text=glyph("sync"), font=ICON_L, bg=PANEL, fg=ACCENT).pack(side="left", padx=(0, 10))
+            tk.Label(row, text=f"Abrindo {self.title}...", font=UI_B, bg=PANEL, fg=STRONG).pack(side="left")
+            self._lbl = tk.Label(box, text=self.detail, font=UI_S, bg=PANEL, fg=DIM, anchor="w", justify="left")
+            self._lbl.pack(fill="x", padx=22, pady=(0, 18))
+            w.update_idletasks()
+            ww, hh = max(w.winfo_reqwidth(), px(340)), w.winfo_reqheight()
+            x = top.winfo_rootx() + (top.winfo_width() - ww) // 2
+            y = top.winfo_rooty() + (top.winfo_height() - hh) // 3
+            w.geometry(f"{ww}x{hh}+{max(x, 0)}+{max(y, 0)}")
+            top.configure(cursor="watch")
+            w.configure(cursor="watch")
+            w.update()
+            # se o módulo abrir uma janela (ou um diálogo do próprio Tk) antes de terminar, o aviso sai da frente
+            self._bind = top.bind_class("Toplevel", "<Map>", self._other_window, add="+")
+        except Exception:  # o aviso nunca pode impedir o módulo de abrir
+            self.win = None
+        return self
+
+    def _other_window(self, e):
+        if self.win is not None and e.widget is not self.win:
+            self._close()
+
+    def step(self, detail: str):
+        if self.win is not None:
+            try:
+                self._lbl.configure(text=detail)
+                self.win.update()
+            except Exception:
+                pass
+
+    def _close(self):
+        w, self.win = self.win, None
+        if w is not None:
+            try:
+                w.destroy()
+            except Exception:
+                pass
+
+    def __exit__(self, *exc):
+        top = None
+        try:
+            top = self.parent.winfo_toplevel()
+            top.configure(cursor="")
+        except Exception:
+            pass
+        if getattr(self, "_bind", None) and top is not None:
+            try:  # tira só o nosso handler da classe Toplevel
+                script = top.bind_class("Toplevel", "<Map>")
+                top.bind_class("Toplevel", "<Map>", "".join(l + "\n" for l in script.split("\n") if l.strip() and self._bind not in l))
+                top.deletecommand(self._bind)
+            except Exception:
+                pass
+        self._close()
+        return False

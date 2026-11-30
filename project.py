@@ -12,7 +12,10 @@ from xmlb import Node
 
 BIN_EXTS = (".engb", ".xmlb", ".pkgb")
 EFFECT_KEYS = {"effect", "hiteffect", "loopfx", "deatheffect", "xdeatheffect", "spawneffect",
-               "touchfx", "deathfx", "impacteffect", "chargeeffect"}
+               "touchfx", "deathfx", "impacteffect", "chargeeffect",
+               # achados varrendo os powerstyles/entidades do mod e do jogo base (2026-11-30)
+               "beameffect", "hitenemyeffect", "acteffect", "explodehiteffect", "paineffect", "projectileeffect",
+               "attackfx", "effect_cust1", "effect_cust2", "effect_cust3", "effect_cust4"}
 SOUND_KEYS = {"sound", "deathsound", "xdeathsound", "loopsound", "spawnsound"}
 MOVE_REF_KEYS = {"result", "fallback"}
 # destinos de chain que o proprio jogo resolve (aparecem em dezenas de powerstyles sem FightMove)
@@ -44,6 +47,7 @@ def find_game_root(start: str) -> str | None:
 
 class Character:
     is_npc = False  # True para os personagens que vêm do npcstat
+    noncombat = False  # NPC sem powerstyle (não luta): figurantes, cutscenes
 
     def __init__(self, proj: "Project", stats: Node):
         self.proj = proj
@@ -73,17 +77,12 @@ class Character:
     @property
     def packages(self) -> list[str]:
         if self._packages is None:
-            d = os.path.join(self.proj.root, "packages", "generated", "characters")
             ids = {s for s, _ in self.skins}
-            found = []
-            if os.path.isdir(d):
-                for f in sorted(os.listdir(d)):
-                    m = re.match(r"^(.+?)_(\d+)(_nc)?\.pkgb$", f, re.I)
-                    if m and m.group(2) in ids:  # o número da skin e unico por personagem
-                        found.append(os.path.join(d, f))
+            idx = self.proj.character_package_index()
+            found = sorted((e for i in ids for e in idx.get(i, ())), key=lambda e: e[0])  # o número da skin e unico por personagem
             # herói e NPC podem dividir a mesma skin: se houver pacotes com o nome exato do personagem, só eles valem
-            mine = [p for p in found if re.match(r"^(.+?)_\d+(_nc)?\.pkgb$", os.path.basename(p), re.I).group(1).lower() == self.name.lower()]
-            self._packages = mine or found
+            mine = [e for e in found if e[1] == self.name.lower()]
+            self._packages = [e[2] for e in (mine or found)]
         return self._packages
 
     @property
@@ -223,6 +222,26 @@ class Project:
     def effect_path(self, value: str) -> str | None:
         return self.resolve("effects/" + value.strip(), (".xmlb", ".engb"))
 
+    def character_package_index(self) -> dict[str, list[tuple[str, str, str]]]:
+        """skin -> [(arquivo, nome do personagem em minúsculas, caminho)] de packages/generated/characters.
+        Lido uma vez e refeito só quando a pasta muda (abrir módulos consultava a pasta uma vez por personagem)."""
+        d = os.path.join(self.root, "packages", "generated", "characters")
+        try:
+            mt = os.path.getmtime(d)
+        except OSError:
+            return {}
+        c = getattr(self, "_pkg_index", None)
+        if c and c[0] == mt:
+            return c[1]
+        idx: dict[str, list[tuple[str, str, str]]] = {}
+        rx = re.compile(r"^(.+?)_(\d+)(_nc)?\.pkgb$", re.I)
+        for f in os.listdir(d):
+            m = rx.match(f)
+            if m:
+                idx.setdefault(m.group(2), []).append((f, m.group(1).lower(), os.path.join(d, f)))
+        self._pkg_index = (mt, idx)
+        return idx
+
     # ---- carga ----------------------------------------------------------
     def load(self, path: str) -> Node:
         """Arvore somente-leitura (cacheada). Use .clone() antes de alterar."""
@@ -245,20 +264,22 @@ class Project:
                 self.characters.append(Character(self, s))
         self.characters.sort(key=lambda c: c.display.lower())
 
-    def npcs(self) -> list["Character"]:
-        """NPCs do data/npcstat que têm powerstyle (os que lutam)."""
+    def npcs(self, combat_only: bool = False) -> list["Character"]:
+        """NPCs do data/npcstat. Todos (os sem powerstyle têm .noncombat = True: não lutam, mas têm skin,
+        animações e HUD); combat_only=True devolve só os que lutam."""
         p = self.resolve("data/npcstat")
         if not p:
             return []
         mt = os.path.getmtime(p)
         c = getattr(self, "_npcs", None)
         if c is None or c[0] != mt:
-            out = [Character(self, s) for s in self.load(p).children if s.name == "stats" and s.get("name") and s.get("powerstyle")]
+            out = [Character(self, s) for s in self.load(p).children if s.name == "stats" and s.get("name")]
             for x in out:
                 x.is_npc = True
+                x.noncombat = not x.powerstyle
             out.sort(key=lambda x: (x.display.lower(), x.name.lower()))
             self._npcs = c = (mt, out)
-        return c[1]
+        return [x for x in c[1] if not x.noncombat] if combat_only else c[1]
 
     def all_vars(self) -> set[str]:
         """Todas as variáveis de talento desta pasta (para avisar %variável inexistente)."""

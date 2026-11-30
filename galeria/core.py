@@ -647,6 +647,41 @@ def icon_grid(w: int, h: int) -> tuple[int, int, int]:
     return cell, max(1, w // cell), max(1, h // cell)
 
 
+def banner_cells(cols: int, rows: int) -> list[int]:
+    """Células do banner do personagem: a última linha da folha padrão 4x4 (ícones 12 a 15), tratada como uma imagem só."""
+    if cols == 4 and rows == 4:
+        return list(range((rows - 1) * cols, rows * cols))
+    return []
+
+
+def banner_box(cell: int, cols: int, rows: int) -> tuple[int, int, int, int]:
+    return 0, (rows - 1) * cell, cols * cell, rows * cell
+
+
+def replace_banner(proj, sheet: str, image) -> str:
+    """Troca o banner (última linha da folha de ícones) por uma imagem, ajustada a esse tamanho (ex.: 256x64)."""
+    from PIL import Image, ImageOps
+    need(sheet and os.path.isfile(sheet), "Este personagem não tem folha de ícones no jogo.")
+    need(sheet.lower().endswith(".igb"), "A folha de ícones não é .igb.")
+    data = read(sheet)
+    try:
+        cur = Image.fromarray(igb.texture_rgba(data), "RGBA")
+    except igb.IgbError as e:
+        raise GalleryError(f"Não consegui ler a folha de ícones: {e}")
+    cell, cols, rows = icon_grid(*cur.size)
+    need(banner_cells(cols, rows), "Esta folha não tem o banner no lugar de sempre (folha 4x4).")
+    x0, y0, x1, y1 = banner_box(cell, cols, rows)
+    strip = ImageOps.fit(image.convert("RGBA"), (x1 - x0, y1 - y0), Image.LANCZOS)
+    new = cur.copy()
+    new.paste(strip, (x0, y0))
+    try:
+        out = igb.replace_texture(data, new, False)
+    except igb.IgbError as e:
+        raise GalleryError(f"Não consegui gravar a folha de ícones: {e}")
+    write_file(proj, sheet, out)
+    return sheet
+
+
 def replace_icon(proj, sheet: str, index: int | None, image, circle: bool = False) -> str:
     """Troca um ícone (index = posição na grade, da esquerda para a direita e de cima para baixo) ou a folha inteira."""
     from PIL import Image, ImageOps

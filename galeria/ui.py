@@ -64,6 +64,28 @@ def _after_change(host):
         pass
 
 
+def _btn_text(btn, text, accent=False):
+    """Troca o texto de um th.Button e acerta a largura (o CTkButton não cresce sozinho)."""
+    import i18n
+    from tkinter import font as tkfont
+    shown = i18n.tr(text)
+    w = tkfont.Font(font=th.UI_B if accent else th.UI).measure(shown) / max(th.SCALE, 0.01) + 26
+    btn.configure(text=text, width=int(w))
+
+
+def _edit_in_editor(host, win, image, title, apply, label, preset=None):
+    """Abre a imagem no Editor de Imagem (módulo imagem/, à parte). O botão do editor chama apply(PIL.Image)."""
+    try:
+        import imagem
+    except Exception as e:  # noqa: BLE001
+        return messagebox.showerror(title, f"O Editor de Imagem (pasta imagem/) não está disponível: {e}", parent=win)
+    try:
+        return imagem.open_editor(host, image=image, title=title, on_apply=apply, apply_label=label, preset=preset,
+                                  master=None if host is not None else win)
+    except Exception as e:  # noqa: BLE001
+        messagebox.showerror(title, f"Não consegui abrir o Editor de Imagem: {e}", parent=win)
+
+
 def _guard(win, title, fn, *a, **kw):
     """Roda uma ação e mostra o erro numa caixa (sem derrubar a janela)."""
     try:
@@ -677,7 +699,9 @@ class CharacterWindow:
                        ("Adicionar traje...", self.add), ("Importar de pacote de skins...", self.from_pack),
                        ("Guardar no guarda-roupa", self.remove),
                        ("Guarda-roupa...", self.restore), ("Ver mannequin", self.mannequin),
-                       ("Trocar tela de loading...", self.replace_loading), ("Ícones dos poderes...", self.icons),
+                       ("Trocar tela de loading...", self.replace_loading),
+                       ("Editar HUD no Editor de Imagem...", self.edit_hud), ("Editar loading no Editor de Imagem...", self.edit_loading),
+                       ("Ícones dos poderes...", self.icons),
                        ("Texturas da skin...", self.textures), ("Modelos e acessórios...", self.models)):
             fl.add(th.Button(fl, text=t, command=cmd))
         self.hint = _lbl(left, "", "dim", th.UI_S, wraplength=th.px(330))
@@ -1050,6 +1074,54 @@ class CharacterWindow:
         if dst:
             self._done(f"Tela de loading do traje {c[0]} gravada: {self.proj.rel(dst)} (a imagem é recortada para 2:1)", c[0])
 
+    def edit_hud(self):
+        """HUD do traje no Editor de Imagem; 'Aplicar no HUD' grava de volta (com backup)."""
+        c = self._need()
+        if c is None:
+            return
+        hd = core.read(core.hud_path(self.proj, self.name, c[1]))
+        img = None
+        if hd is not None:
+            try:
+                img = igb.hud_portrait(hd)
+            except Exception as e:  # noqa: BLE001
+                return messagebox.showerror("Editar HUD", f"Não consegui ler o HUD atual: {e}", parent=self.win)
+        name, idx, skin = self.name, c[0], c[1]
+
+        def apply(im):
+            if not messagebox.askyesno("Editar HUD", f"Gravar esta imagem como HUD do traje {idx} ({skin}) de {name}?" + chr(10) * 2 +
+                                       "O HUD atual vai para os backups.", parent=self.win):
+                return False
+            if _guard(self.win, "Trocar HUD", core.replace_hud, self.book, name, idx, im) is None:
+                return False
+            self._done(f"HUD do traje {idx} trocado pelo Editor de Imagem (hud/hud_head_{skin}.igb)", idx)
+        _edit_in_editor(self.host, self.win, img, f"HUD {skin} ({name})", apply, "Aplicar no HUD do jogo",
+                        preset="HUD do personagem (256 x 256)")
+
+    def edit_loading(self):
+        c = self._need()
+        if c is None:
+            return
+        lp = core.loading_path(self.proj, c[1])
+        img = None
+        if lp:
+            try:
+                img = core.loading_image(lp)
+            except Exception as e:  # noqa: BLE001
+                return messagebox.showerror("Editar loading", f"Não consegui ler a tela de loading: {e}", parent=self.win)
+        name, idx, skin = self.name, c[0], c[1]
+
+        def apply(im):
+            if not messagebox.askyesno("Editar loading", f"Gravar esta imagem como tela de loading do traje {idx} ({skin})?" + chr(10) * 2 +
+                                       "A atual (se houver) vai para os backups; a imagem é recortada para 2:1.", parent=self.win):
+                return False
+            dst = _guard(self.win, "Tela de loading", core.replace_loading, self.book, name, skin, im)
+            if not dst:
+                return False
+            self._done(f"Tela de loading do traje {idx} gravada pelo Editor de Imagem: {self.proj.rel(dst)}", idx)
+        _edit_in_editor(self.host, self.win, img, f"Loading {skin} ({name})", apply, "Aplicar na tela de loading",
+                        preset="Tela de loading (1024 x 512)")
+
     def icons(self):
         s = self.stats()
         if s is not None:
@@ -1125,6 +1197,10 @@ class SkinTexturesDialog:
             th.Button(fl, text="Exportar PNG...", command=lambda t=t: self.export(t)).pack(side="left")
             th.Button(fl, text="Carregar PNG por cima...", style="Accent.TButton",
                       command=lambda t=t: self.replace(t)).pack(side="left", padx=8)
+            if t["rgba"] is not None:
+                th.Button(fl, text="Editar no Editor de Imagem...", command=lambda t=t: _edit_in_editor(
+                    getattr(self, "host", None) or getattr(getattr(self, "owner", None), "host", None), self.win, t["rgba"], self._fname(t), lambda im, t=t: self.replace(t, im),
+                    "Aplicar na textura")).pack(side="left")
 
     def _fname(self, t):
         return f"{self.c[1]}_textura{t['n']}.png"
@@ -1147,15 +1223,16 @@ class SkinTexturesDialog:
                 n += 1
         messagebox.showinfo("Texturas", f"{n} textura(s) exportada(s) para:\n{d}", parent=self.win)
 
-    def replace(self, t):
-        p = filedialog.askopenfilename(parent=self.win, title=f"Textura {t['n']} editada", filetypes=[("Imagem", "*.png;*.jpg;*.jpeg")])
-        if not p:
-            return
-        try:
-            img = Image.open(p)
-            img.load()
-        except Exception as e:  # noqa: BLE001
-            return messagebox.showerror("Texturas", f"Não consegui abrir a imagem: {e}", parent=self.win)
+    def replace(self, t, img=None):
+        if img is None:
+            p = filedialog.askopenfilename(parent=self.win, title=f"Textura {t['n']} editada", filetypes=[("Imagem", "*.png;*.jpg;*.jpeg")])
+            if not p:
+                return
+            try:
+                img = Image.open(p)
+                img.load()
+            except Exception as e:  # noqa: BLE001
+                return messagebox.showerror("Texturas", f"Não consegui abrir a imagem: {e}", parent=self.win)
         if img.size != (t["w"], t["h"]) and not messagebox.askyesno(
                 "Texturas", f"A imagem tem {img.size[0]}x{img.size[1]} e a textura {t['w']}x{t['h']}. Ajustar ao tamanho da textura?",
                 parent=self.win):
@@ -1234,6 +1311,10 @@ class IgbTexturesDialog:
             th.Button(fl, text="Exportar PNG...", command=lambda t=t: self.export(t)).pack(side="left")
             th.Button(fl, text="Carregar PNG por cima...", style="Accent.TButton",
                       command=lambda t=t: self.replace(t)).pack(side="left", padx=8)
+            if t["rgba"] is not None:
+                th.Button(fl, text="Editar no Editor de Imagem...", command=lambda t=t: _edit_in_editor(
+                    getattr(self, "host", None) or getattr(getattr(self, "owner", None), "host", None), self.win, t["rgba"], self._fname(t), lambda im, t=t: self.replace(t, im),
+                    "Aplicar na textura")).pack(side="left")
 
     def _fname(self, t):
         return f"{os.path.splitext(os.path.basename(self.path))[0]}_textura{t['n']}.png"
@@ -1256,15 +1337,16 @@ class IgbTexturesDialog:
                 n += 1
         messagebox.showinfo("Texturas", f"{n} textura(s) exportada(s) para:\n{d}", parent=self.win)
 
-    def replace(self, t):
-        p = filedialog.askopenfilename(parent=self.win, title=f"Textura {t['n']} editada", filetypes=[("Imagem", "*.png;*.jpg;*.jpeg")])
-        if not p:
-            return
-        try:
-            img = Image.open(p)
-            img.load()
-        except Exception as e:  # noqa: BLE001
-            return messagebox.showerror("Texturas", f"Não consegui abrir a imagem: {e}", parent=self.win)
+    def replace(self, t, img=None):
+        if img is None:
+            p = filedialog.askopenfilename(parent=self.win, title=f"Textura {t['n']} editada", filetypes=[("Imagem", "*.png;*.jpg;*.jpeg")])
+            if not p:
+                return
+            try:
+                img = Image.open(p)
+                img.load()
+            except Exception as e:  # noqa: BLE001
+                return messagebox.showerror("Texturas", f"Não consegui abrir a imagem: {e}", parent=self.win)
         if img.size != (t["w"], t["h"]) and not messagebox.askyesno(
                 "Texturas", f"A imagem tem {img.size[0]}x{img.size[1]} e a textura {t['w']}x{t['h']}. Ajustar ao tamanho da textura?",
                 parent=self.win):
@@ -1435,30 +1517,51 @@ def preview_animation(host, set_path: str, anim_name: str, owner=None, other=Non
 class IconsDialog:
     """Folha de ícones do personagem: mostra a grade, quem usa cada ícone, e troca um ícone ou a folha toda."""
 
-    def __init__(self, host, name: str, book=None):
+    def __init__(self, host, name: str, book=None, talent=None, char=None):
         self.host = host
         self.book = book or core.Book(host.proj, "herostat")
         self.proj = self.book.proj
         self.name = name
         self.sel = None
-        self.win = win = _toplevel(host, "Ícones dos poderes", 1000, 680)
+        self.char = char or self._find_char()
+        self.win = win = _toplevel(host, "Ícones dos poderes", 1000, 740)
         th.dialog_header(win, f"Ícones dos poderes - {name}")
         self.info = _lbl(win, "", "dim", th.UI_S, bg=th.BG)
         self.info.pack(fill="x", padx=12, pady=(8, 0))
         b = tk.Frame(win, bg=th.BG)
         b.pack(side="bottom", fill="x", padx=12, pady=(4, 12))
         self.circle = tk.BooleanVar(value=True)
-        th.Button(b, text="Trocar o ícone selecionado...", style="Accent.TButton", command=self.replace_one).pack(side="left")
+        self.replace_btn = th.Button(b, text="Trocar o ícone selecionado...", style="Accent.TButton", command=self.replace_one)
+        self.replace_btn.pack(side="left")
         th.Check(b, text="Recortar em círculo (como os do jogo)", variable=self.circle).pack(side="left", padx=10)
         th.Button(b, text="Trocar a folha inteira...", command=self.replace_all).pack(side="left", padx=6)
         th.Button(b, text="Salvar folha como PNG...", command=self.save_png).pack(side="left", padx=6)
+        self.edit_btn = th.Button(b, text="Editar no Editor de Imagem...", command=self.edit_in_editor)
+        self.edit_btn.pack(side="left", padx=6)
         th.Button(b, text="Fechar", command=win.destroy).pack(side="right")
+        # associar o ícone escolhido a um poder (grava no talento e no powerstyle)
+        import extras
+        a = tk.Frame(win, bg=th.PANEL)
+        a.pack(side="bottom", fill="x", padx=12, pady=(4, 0))
+        _lbl(a, "Usar o ícone selecionado no poder:", "fg", th.UI_SB, bg=th.PANEL).pack(side="left", padx=(10, 8), pady=8)
+        self.powers = self._powers()
+        self.pw_cb = extras.SearchCombo(a, values=[self._pw_label(p) for p in self.powers], width=46)
+        self.pw_cb.pack(side="left", pady=8)
+        self.pw_cb.bind("<<ComboboxSelected>>", lambda e: self._power_picked())
+        th.Button(a, text="Aplicar ao poder", style="Accent.TButton", command=self.assign).pack(side="left", padx=8)
+        self.assign_info = _lbl(a, "Escolha o poder e clique no ícone; o número vai para o talento e para os moves do poder.",
+                                "dim", th.UI_XS, bg=th.PANEL)
+        self.assign_info.pack(side="left", padx=6, fill="x", expand=True)
+        if not self.powers:
+            self.pw_cb.configure(state="disabled")
         body = tk.Frame(win, bg=th.BG)
         body.pack(fill="both", expand=True, padx=12, pady=8)
         self.canvas = tk.Canvas(body, bg=th.SURFACE, highlightthickness=0, width=th.px(520), height=th.px(520))
         self.canvas.pack(side="left", fill="y")
         self.canvas.bind("<Button-1>", self._click)
         self.canvas.bind("<Double-1>", lambda e: self.replace_one())
+        self.canvas.bind("<Motion>", self._hover)
+        self.canvas.bind("<Leave>", lambda e: (th.hide_tip(), setattr(self, "_tip_at", None)))
         right = tk.Frame(body, bg=th.PANEL)
         right.pack(side="left", fill="both", expand=True, padx=(10, 0))
         _lbl(right, "QUEM USA CADA ÍCONE", "accent", th.UI_SB).pack(fill="x", padx=10, pady=(8, 4))
@@ -1471,6 +1574,93 @@ class IconsDialog:
         self.tv.bind("<<TreeviewSelect>>", self._tree_sel)
         th.tree_tooltips(self.tv)
         self.load()
+        if talent:
+            i = next((k for k, p in enumerate(self.powers) if p[0].lower() == talent.lower()), -1)
+            if i >= 0:
+                self.pw_cb.current(i)
+                self._power_picked()
+
+    # ---- associar ícone a um poder ---------------------------------------------------
+    def _find_char(self):
+        h = self.host
+        for c in (h.all_characters() if hasattr(h, "all_characters") else []):
+            if c.name.lower() == self.name.lower() and c.proj is self.proj:
+                return c
+        return self.proj.character(self.name) if hasattr(self.proj, "character") else None
+
+    def _powers(self):
+        """[(talento, nome exibido, ícone atual)] dos talentos com poder."""
+        c = self.char
+        if c is None or not c.talents_path:
+            return []
+        try:
+            return [(t.get("name", ""), t.get("descname") or t.get("name", ""), t.get("icon"))
+                    for t in c.proj.load(c.talents_path).children if t.name == "talent" and t.get("power")]
+        except Exception:
+            return []
+
+    @staticmethod
+    def _pw_label(p):
+        import i18n
+        word = "icon" if i18n.current() == "en" else "ícone"
+        return f"{p[1]}   [{p[0]}]   ·   {word} {p[2] if p[2] is not None else '-'}"
+
+    def _power_picked(self):
+        i = self.pw_cb.current()
+        if i < 0:
+            return
+        cur = self.powers[i][2]
+        if cur is not None and cur.strip().isdigit() and self.img is not None and int(cur) < self.cols * self.rows:
+            self._select(int(cur))
+        self.assign_info.configure(text=f"{self.powers[i][1]} usa hoje o ícone {cur if cur is not None else '(nenhum)'}. "
+                                        "Clique no ícone novo e em 'Aplicar ao poder'.")
+
+    def assign(self):
+        import ops
+        import transfer
+        import extras
+        i = self.pw_cb.current()
+        if i < 0:
+            return messagebox.showinfo("Ícones", "Escolha o poder na lista ao lado.", parent=self.win)
+        if self.sel is None:
+            return messagebox.showinfo("Ícones", "Clique no ícone que esse poder vai usar.", parent=self.win)
+        if self.sel == "banner":
+            return messagebox.showinfo("Ícones", "O banner (12 a 15) é a imagem do personagem, não um ícone de poder. "
+                                       "Escolha um ícone de 0 a 11.", parent=self.win)
+        tn, dn, cur = self.powers[i]
+        if cur is not None and cur.strip() == str(self.sel):
+            return self.assign_info.configure(text=f"{dn} já usa o ícone {self.sel}.")
+        plan = ops.set_power_icon_plan(self.char, tn, self.sel)
+        if plan.errors:
+            return messagebox.showerror("Ícones", "\n".join(plan.errors), parent=self.win)
+        paths = [c.path for c in plan.changes]
+        bad = [t for t in (self.host.editors() if hasattr(self.host, "editors") else []) if t.modified
+               and any(os.path.normcase(t.path) == os.path.normcase(x) for x in paths)]
+        if bad:
+            return messagebox.showwarning("Salve antes", "Arquivos abertos com alterações não salvas:\n\n"
+                                          + "\n".join(os.path.basename(t.path) for t in bad), parent=self.win)
+        try:
+            written = transfer.apply_plan(self.char.proj, plan)
+        except Exception as e:  # noqa: BLE001
+            return messagebox.showerror("Ícones", f"Nada foi alterado.\n\n{e}", parent=self.win)
+        try:
+            extras.reload_tabs(self.host, written)
+        except Exception:
+            pass
+        moves = sum(1 for c in plan.changes for n in c.notes if n.startswith("FightMove"))
+        self.powers = self._powers()
+        self.pw_cb.configure(values=[self._pw_label(p) for p in self.powers])
+        self.pw_cb.current(i)
+        self.load()
+        self.draw()
+        msg = f"{dn}: ícone {cur if cur is not None else '-'} -> {self.sel} (talento + {moves} move(s) no powerstyle, com backup)"
+        self.assign_info.configure(text=msg)
+        try:
+            self.host.status(msg)
+            if hasattr(self.host, "refresh_sheet"):
+                self.host.refresh_sheet(self.char)
+        except Exception:
+            pass
 
     def load(self):
         s = core.hero(self.book.root(), self.name)
@@ -1489,12 +1679,22 @@ class IconsDialog:
             return
         w, h = self.img.size
         self.cell, self.cols, self.rows = core.icon_grid(w, h)
+        self.banner = core.banner_cells(self.cols, self.rows)
         self.uses = core.icon_uses(self.proj, s, self.sheet)
         self.info.configure(text=f"{self.proj.rel(self.sheet)}  ·  {w}x{h}  ·  grade de {self.cols}x{self.rows} ícones de "
                                  f"{self.cell}px  ·  o número é o 'icon' usado nos talentos e no powerstyle. Clique para escolher.")
         self.tv.delete(*self.tv.get_children())
         for i in range(self.cols * self.rows):
+            if i in self.banner:
+                if i == self.banner[0]:
+                    uses = [u for j in self.banner for u in self.uses.get(j, [])]
+                    self.tv.insert("", "end", iid="banner", values=(f"{self.banner[0]}-{self.banner[-1]}",
+                                                                    "Banner do personagem" + (": " + ", ".join(uses) if uses else "")))
+                continue
             self.tv.insert("", "end", iid=str(i), values=(i, ", ".join(self.uses.get(i, [])) or "-"))
+        if self.sel == "banner" and not self.banner:
+            self.sel = None
+        self._buttons()
         self.draw()
 
     def draw(self):
@@ -1511,7 +1711,17 @@ class IconsDialog:
         c.create_image(4, 4, image=self._ph, anchor="nw")
         cs = self.cell * k
         self.k = k
+        if self.banner:  # 12 a 15: uma imagem só
+            y = self.banner[0] // self.cols
+            x0, y0 = 4, 4 + y * cs
+            on = self.sel == "banner"
+            c.create_rectangle(x0, y0, x0 + self.cols * cs, y0 + cs, outline="#c0e678" if on else "#8d9eac", width=3 if on else 1)
+            c.create_rectangle(x0, y0, x0 + th.px(150), y0 + th.px(15), fill="#0d161f", outline="")
+            c.create_text(x0 + th.px(75), y0 + th.px(8), text=f"Banner ({self.banner[0]}-{self.banner[-1]})", fill="#f0f8ff",
+                          font=th.UI_XS)
         for i in range(self.cols * self.rows):
+            if i in self.banner:
+                continue
             y, x = divmod(i, self.cols)
             x0, y0 = 4 + x * cs, 4 + y * cs
             used = bool(self.uses.get(i))
@@ -1526,15 +1736,65 @@ class IconsDialog:
         cs = self.cell * self.k
         x, y = int((e.x - 4) // cs), int((e.y - 4) // cs)
         if 0 <= x < self.cols and 0 <= y < self.rows:
-            self.sel = y * self.cols + x
-            self.tv.selection_set(str(self.sel))
-            self.tv.see(str(self.sel))
-            self.draw()
+            self._select(y * self.cols + x)
+
+    def _cell_at(self, e):
+        if self.img is None or not getattr(self, "k", None):
+            return None
+        cs = self.cell * self.k
+        x, y = int((e.x - 4) // cs), int((e.y - 4) // cs)
+        if 0 <= x < self.cols and 0 <= y < self.rows and e.x >= 4 and e.y >= 4:
+            i = y * self.cols + x
+            return "banner" if i in getattr(self, "banner", []) else i
+        return None
+
+    def _hover(self, e):
+        """Dica ao passar o mouse: número do ícone e quem usa."""
+        i = self._cell_at(e)
+        if i == getattr(self, "_tip_at", None):
+            return
+        self._tip_at = i
+        th.hide_tip()
+        if i is None:
+            return
+        if i == "banner":
+            uses = [u for j in self.banner for u in self.uses.get(j, [])]
+            txt = (f"Banner do personagem (ícones {self.banner[0]} a {self.banner[-1]}, {self.cols * self.cell}x{self.cell} px)\n"
+                   "Clique para escolher; duplo clique troca; 'Editar banner' abre no Editor de Imagem.")
+            if uses:
+                txt += "\nUsado por: " + ", ".join(uses)
+        else:
+            uses = self.uses.get(i, [])
+            txt = f"Ícone {i}\n" + ("Usado por: " + ", ".join(uses) if uses else "Livre (nenhum poder usa)") + \
+                "\nClique para escolher; duplo clique troca a imagem."
+        th.show_tip(self.canvas, txt, e.x_root + 14, e.y_root + 10)
+
+    def _select(self, i):
+        """Seleciona o ícone i (ou o banner, se i for uma das células dele)."""
+        self.sel = "banner" if i in getattr(self, "banner", []) else i
+        iid = str(self.sel)
+        if self.tv.exists(iid):
+            self.tv.selection_set(iid)
+            self.tv.see(iid)
+        self._buttons()
+        self.draw()
+
+    def _buttons(self):
+        ban = self.sel == "banner"
+        try:
+            _btn_text(self.replace_btn, "Trocar o banner..." if ban else "Trocar o ícone selecionado...", True)
+            _btn_text(self.edit_btn, "Editar banner no Editor de Imagem..." if ban else "Editar no Editor de Imagem...")
+        except Exception:
+            pass
 
     def _tree_sel(self, e=None):
         sel = self.tv.selection()
-        if sel and int(sel[0]) != self.sel:
-            self.sel = int(sel[0])
+        if not sel:
+            return
+        v = "banner" if sel[0] == "banner" else int(sel[0])
+        if v != self.sel:
+            self.sel = v
+            self._buttons()
             self.draw()
 
     def _pick_image(self, title):
@@ -1562,6 +1822,11 @@ class IconsDialog:
             return
         if self.sel is None:
             return messagebox.showinfo("Ícones", "Clique no ícone que quer trocar.", parent=self.win)
+        if self.sel == "banner":
+            img = self._pick_image("Imagem para o banner do personagem (vai ser ajustada a 256x64)")
+            if img is not None and _guard(self.win, "Banner", core.replace_banner, self.proj, self.sheet, img):
+                self._saved(f"Banner trocado em {self.proj.rel(self.sheet)}")
+            return
         img = self._pick_image(f"Imagem para o ícone {self.sel}")
         if img is None:
             return
@@ -1580,6 +1845,41 @@ class IconsDialog:
             return
         if _guard(self.win, "Ícones", core.replace_icon, self.proj, self.sheet, None, img):
             self._saved(f"Folha de ícones trocada: {self.proj.rel(self.sheet)}")
+
+    def edit_in_editor(self):
+        """Com um ícone selecionado abre só ele (64 px); sem seleção, a folha inteira."""
+        if not self._ok_sheet():
+            return
+        sheet = self.sheet
+        if self.sel == "banner":
+            box = core.banner_box(self.cell, self.cols, self.rows)
+
+            def apply_banner(im):
+                if _guard(self.win, "Banner", core.replace_banner, self.proj, sheet, im) is None:
+                    return False
+                self._saved(f"Banner trocado pelo Editor de Imagem em {self.proj.rel(sheet)}")
+            return _edit_in_editor(self.host, self.win, self.img.crop(box), f"Banner ({self.name})", apply_banner,
+                                   "Aplicar no banner", preset="Banner do personagem (256 x 64)")
+        if self.sel is not None:
+            i = self.sel
+            y, x = divmod(i, self.cols)
+            c = self.cell
+            tile = self.img.crop((x * c, y * c, x * c + c, y * c + c))
+            circle = self.circle.get()
+
+            def apply(im):
+                if _guard(self.win, "Ícones", core.replace_icon, self.proj, sheet, i, im, circle) is None:
+                    return False
+                self._saved(f"Ícone {i} trocado pelo Editor de Imagem em {self.proj.rel(sheet)}")
+            return _edit_in_editor(self.host, self.win, tile, f"Ícone {i} ({self.name})", apply, f"Aplicar no ícone {i}")
+
+        def apply_all(im):
+            if not messagebox.askyesno("Ícones", "Gravar a folha inteira? O arquivo atual vai para os backups.", parent=self.win):
+                return False
+            if _guard(self.win, "Ícones", core.replace_icon, self.proj, sheet, None, im) is None:
+                return False
+            self._saved(f"Folha de ícones trocada pelo Editor de Imagem: {self.proj.rel(sheet)}")
+        _edit_in_editor(self.host, self.win, self.img.copy(), f"Ícones de {self.name}", apply_all, "Aplicar na folha de ícones")
 
     def _saved(self, msg):
         self.load()

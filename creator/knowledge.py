@@ -143,6 +143,16 @@ FAQ: list[tuple[str, str, str]] = [
      "  • Nome: nome, tipo (Melee, Projectile...) e descrição da tela de poderes.\n"
      "  • Ajuste fino: barras em % do original para dano, custo de energia, duração etc., com a prévia no nível 1 e no "
      "máximo; tipo de dano e empurrão por escolha; alcance, velocidade e tamanho do projétil, tempo de carga."),
+    ("Poderes", "Como acho um poder do jogo original para usar?",
+     "Aba Catálogo de poderes: mapeia todos os talentos com poder da pasta do MUA original (Jogo base) - 178 poderes "
+     "de 24 heróis - com tier, nível, categoria (Melee, Projectile, Radial, Boost...), tipo de dano, dano no nível 1 e "
+     "no máximo e custo de energia. Busque por nome, descrição ou personagem, filtre e use '+ Adicionar ao personagem "
+     "novo' (ou duplo clique). Tier: T1 nível 1, T2 nível 5, T3 nível 10, T4 nível 17, T5 nível 20; Boost T1 nível 2, "
+     "Boost T2 nível 14; Xtreme nível 10."),
+    ("Poderes", "O personagem novo vai tocar as animações dos poderes que eu escolhi?",
+     "Sim: os poderes do personagem-base que saem são removidos primeiro, as animações power_* que só eles usavam "
+     "saem do set de combate, e cada técnica nova entra com as animações do herói de origem. Os golpes comuns (combo, "
+     "pulo, bloqueio) continuam os do base. Esqueletos muito diferentes podem deixar o movimento torto."),
     ("Poderes", "O que o ajuste fino muda nos arquivos?",
      "Valores por nível: os talentvalue do talento (data/talents). Tipo de dano, empurrão, alcance, quantidade, atravessar "
      "e velocidade: os gatilhos punch / radial / projectile dos FightMoves do poder (data/powerstyles). Tamanho, duração e "

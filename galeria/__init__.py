@@ -39,12 +39,15 @@ def check_character(host, name, book=None):
     return CheckWindow(host, name, book)
 
 
-def open_icons(host, name, book=None):
+def open_icons(host, name, book=None, talent=None):
+    """Folha de ícones do personagem. Com talent, já abre com esse poder escolhido para trocar o ícone dele."""
     from .ui import IconsDialog
     from . import core
+    char = None
     if not isinstance(name, str):
+        char = name
         book, name = core.book_for(name), name.name
-    return IconsDialog(host, name, book)
+    return IconsDialog(host, name, book, talent=talent, char=char)
 
 
 def test_move(host, target=None, move: str | None = None):

@@ -871,7 +871,8 @@ class App(th.ctk.CTk):
         th.hline(leg)
         lr = tk.Frame(leg, bg=PANEL)
         lr.pack(fill="x", padx=th.px(8), pady=th.px(4))
-        for i, (kind, text) in enumerate((("game", "no jogo"), ("out", "fora do jogo"), ("other", "outro jogo"), ("created", "criado"))):
+        for i, (kind, text) in enumerate((("game", "no jogo"), ("out", "fora do jogo"), ("other", "outro jogo"), ("created", "criado"),
+                                                  ("noncombat", "NPC sem combate"))):
             tk.Label(lr, image=th.status_img(kind), text=text, compound="left", font=th.UI_XS, bg=PANEL, fg=DIM, padx=th.px(2)).grid(
                 row=i // 2, column=i % 2, sticky="w", padx=(0, th.px(14)), pady=1)
         th.hline(el)
@@ -1216,6 +1217,8 @@ class App(th.ctk.CTk):
             return th.ST_CREATED, "criado no MUA Studio", "created"
         if p in self.others:
             return th.ST_OTHER, f"de outro jogo ({p.label})", "other"
+        if getattr(c, "is_npc", False) and getattr(c, "noncombat", False):
+            return th.ST_NONCOMBAT, "NPC sem combate (sem powerstyle): tem skin, animações e HUD, mas não luta", "noncombat"
         if p is self.proj:
             return th.ST_GAME, "no npcstat do jogo" if getattr(c, "is_npc", False) else "no herostat do jogo", "game"
         if c.name.lower() in self._game_names():
@@ -1321,7 +1324,7 @@ class App(th.ctk.CTk):
             t.insert(iid, "end", text="...")
 
     def fill_npcs(self):
-        """Aba NPCs: os NPCs do npcstat que lutam (têm powerstyle), com o mesmo detalhamento dos heróis."""
+        """Aba NPCs: todos os NPCs do npcstat. Os sem powerstyle (não lutam) ganham a bolinha azul."""
         if "npc" not in self.trees:
             return
         t = self.trees["npc"]
@@ -1337,11 +1340,12 @@ class App(th.ctk.CTk):
         for c in npcs:
             if q and q not in c.display.lower() and q not in c.name.lower() and q not in c.powerstyle.lower():
                 continue
-            iid = t.insert("", "end", text=c.display, values=(c.powerstyle,), tags=("char",), image=self.status_img(c))
+            iid = t.insert("", "end", text=c.display, values=(c.powerstyle or "sem combate",), tags=("char",),
+                           image=self.status_img(c))
             acts[iid] = ("char", c)
             t.insert(iid, "end", text="...")
         if not npcs:
-            t.insert("", "end", text="(nenhum NPC com powerstyle em data/npcstat)", tags=("dim",))
+            t.insert("", "end", text="(nenhum NPC em data/npcstat)", tags=("dim",))
 
     def clear_projects(self, key: str):
         lst = self.others if key == "other" else self.loose
@@ -1412,6 +1416,12 @@ class App(th.ctk.CTk):
         proj = c.proj
         self._leaf(iid, "NPCStat", ("npcstat", c), info="atributos, vida, dano, talentos", kind="sheet", color=th.AMBER)
         pp = c.powerstyle_path
+        if getattr(c, "noncombat", False):  # não luta: sem powerstyle nem moves; skins, animações e HUD continuam
+            self.ctree.insert(iid, "end", text="NPC sem combate: sem powerstyle (skins, HUD e animações abaixo)",
+                              tags=("meta",), image=th.status_img("noncombat"))
+            for p in c.entity_paths:
+                self._leaf(iid, "Entidades", ("open", p, None), info=os.path.basename(p), color=th.SYN_VAR)
+            return self._npc_tail(iid, c)
         self._leaf(iid, "Powerstyle", ("open", pp, None), info=os.path.basename(pp) if pp else f"{c.powerstyle}: não encontrado",
                    kind="" if pp else "missing", color=ACCENT)
         moves = []
@@ -1430,8 +1440,10 @@ class App(th.ctk.CTk):
             self.ctree.insert(g, "end", text="(nenhum: use 'Converter poder de herói para este NPC')", tags=("dim",))
         for p in c.entity_paths:
             self._leaf(iid, "Entidades", ("open", p, None), info=os.path.basename(p), color=th.SYN_VAR)
-        tree, acts = self.ctree, self.actions
+        self._npc_tail(iid, c)
 
+    def _npc_tail(self, iid, c: pj.Character):
+        tree, acts = self.ctree, self.actions
         self._resource_groups(iid, c, tree, acts)
         s = c.stats
         tree.insert(iid, "end", text=f"skin {s.get('skin', '-')}  \u00b7  anims {c.anims or '-'}  \u00b7  som {c.sounddir or '-'}",
@@ -1648,6 +1660,52 @@ class App(th.ctk.CTk):
         p._cache.clear()
         p.reload_characters()
         self._after_projects_changed(None)
+
+    def reload_character(self, char):
+        """Relê do disco tudo de um personagem: arquivos (talentos, powerstyle, entidades, pacotes), o herostat/
+        npcstat, as abas de editor abertas com arquivos dele (as sem alterações), a ficha e a lista."""
+        if char is None:
+            return
+        p, name, npc = char.proj, char.name.lower(), getattr(char, "is_npc", False)
+        try:
+            rels, _ = ops.character_files(char, with_assets=False)
+            paths = {os.path.normcase(os.path.join(p.root, *r.split("/"))) for r in rels}
+        except Exception:
+            paths = set()
+        for x in (char.talents_path, char.powerstyle_path, *char.entity_paths, *char.packages):
+            if x:
+                paths.add(os.path.normcase(x))
+        p._cache.clear()
+        p._vars = None
+        tools = getattr(self, "anim_tools", None)
+        if tools is not None and hasattr(tools, "_names"):
+            tools._names.clear()
+        p.reload_characters()
+        new = next((c for c in (p.npcs() if npc else p.characters) if c.name.lower() == name), None)
+        reloaded, kept = 0, []
+        for t in self.editors():
+            if os.path.normcase(t.path) in paths or os.path.normcase(getattr(t, "bin_path", "") or "") in paths:
+                if t.modified:
+                    kept.append(os.path.basename(t.path))
+                    continue
+                t.load()
+                reloaded += 1
+            if new is not None and getattr(t, "char", None) is not None and t.char.name.lower() == name and t.char.proj is p:
+                t.char = new
+        for tid in self.tabs.tabs():
+            w = self.nametowidget(tid)
+            if isinstance(w, SheetTab) and w.char.name.lower() == name and w.char.proj is p:
+                if new is not None:
+                    w.char = new
+                    w.fill()
+        self.fill_files()
+        self.fill_characters()
+        msg = f"{char.display}: arquivos relidos do disco" + (f", {reloaded} aba(s) atualizada(s)" if reloaded else "")
+        if kept:
+            msg += f"; NÃO recarregadas (têm alterações não salvas): {', '.join(kept)}"
+        if new is None:
+            msg += " — o personagem não está mais na lista desta pasta"
+        self.status(msg)
 
     def show_welcome(self):
         if str(self.welcome) not in self.tabs.tabs():
@@ -2095,6 +2153,13 @@ class App(th.ctk.CTk):
                         pass
         self.status(f"%{var} não esta definida em nenhum arquivo de talentos")
 
+    def rename_power(self, char: pj.Character, talent: str):
+        """Abre a ficha no poder com o cursor no nome: nome e descrição se editam ali mesmo."""
+        w = self.open_sheet(char)
+        if isinstance(w, SheetTab):
+            w.after_idle(lambda: w.edit_power_name(talent))
+        return w
+
     def open_talent(self, name: str, char: pj.Character | None):
         rx = r"^\s*name\s*=\s*" + re.escape(name) + r"\s*;"
         if char and char.talents_path:
@@ -2384,7 +2449,8 @@ class App(th.ctk.CTk):
         return extras.ResourceCopyDialog(self, char or self.selected_char(), None, preselect)
 
     def audio_editor(self, char=None):
-        return audio_ui.AudioEditor(self, char or self.selected_char())
+        with th.loading(self, "Editor de áudio", "Abrindo os bancos de som..."):
+            return audio_ui.AudioEditor(self, char or self.selected_char())
 
     def anim_mixer(self, char=None):
         return extras.AnimMixer(self, char or self.selected_char())
@@ -2392,18 +2458,56 @@ class App(th.ctk.CTk):
     def character_creator(self):
         """Módulo à parte (pasta creator/); se ele faltar ou falhar, o resto do MUA Studio segue normal."""
         try:
-            import creator
-            creator.open_creator(self)
+            with th.loading(self, "Criar personagem", "Lendo os personagens e montando as etapas..."):
+                import creator
+                creator.open_creator(self)
         except Exception as e:
             messagebox.showerror("Criar personagem do zero", f"Não consegui abrir o módulo creator: {e}", parent=self)
 
     def npc_spawner(self, npc: str | None = None, where: bool = False):
         """Módulo à parte (pasta spawner/): troca o NPC que cada spawner de mapa cria. Se faltar, o resto segue normal."""
         try:
-            import spawner
-            spawner.open_spawner(self, npc=npc, where=where)
+            with th.loading(self, "Trocar NPC do mapa", "Lendo os mapas..."):
+                import spawner
+                spawner.open_spawner(self, npc=npc, where=where)
         except Exception as e:
             messagebox.showerror("Trocar NPC do mapa", f"Não consegui abrir o módulo spawner: {e}", parent=self)
+
+    def loadscreens(self, select: str | None = None):
+        """Módulo à parte (pasta loadscreens/): galeria editável das telas de loading. Se faltar, o resto segue normal."""
+        try:
+            with th.loading(self, "Loadscreens", "Lendo as telas de loading..."):
+                import loadscreens
+                loadscreens.open_loadscreens(self, select=select)
+        except Exception as e:
+            messagebox.showerror("Loadscreens", f"Não consegui abrir o módulo loadscreens: {e}", parent=self)
+
+    def simulador(self, course: str | None = None):
+        """Módulo à parte (pasta simulador/): missões do simulador. Se faltar, o resto segue normal."""
+        try:
+            with th.loading(self, "Simulations", "Lendo as missões..."):
+                import simulador
+                simulador.open_simulador(self, course=course)
+        except Exception as e:
+            messagebox.showerror("Simulations", f"Não consegui abrir o módulo simulador: {e}", parent=self)
+
+    def dialogos(self, conversation: str | None = None, speaker: str | None = None):
+        """Módulo à parte (pasta dialogos/): conversas em formato de roteiro. Se faltar, o resto segue normal."""
+        try:
+            with th.loading(self, "Diálogos", "Lendo as conversas..."):
+                import dialogos
+                dialogos.open_dialogos(self, conversation=conversation, speaker=speaker)
+        except Exception as e:
+            messagebox.showerror("Diálogos", f"Não consegui abrir o módulo dialogos: {e}", parent=self)
+
+    def image_editor(self, path: str | None = None, **kw):
+        """Módulo à parte (pasta imagem/): editor de imagem estilo Photoshop (PSD com camadas, HUDs, ícones)."""
+        try:
+            with th.loading(self, "Editor de Imagem"):
+                import imagem
+                return imagem.open_editor(self, path=path, **kw)
+        except Exception as e:
+            messagebox.showerror("Editor de Imagem", f"Não consegui abrir o módulo imagem: {e}", parent=self)
 
     def galeria(self, fn: str, *a, **kw):
         """Módulo à parte (pasta galeria/): skins/HUDs, roster visual, instalar personagem e visualizador de IGB."""
@@ -2411,6 +2515,9 @@ class App(th.ctk.CTk):
         self.status("Abrindo a Galeria...")
         self.update_idletasks()
         try:
+            if "galeria" not in sys.modules:
+                with th.loading(self, "Galeria", "Carregando o módulo (só na primeira vez)..."):
+                    import galeria  # noqa: F401
             import galeria
             return getattr(galeria, fn)(self, *a, **kw)
         except Exception as e:
@@ -2467,6 +2574,16 @@ class App(th.ctk.CTk):
                 t.load()  # volta ao que está no disco
         self.update_dirty_count()
         return True
+
+    def refresh_sheet(self, char):
+        """Atualiza o inspetor das fichas abertas deste personagem (ex.: depois de trocar o ícone de um poder)."""
+        for t in self.tabs.tabs():
+            w = self.nametowidget(t)
+            if isinstance(w, SheetTab) and w.char.name == char.name and w.char.proj is char.proj:
+                try:
+                    w._select()
+                except Exception:
+                    pass
 
     def open_sheet(self, char: pj.Character | None = None):
         char = char or self.selected_char()
@@ -2794,6 +2911,7 @@ class SheetTab(ttk.Frame):
         tv.bind("<Double-1>", lambda e: (self._power_action("pw.open_ps"), "break")[1])
         tv.bind("<Return>", lambda e: (self._power_action("pw.explain"), "break")[1])
         tv.bind("<Delete>", lambda e: (self._power_action("pw.remove"), "break")[1])
+        tv.bind("<F2>", lambda e: (self.edit_power_name(self.sel_talent), "break")[1])
         tv.bind("<Alt-Up>", lambda e: (self.move(-1), "break")[1])
         tv.bind("<Alt-Down>", lambda e: (self.move(1), "break")[1])
         self.moves = {tn.lower(): mv for tn, dn, mv in c.powers()}
@@ -2876,13 +2994,9 @@ class SheetTab(ttk.Frame):
         tn, dn, kind, lv = row
         mv = self.moves.get(tn.lower(), "-")
         x = self.tal.get(tn.lower())
-        tk.Label(box, text=dn or tn, font=(th.H3[0], 14, "bold"), bg=PANEL, fg=th.STRONG, anchor="w", justify="left",
-                 wraplength=th.px(290)).pack(fill="x", pady=(th.px(4), 0))
+        self._build_text_editor(box, tn, x)
         tk.Label(box, text=f"{tn} → {mv}  ·  {i18n.tr(self.KIND_LABEL.get(kind, kind))}", font=th.MONO_XS, bg=PANEL, fg=DIM,
-                 anchor="w").pack(fill="x", pady=(th.px(2), th.px(8)))
-        if x is not None and x.get("description"):
-            tk.Label(box, text=x.get("description"), font=th.UI_S, bg=PANEL, fg=FG, anchor="w", justify="left",
-                     wraplength=th.px(290)).pack(fill="x")
+                 anchor="w").pack(fill="x", pady=(th.px(6), th.px(8)))
         lt = level_text(x) if x is not None else ""
         if lt:
             tk.Label(box, text=lt, font=th.UI_XS, bg=PANEL, fg=DIM, anchor="w", justify="left",
@@ -2935,7 +3049,12 @@ class SheetTab(ttk.Frame):
                  anchor="w", justify="left", wraplength=th.px(290)).pack(fill="x", pady=(th.px(2), 0))
         # ações
         tk.Frame(box, bg=LINE, height=1).pack(fill="x", pady=(th.px(12), th.px(10)))
-        for aid, label in (("pw.test", "Testar golpe"), ("pw.colors", "Cores do poder..."),
+        try:
+            cur_icon = ops.power_icon(self.char, tn)
+        except Exception:
+            cur_icon = None
+        for aid, label in (("pw.icon", f"Trocar ícone...   (hoje: {cur_icon if cur_icon is not None else '-'})"),
+                           ("pw.test", "Testar golpe"), ("pw.colors", "Cores do poder..."),
                            ("pw.copy", "Copiar para outro personagem..."),
                            ("pw.to_npc", "Converter para NPC..."), ("pw.open_ps", "Abrir no powerstyle"),
                            ("pw.explain", "Explicar  (F1)")):
@@ -2943,6 +3062,123 @@ class SheetTab(ttk.Frame):
         tk.Frame(box, bg=LINE, height=1).pack(fill="x", pady=(th.px(8), th.px(10)))
         th.ToolButton(box, "Remover poder (talento + moves)...", None, lambda: self._power_action("pw.remove"),
                       kind="danger", bg=PANEL).pack(fill="x")
+
+    def _build_text_editor(self, box, tn: str, x):
+        """Nome exibido, tipo curto e descrição do poder, editáveis direto no inspetor (Ctrl+S ou 'Salvar')."""
+        cur = {"descname": "", "description": "", "descshort": ""}
+        if x is not None:
+            bs = chr(92)
+            cur = {"descname": x.get("descname", "") or "", "descshort": x.get("descshort", "") or "",
+                   "description": (x.get("description", "") or "").replace(bs + "n", chr(10))}
+        if x is None:
+            tk.Label(box, text=tn, font=(th.H3[0], 14, "bold"), bg=PANEL, fg=th.STRONG, anchor="w").pack(fill="x", pady=(th.px(4), 0))
+            return
+        tk.Label(box, text="Nome do poder", font=th.UI_XS, bg=PANEL, fg=DIM, anchor="w").pack(fill="x", pady=(th.px(6), 0))
+        name_var = tk.StringVar(value=cur["descname"])
+        ent = ttk.Entry(box, textvariable=name_var, font=(th.H3[0], 12, "bold"))
+        ent.pack(fill="x", pady=(th.px(2), 0))
+        self.name_entry = ent
+        tk.Label(box, text="Descrição", font=th.UI_XS, bg=PANEL, fg=DIM, anchor="w").pack(fill="x", pady=(th.px(8), 0))
+        txt = tk.Text(box, height=5, wrap="word", undo=True, font=th.UI_S, bg=BG, fg=FG, insertbackground=FG,
+                      relief="flat", borderwidth=0, highlightthickness=1, highlightbackground=LINE, highlightcolor=ACCENT,
+                      padx=6, pady=4)
+        txt.insert("1.0", cur["description"])
+        txt.edit_modified(False)
+        txt.pack(fill="x", pady=(th.px(2), 0))
+        th.tooltip(txt, "Enter quebra a linha (vira \\n no jogo). $MOVE, $PT_CHARGE etc. são trocados pelo jogo.")
+        row = tk.Frame(box, bg=PANEL)
+        row.pack(fill="x", pady=(th.px(6), 0))
+        tk.Label(row, text="Tipo", font=th.UI_XS, bg=PANEL, fg=DIM).pack(side="left")
+        short_var = tk.StringVar(value=cur["descshort"])
+        se = ttk.Combobox(row, textvariable=short_var, width=10,
+                          values=("Melee", "Ranged", "Area", "Boost", "Charge", "Xtreme", "Passive", "Projectile"))
+        se.pack(side="left", padx=(th.px(6), 0))
+        th.tooltip(se, "descshort: o tipo que aparece embaixo do nome no menu de poderes")
+        state = tk.Label(box, text="", font=th.UI_XS, bg=PANEL, fg=th.WARN_SOFT, anchor="w")
+
+        def values():
+            return name_var.get(), txt.get("1.0", "end-1c"), short_var.get()
+
+        def changed():
+            n, d, s = values()
+            return (n.strip(), d.strip(), s.strip()) != (cur["descname"].strip(), cur["description"].strip(), cur["descshort"].strip())
+
+        def refresh(*_):
+            dirty = changed()
+            state.configure(text="Alterado, ainda não gravado (Ctrl+S)." if dirty else "")
+            save_b.state(["!disabled"] if dirty else ["disabled"])
+            undo_b.state(["!disabled"] if dirty else ["disabled"])
+
+        def revert():
+            name_var.set(cur["descname"])
+            short_var.set(cur["descshort"])
+            txt.delete("1.0", "end")
+            txt.insert("1.0", cur["description"])
+            refresh()
+
+        def save(_e=None):
+            if changed():
+                n, d, s = values()
+                self.save_power_text(tn, n, d, s)
+            return "break"
+
+        undo_b = th.Button(row, text="Desfazer", command=revert)
+        undo_b.pack(side="right")
+        save_b = th.Button(row, text="Salvar", command=save)
+        save_b.pack(side="right", padx=(0, th.px(6)))
+        state.pack(fill="x", pady=(th.px(4), 0))
+        name_var.trace_add("write", refresh)
+        short_var.trace_add("write", refresh)
+        txt.bind("<<Modified>>", lambda e: (txt.edit_modified(False), refresh()))
+        for w in (ent, txt, se):
+            w.bind("<Control-s>", save)
+            w.bind("<Control-S>", save)
+        ent.bind("<Return>", save)
+        ent.bind("<Escape>", lambda e: (revert(), "break")[1])
+        refresh()
+
+    def edit_power_name(self, talent: str = ""):
+        """Abre a aba Poderes no poder e põe o cursor no nome (F2 / 'Renomear poder')."""
+        self.nb.select(self.pages["powers"])
+        if talent and self.ptv.exists(talent):
+            self.ptv.selection_set(talent)
+            self.ptv.see(talent)
+            self._select()
+        ent = getattr(self, "name_entry", None)
+        if ent is not None and ent.winfo_exists():
+            ent.focus_set()
+            ent.select_range(0, "end")
+            ent.icursor("end")
+
+    def save_power_text(self, tn: str, name: str, desc: str, short: str):
+        app, c = self.app, self.char
+        plan = ops.set_power_text_plan(c, tn, name, desc, short)
+        if plan.errors:
+            return messagebox.showerror("Nome e descrição do poder", "\n".join(plan.errors), parent=app)
+        if not plan.changes:
+            return app.status("Nada mudou")
+        bad = [t for t in app.editors() if t.modified and os.path.normcase(t.path) == os.path.normcase(c.talents_path)]
+        if bad:
+            return messagebox.showwarning("Salve antes", "O arquivo de talentos está aberto com alterações não salvas:\n\n"
+                                          + "\n".join(os.path.basename(t.path) for t in bad), parent=app)
+        try:
+            written = transfer.apply_plan(c.proj, plan)
+        except Exception as e:  # noqa: BLE001
+            return messagebox.showerror("Nome e descrição do poder", f"Nada foi alterado.\n\n{e}", parent=app)
+        try:
+            extras.reload_tabs(app, written)
+        except Exception:
+            pass
+        try:
+            self.troot = c.proj.load(c.talents_path)
+            self.tal = {x.get("name", "").lower(): x for x in self.troot.children if x.name == "talent"}
+        except Exception:
+            pass
+        for r in self.rows:
+            if r[0] == tn:
+                r[1] = name.strip()
+        self._fill_list(select=tn)  # mantém a ordem ainda não gravada
+        app.status(f"{c.display}: poder {tn} agora se chama '{name.strip()}' (talentos gravados, com backup)")
 
     # ---------------------------------------------------------------- Arquivos
     def _build_files(self, page):
