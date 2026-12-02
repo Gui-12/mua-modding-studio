@@ -8,6 +8,7 @@ import shutil
 import xmlb
 import zsnd
 from xmlb import Node
+from project import effect_assets
 from project import (Project, Character, EFFECT_KEYS, SOUND_KEYS, MOVE_REF_KEYS, VAR_RE, norm, strip_ext)
 
 POWER_N = re.compile(r"^power(\d+)$", re.I)
@@ -584,10 +585,9 @@ def build_plan(proj: Project, info: PowerInfo, dst: Character, new_talent: str, 
         if not sp:
             continue
         try:
-            for n in sproj.load(sp).walk():
-                for k, v in n.attrs:
-                    if k.lower() == "model" and v.strip() and v not in fx_models and v not in models:
-                        fx_models.append(v)
+            for kind, v in effect_assets(sproj.load(sp)):
+                if kind == "model" and v not in fx_models and v not in models:
+                    fx_models.append(v)
         except Exception:
             pass
     fx_map: dict[str, str] = {}
@@ -676,10 +676,8 @@ def build_plan(proj: Project, info: PowerInfo, dst: Character, new_talent: str, 
             if not proj.effect_path(fx) and norm(fx) not in fx_map:
                 bring([sproj.rel(sp)])  # efeitos comuns (base/...) que o destino não tem
             try:
-                for n in sproj.load(sp).walk():
-                    for k, v in n.attrs:
-                        if v.strip() and ("texture" in k.lower() or k.lower() == "model"):
-                            asset(v, ("", "models/", "textures/"))
+                for kind, v in effect_assets(sproj.load(sp)):
+                    asset(v, ("", "models/", "textures/"))
             except Exception:
                 pass
         for m in models:

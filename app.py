@@ -2473,6 +2473,15 @@ class App(th.ctk.CTk):
         except Exception as e:
             messagebox.showerror("Trocar NPC do mapa", f"Não consegui abrir o módulo spawner: {e}", parent=self)
 
+    def lugares(self, zone: str | None = None):
+        """Módulo à parte (pasta lugares/): nome e imagem de cada zona/ponto de extração. Se faltar, o resto segue normal."""
+        try:
+            with th.loading(self, "Lugares", "Lendo as zonas..."):
+                import lugares
+                lugares.open_lugares(self, zone=zone)
+        except Exception as e:
+            messagebox.showerror("Lugares", f"Não consegui abrir o módulo lugares: {e}", parent=self)
+
     def loadscreens(self, select: str | None = None):
         """Módulo à parte (pasta loadscreens/): galeria editável das telas de loading. Se faltar, o resto segue normal."""
         try:
@@ -2700,7 +2709,8 @@ class SheetTab(ttk.Frame):
                        "Trajes com a skin em 3D, o HUD no cartão e a tela de loading. Daqui você renomeia, troca skin ou HUD, "
                        "adiciona traje e troca os ícones dos poderes.",
                        [("Abrir Skins e HUDs", lambda: P.galeria("open_skins", c), True),
-                        ("Ícones dos poderes...", lambda: P.galeria("open_icons", c), False)])
+                        ("Ícones dos poderes...", lambda: P.galeria("open_icons", c), False),
+                        ("Criar mannequin (pose)...", lambda: P.galeria("make_mannequin", c), False)])
         self._launcher(self.pages["anims"], "Animações",
                        "Conjuntos de animação deste personagem, com prévia no corpo dele e mixagem com outro personagem.",
                        [("Abrir o Mixer neste personagem", lambda: P.anim_mixer(c), True),

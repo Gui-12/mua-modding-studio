@@ -63,6 +63,45 @@ O QUE FAZ
                         Clique no personagem ou na lista para escolher (fica sincronizado com o Roster visual, botão
                         "Ver no palco 3D"); "Aproximar do escolhido" mostra de perto; números dos lugares no chão.
                         O primeiro carregamento lê todos os mannequins (alguns segundos); depois fica em cache.
+  Criar mannequin       (Skins e HUDs > "Criar mannequin (pose)...", ou Visual no menu do personagem) escolhe o traje,
+                        a animação e o quadro (pause e arraste a linha do tempo; começa no menu_idle), vira o personagem
+                        (giro livre ou de 15/45 graus; "Olhar para a frente do jogo (+X)" vira a pose para +X, o lado
+                        para onde olham os mannequins originais e os personagens nas animações; a skin parada olha
+                        para -Y) e grava a pose direto nos vértices e normais de uma cópia da skin. O esqueleto fica na
+                        pose de repouso, que não mexe em nada. "Tamanho" multiplica a malha: o mannequin não usa o
+                        scale_factor do herostat (o Coisa original é 1,47x a skin dele); começa no scale_factor do
+                        personagem e mostra a altura (um humano original tem ~71).
+                        "Comparar com" põe o mannequin de outro personagem (ou qualquer .igb) ao lado, no mesmo
+                        chão, para comparar o tamanho; não entra no arquivo gravado.
+                        "Espelhar" (na barra da animação, logo depois de Tocar, e no painel do Criar mannequin; vale em toda prévia e também tocando) troca esquerda e direita da pose: cada
+                        osso recebe o movimento do osso do outro lado, refletido; a textura não vira (o S continua S).
+                        "Boltons (armas)..." lista o que o personagem prende em ossos (bloco bolton do herostat e
+                        eventos/golpes do powerstyle com bolt + model) e as peças marcadas entram no mannequin: presas
+                        no osso na pose escolhida, com o mesmo giro/tamanho/espelho, gravadas como malhas paradas
+                        dentro do mesmo .igb (como os mannequins originais, que já vêm com as armas).
+                        "Mover X/Y/Z" desloca o mannequin (e os boltons) depois do giro e do tamanho. A prévia tem
+                        "Grade e régua": chão em grade de 10 em 10 com a origem (onde o jogo põe o mannequin), eixo
+                        +X (frente) em vermelho, Y em verde e régua de altura com a marca 71 (humano original); o
+                        enquadramento fica fixo em volta da origem para mover e mudar de tamanho aparecerem.
+                        Alças no pé do boneco (com a grade ligada): arraste a seta X (vermelha), Y (verde) ou Z (azul)
+                        para mover naquele eixo, o quadrado amarelo para mover no chão e o anel roxo para girar; os
+                        campos Mover e o giro acompanham (meio em meio, grau em grau). Fora das alças, arrastar
+                        continua girando a câmera.
+                        "Importar .igb..." põe qualquer arquivo no lugar do corpo, com a mesma prévia (grade, régua,
+                        alças, comparar): uma skin (pose, boltons, tudo) ou um mannequin pronto. Mannequin com
+                        esqueleto começa na pose gravada nele e sem "Olhar para a frente" (já está virado); sem
+                        esqueleto (como os do jogo original) é malha parada: só tamanho, giro e posição. Boltons também
+                        de qualquer .igb ("Adicionar arquivo...", escolhendo o osso). No Visualizador de IGB,
+                        "Criar mannequin..." abre a ferramenta com a skin aberta, sem precisar do personagem
+                        instalado (animações: <número sem os 2 últimos>_*.igb da mesma pasta, ou "Mais animações").
+  Tamanho e posição     (Visualizador de IGB) qualquer .igb: tamanho, giro e posição gravados nos vértices; numa skin
+                        só o tamanho, com o esqueleto junto. Atenção: as animações põem o quadril (Bip01) na altura
+                        original, então skin maior pode afundar os pés e menor flutuar; para o personagem no jogo o
+                        normal é o scale_factor do herostat. Prévia, salvar cópia ou sobrescrever com backup.
+                        Mannequin atual (ui/models/mannequin, mesmo os que são cópia da skin com esqueleto): marca
+                        sozinho "É um mannequin" e libera tamanho, giro e posição sem mexer no esqueleto. Grava em ui/models/mannequin/<número>01.igb (um por
+                        personagem, com backup) ou exporta. "Como a câmera do menu vê" usa a câmera cam_team e o pad.
+                        Malhas rígidas presas a ossos (marcadores pequenos) não são mexidas. Ainda não conferido no jogo.
   Instalar personagem   pasta do mod ou .zip: acha o herostat do personagem, copia só os arquivos de personagem
                         (mesmo filtro do Folv), avisa número de skin repetido e arquivos de outros personagens,
                         e coloca no lugar escolhido. Backup de tudo que for substituído.
@@ -82,6 +121,8 @@ ARQUIVOS
   anim.py    esqueleto, animações e deformação da skin (pré-visualização)
   moves.py   executor de golpes (FightMove, triggers, herança de eventos, chains)
   fx.py      simulação dos efeitos (partículas) e desenho por cima do quadro
+  igbwrite.py   acrescentar objetos a um IGB (v4 a v8) clonando os do próprio arquivo (bolton no mannequin)
+  mannequin.py  gravar uma pose (quadro de animação + giro) nos vértices da skin; mannequin_ui.py = janela
   stage.py   palco do menu: posições dos pads (mlm_team_back.igb) e montagem dos mannequins
   scene.py   junta golpe + animação + efeitos + raios/projéteis/dano + sons
   igb.py     leitura de IGB (modelo, imagens, HUD), troca de imagem do HUD, nomes internos (igSkin)

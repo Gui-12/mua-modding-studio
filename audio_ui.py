@@ -2,6 +2,7 @@
 remover, importar e exportar sons, no mesmo espírito do mixer de animações."""
 from __future__ import annotations
 
+import glob
 import os
 import re
 import tempfile
@@ -93,6 +94,41 @@ def scan_sound_refs(projects, progress=None) -> set[str]:
             pass
     _mem_refs[key] = (sig, frozenset(refs))
     return refs
+
+
+def match_names(cands, have: set[int]) -> dict[int, str]:
+    """Nomes candidatos -> {código: rótulo} dos que existem no banco (simples ou versões sorteadas)."""
+    out = {}
+    for c in cands:
+        hc = zsnd.pjw_hash(c)
+        if hc in have:
+            out.setdefault(hc, c)
+        h0 = zsnd.variant_hash(c, 0, hc)  # /0../9 têm códigos seguidos (só muda o último caractere)
+        if not any(h0 + k in have for k in range(10)):
+            continue
+        vs = []
+        for k in range(64):
+            h = h0 + k if k < 10 else zsnd.variant_hash(c, k, hc)
+            if h in have:
+                vs.append((k, h))
+            elif k >= 10:
+                break
+        for k, h in vs:
+            out.setdefault(h, var_label(c, k, len(vs)))
+    return out
+
+
+def var_label(name: str, k: int, n: int) -> str:
+    return f"{name}  (versão {k + 1} de {n})"
+
+
+def split_label(lab: str) -> tuple[str, int | None, int, int]:
+    """Rótulo -> (nome base, versão sorteada 0.. ou None, total de versões, deslocamento +k antigo)."""
+    m = re.match(r"^(.*?)\s+\(versão (\d+) de (\d+)\)$", lab)
+    if m:
+        return m.group(1), int(m.group(2)) - 1, int(m.group(3)), 0
+    m = re.match(r"^(.*?)(?:\s+\+(\d+))?$", lab)
+    return m.group(1), None, 1, int(m.group(2) or 0)
 
 
 class Side:
@@ -205,7 +241,7 @@ class AudioEditor(tk.Toplevel):
         bf.pack(fill="x", pady=(6, 0))
         for text, fn in (("Tocar", self.play), ("Renomear...", self.rename), ("Remover", self.remove),
                          ("Importar .wav...", self.import_wav), ("Exportar .wav...", self.export_wav),
-                         ("Copiar referência", self.copy_ref)):
+                         ("Copiar referência", self.copy_ref), ("Corrigir nomes", self.fix_foreign)):
             bf.add(th.Button(bf, text=text, command=lambda k=key, fn=fn: fn(k)))
         self.w[key] = w
 
@@ -256,9 +292,11 @@ class AudioEditor(tk.Toplevel):
 
     def resolve_names(self, side: Side):
         """Código -> nome legível. O arquivo só guarda o código; o nome vem das referências dos arquivos,
-        dos nomes padrão do jogo e do nome do .wav. Variações usam códigos seguidos (nome, nome+1, ...)."""
+        dos nomes padrão do jogo e do nome do .wav. Sons com várias versões ficam em <nome>/***random***/N.
+        Se sobrar som sem nome, testa as pastas dos outros bancos (banco copiado de outro personagem)."""
         b = side.bank
         side.names = {}
+        side.foreign = {}
         if b is None:
             return
         have = {s[0] for s in b.sounds}
@@ -267,24 +305,64 @@ class AudioEditor(tk.Toplevel):
         folders = {bank, base, base + "_m", base + "_v"}
         if side.char is not None:
             folders |= {side.char.name.lower(), re.sub(r"^\d+_", "", side.char.anims or "").lower()}
+        folders.discard("")
         refs = self.refs()
-        tails = {r.split("/", 2)[2] for r in refs if r.count("/") >= 2} | set(STANDARD)
+        std = set(STANDARD)
         for i in range(len(b.sounds)):
             st = os.path.splitext(b.file_name(i))[0].lower()
-            tails |= {st, st.replace(" ", "_"), re.sub(r"[ _]?\(?\d+\)?$", "", st)}
+            std |= {st, st.replace(" ", "_"), re.sub(r"[ _]?\(?\d+\)?$", "", st)}
+        std.discard("")
+        tails = {r.split("/", 2)[2] for r in refs if r.count("/") >= 2} | std
         cands = set(r for r in refs if r.split("/")[1:2] and r.split("/")[1] in folders)
-        cands |= {f"char/{f}/{t}" for f in folders if f for t in tails if t}
-        exact = {}
-        for c in cands:
-            h = zsnd.pjw_hash(c)
-            if h in have:
-                exact.setdefault(h, c)
+        cands |= {f"char/{f}/{t}" for f in folders for t in tails}
+        exact = match_names(cands, have)
+        # banco copiado de outro personagem: os códigos continuam com o nome da pasta antiga
+        left = have - exact.keys()
+        if left:
+            probe = {}
+            kind = bank[-2:] if re.search(r"_[mv]$", bank) else None
+            for f in self.bank_folders() - folders:
+                if kind and f[-2:] != kind:  # banco _v copiado tem nomes de outro _v (idem _m)
+                    continue
+                hf = zsnd.pjw_hash(f"char/{f}/")
+                for t in std:
+                    hn = zsnd.pjw_continue(hf, t)
+                    probe[hn] = f
+                    h0 = zsnd.variant_hash("", 0, hn)
+                    for k in range(10):
+                        probe[h0 + k] = f
+            hits: dict[str, int] = {}
+            for h in left:
+                if h in probe:
+                    hits[probe[h]] = hits.get(probe[h], 0) + 1
+            other = {f for f, n in hits.items() if n >= 2 or len(left) <= 2}
+            if other:
+                oc = set(r for r in refs if r.split("/")[1:2] and r.split("/")[1] in other)
+                oc |= {f"char/{f}/{t}" for f in other for t in tails}
+                for h, lab in match_names(oc, left).items():
+                    exact[h] = lab
+                    f = lab.split("/")[1]
+                    side.foreign[f] = side.foreign.get(f, 0) + 1
         side.names.update(exact)
+        # bancos antigos feitos por este editor: variações em códigos seguidos (nome, nome+1, ...)
         for h, c in list(exact.items()):
+            if split_label(c)[1] is not None:
+                continue
             k = 1
             while h + k in have and h + k not in exact and k < 32:
                 side.names.setdefault(h + k, f"{c}  +{k}")
                 k += 1
+
+    def bank_folders(self) -> set[str]:
+        """Nomes de todos os bancos de som das pastas abertas (com e sem _m/_v)."""
+        if getattr(self, "_bank_folders", None) is None:
+            out = set()
+            for proj in self.app.all_projects():
+                for p in glob.glob(os.path.join(proj.root, "sounds", "eng", "*", "*", "*.zs[ms]")):
+                    n = os.path.splitext(os.path.basename(p))[0].lower()
+                    out |= {n, re.sub(r"_[mv]$", "", n)}
+            self._bank_folders = out
+        return self._bank_folders
 
     def label(self, side: Side, code: int) -> str:
         return side.names.get(code, f"#{code}")
@@ -369,8 +447,9 @@ class AudioEditor(tk.Toplevel):
                 rl = r.lower()
                 h = zsnd.pjw_hash(rl)
                 if rl.startswith("char/") and rl.split("/")[1] in (side.bank_name, re.sub(r"_[mv]$", "", side.bank_name)):
-                    if b.find(h):
-                        used.add(h)
+                    hit = [x for x in [h] + [zsnd.variant_hash(rl, k) for k in range(32)] if b.find(x)]
+                    if hit:
+                        used.update(hit)
                     else:
                         missing.append(r)
         rows = sorted(range(len(b.sounds)), key=lambda i: (self.label(side, b.sounds[i][0]).startswith("#"), self.label(side, b.sounds[i][0])))
@@ -388,6 +467,11 @@ class AudioEditor(tk.Toplevel):
         txt = (f"{os.path.relpath(side.path, side.proj.root) if side.proj and side.proj.owns(side.path) else side.path}   |   "
                f"{len(b.sounds)} sons, {known} com nome conhecido" + ("   |   ALTERADO, falta salvar" if side.dirty else "")
                + ("   |   banco ainda não existe: será criado ao salvar" if getattr(side, "new", False) and not os.path.exists(side.path) else ""))
+        foreign = getattr(side, "foreign", {})
+        if foreign:
+            fs = ", ".join(f"{f} ({n})" for f, n in sorted(foreign.items(), key=lambda x: -x[1]))
+            txt += (f"\nAtenção: {sum(foreign.values())} som(ns) ainda têm o nome de outro banco ({fs}), provavelmente copiados de outro "
+                    f"personagem. O jogo procura char/{side.bank_name}/..., então esses não devem tocar: use 'Corrigir nomes'.")
         if missing:
             txt += f"\nO personagem usa {len(missing)} som(ns) que não existem neste banco: " + ", ".join(sorted(missing)[:8]) + (" ..." if len(missing) > 8 else "")
         w["info"].configure(text=txt, foreground=WARN if side.dirty else DIM)
@@ -503,11 +587,13 @@ class AudioEditor(tk.Toplevel):
             code = src.bank.sounds[i][0]
             lab = src.names.get(code)
             if lab:
-                m = re.match(r"^(.*?)(?:\s+\+(\d+))?$", lab)
-                full, k = m.group(1), int(m.group(2) or 0)
+                full, var, n, plus = split_label(lab)
                 parts = full.split("/", 2)
                 new = f"char/{dst.bank_name}/{parts[2]}" if len(parts) == 3 else self.norm_name(dst, full)
-                plan.append((i, zsnd.pjw_hash(new) + k, new + (f"  +{k}" if k else "")))
+                if var is not None:  # versão de um som sorteado: mantém o número da versão
+                    plan.append((i, zsnd.variant_hash(new, var), var_label(new, var, n)))
+                else:
+                    plan.append((i, zsnd.pjw_hash(new) + plus, new + (f"  +{plus}" if plus else "")))
             else:
                 stem = re.sub(r"[^a-z0-9_]+", "_", os.path.splitext(src.bank.file_name(i))[0].lower()).strip("_") or "som"
                 if auto:
@@ -546,20 +632,117 @@ class AudioEditor(tk.Toplevel):
         if not sel or side.bank is None:
             return
         first = self.label(side, side.bank.sounds[sel[0]][0])
-        init = re.sub(r"\s+\+\d+$", "", first).split("/")[-1] if not first.startswith("#") else \
+        init = split_label(first)[0].split("/")[-1] if not first.startswith("#") else \
             os.path.splitext(side.bank.file_name(sel[0]))[0].lower()
-        new = self.ask_name(side, "Renomear" + (f" {len(sel)} sons (viram variações: nome, +1, +2...)" if len(sel) > 1 else ""), init)
+        new = self.ask_name(side, "Renomear" + (f" {len(sel)} sons (viram versões sorteadas do mesmo som)" if len(sel) > 1 else ""), init)
         if not new:
             return
-        h = zsnd.pjw_hash(new)
-        codes = {h + k for k in range(len(sel))}
+        # um som = código do nome; vários = versões <nome>/***random***/0, 1, 2... (o jogo sorteia uma)
+        codes = [zsnd.pjw_hash(new)] if len(sel) == 1 else [zsnd.variant_hash(new, k) for k in range(len(sel))]
         others = {s[0] for j, s in enumerate(side.bank.sounds) if j not in set(sel)}
-        if codes & others:
+        taken = {zsnd.pjw_hash(new)} | {zsnd.variant_hash(new, k) for k in range(32)}
+        if taken & others:
             return messagebox.showerror("Renomear", f"Já existe um som com esse nome no banco: {new}", parent=self)
         for k, i in enumerate(sel):
-            side.bank.sounds[i][0] = h + k
-            side.names[h + k] = new + (f"  +{k}" if k else "")
+            side.bank.sounds[i][0] = codes[k]
+            side.names[codes[k]] = new if len(sel) == 1 else var_label(new, k, len(sel))
         self.changed(key, sel)
+
+    def fix_foreign(self, key, ask: bool = True) -> bool:
+        """Banco copiado de outro personagem: renomeia os sons que ainda têm o nome da pasta antiga
+        (char/storm_v/levelup -> char/sapph_v/levelup, mantendo as versões sorteadas), grava o banco
+        e troca essas referências nos arquivos de poderes do personagem."""
+        side = self.s[key]
+        b = side.bank
+        if b is None or not getattr(side, "foreign", None):
+            self.msg.configure(text="Nenhum som deste banco usa o nome de outro banco.")
+            return False
+        folder = side.bank_name
+        moving: dict[int, tuple[int, str]] = {}  # índice -> (código novo, rótulo novo)
+        ref_map: dict[str, str] = {}  # referência antiga -> nova
+        for i, (h, _) in enumerate(b.sounds):
+            lab = side.names.get(h)
+            if not lab:
+                continue
+            base, var, n, plus = split_label(lab)
+            parts = base.split("/", 2)
+            if len(parts) < 3 or parts[1] not in side.foreign:
+                continue
+            nb = f"char/{folder}/{parts[2]}"
+            if var is not None:
+                moving[i] = (zsnd.variant_hash(nb, var), var_label(nb, var, n))
+            else:
+                moving[i] = (zsnd.pjw_hash(nb) + plus, nb + (f"  +{plus}" if plus else ""))
+            ref_map[base] = nb
+        stay = {s[0] for j, s in enumerate(b.sounds) if j not in moving}
+        clash = [i for i, (c, _) in moving.items() if c in stay]
+        for i in clash:  # já existe um som com o nome novo: esse fica como está
+            moving.pop(i)
+        if not moving:
+            self.msg.configure(text="Os nomes novos já existem neste banco; nada a corrigir.")
+            return False
+        # arquivos do personagem que usam os nomes antigos
+        files = []
+        if side.char is not None:
+            for path in [side.char.powerstyle_path] + side.char.entity_paths:
+                if not path:
+                    continue
+                try:
+                    root = side.char.proj.load(path)
+                except Exception:
+                    continue
+                if any(k.lower() in pj.SOUND_KEYS and v.replace("\\", "/").lower() in ref_map for n in root.walk() for k, v in n.attrs):
+                    files.append(path)
+        try:
+            import extras
+            busy = extras.dirty_tabs(self.app, files)
+        except Exception:
+            busy = []
+        if busy:
+            messagebox.showerror("Corrigir nomes", "Salve ou feche antes estes arquivos abertos no editor:\n\n"
+                                 + "\n".join(os.path.basename(t.path) for t in busy), parent=self)
+            return False
+        if ask:
+            olds = ", ".join(sorted(side.foreign))
+            txt = (f"Renomear {len(moving)} som(ns) de {olds} para {folder} e salvar o banco agora (o atual vai para os backups)?")
+            if files:
+                txt += ("\n\nTambém troca as referências antigas nestes arquivos do personagem:\n"
+                        + "\n".join(os.path.relpath(f, side.char.proj.root) for f in files))
+            if clash:
+                txt += f"\n\n{len(clash)} som(ns) ficam como estão: o nome novo já existe no banco."
+            if not messagebox.askyesno("Corrigir nomes", txt, parent=self):
+                return False
+        for i, (code, lab) in moving.items():
+            b.sounds[i][0] = code
+            side.names[code] = lab
+        side.foreign = {}
+        side.dirty = True
+        if not self.save(key):
+            return False
+        changed = []
+        for path in files:
+            proj = side.char.proj
+            root = proj.load(path).clone()
+            n_ch = 0
+            for n in root.walk():
+                for a in n.attrs:
+                    v = a[1].replace("\\", "/").lower()
+                    if a[0].lower() in pj.SOUND_KEYS and v in ref_map:
+                        a[1] = ref_map[v]
+                        n_ch += 1
+            if n_ch:
+                proj.save(path, root)
+                changed.append(f"{os.path.basename(path)} ({n_ch})")
+        if changed:
+            try:
+                import extras
+                extras.reload_tabs(self.app, files)
+            except Exception:
+                pass
+        self.fill(key)
+        self.msg.configure(text=f"{len(moving)} som(ns) renomeados para char/{folder}/... e banco salvo."
+                                + (f"  Referências trocadas em: {', '.join(changed)}." if changed else ""))
+        return True
 
     def remove(self, key):
         side, sel = self.s[key], self.picked(key)
@@ -625,8 +808,10 @@ class AudioEditor(tk.Toplevel):
         refs = []
         for i in sel:
             lab = side.names.get(side.bank.sounds[i][0])
-            if lab and "+" not in lab:
-                refs.append(lab)
+            if lab:
+                base, var, n, plus = split_label(lab)
+                if not plus and base not in refs:  # versões sorteadas: a referência é o nome sem o /***random***/N
+                    refs.append(base)
         if not refs:
             return self.msg.configure(text="Selecione um som com nome conhecido (variações +1, +2 tocam junto com o nome principal).")
         self.clipboard_clear()

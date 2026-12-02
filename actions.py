@@ -146,6 +146,7 @@ AREA_CARDS = {
         ("game.spawner", "Trocar NPC do mapa", "Montar lutas: qual NPC cada spawner de mapa cria."),
         ("game.dialogos", "Diálogos (roteiro)", "Conversas como roteiro: falas, quem fala, retrato, voz e quem chama."),
         ("game.simulador", "Simulations", "Missões do simulador: herói, chefe, inimigos por slot, falas, disco; criar novas."),
+        ("game.lugares", "Lugares", "Nome e imagem de cada zona e ponto de extração; renomeia em saídas, objetivos e falas."),
     ],
     "assets": [
         ("asset.igb", "Visualizador de IGB", "Skin, HUD, mannequin e acessórios em 3D, sem o Insight."),
@@ -206,6 +207,7 @@ def register_defaults():
     R(Action("game.spawner", "Trocar NPC do mapa (montar lutas)...", ("app",), lambda a, c: a.npc_spawner(), menu="Jogo"))
     R(Action("game.dialogos", "Diálogos (roteiro)...", ("app",), lambda a, c: a.dialogos(), menu="Jogo"))
     R(Action("game.simulador", "Simulations (missões do simulador)...", ("app",), lambda a, c: a.simulador(), menu="Jogo"))
+    R(Action("game.lugares", "Lugares (nomes e pontos de extração)...", ("app",), lambda a, c: a.lugares(), menu="Jogo"))
     R(Action("asset.igb", "Visualizador de IGB (skin, HUD, mannequin)...", ("app",), _galeria("view_igb"), menu="Assets"))
     R(Action("asset.image", "Editor de Imagem (PSD, HUDs, ícones)...", ("app",), lambda a, c: a.image_editor(), menu="Assets"))
     R(Action("asset.loadscreens", "Loadscreens (telas de loading)...", ("app",), lambda a, c: a.loadscreens(), menu="Assets"))
@@ -242,6 +244,7 @@ def register_defaults():
              group="Poderes", when=_fights))
     R(Action("vis.skins", "Skins e HUDs...", ("char", "npc"), _galeria("open_skins", _ch), group="Visual"))
     R(Action("vis.icons", "Ícones dos poderes...", ("char",), _galeria("open_icons", _ch), group="Visual"))
+    R(Action("vis.mannequin", "Criar mannequin (pose)...", ("char",), _galeria("make_mannequin", _ch), group="Visual"))
     R(Action("vis.fx", "Efeitos e models...", ("char", "npc"), lambda a, c: a.copy_resources(c.char), group="Visual"))
     R(Action("vis.power_colors", "Cores dos poderes...", ("char",), lambda a, c: a.power_colors(c.char), group="Visual"))
     R(Action("anim.mixer", "Mixer de animações...", ("char", "npc"), lambda a, c: a.anim_mixer(c.char), group="Animação e som"))

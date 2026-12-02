@@ -220,12 +220,17 @@ class ModelView(tk.Frame):
         self._ajob = None
         self.loop = tk.BooleanVar(value=True)
         self.lock = tk.BooleanVar(value=True)
+        self.mirror = tk.BooleanVar(value=False)  # animação espelhada (esquerda <-> direita)
         self.scene = None          # MoveScene do ambiente de teste (golpe com efeitos)
         self.on_time = None        # chamado a cada quadro: on_time(t_anterior ou None, t)
         self.show_fx = tk.BooleanVar(value=True)
         self.show_hits = tk.BooleanVar(value=True)
         self.overlay_fn = None     # desenho extra por cima do quadro: overlay_fn(img, zbuf, cam) -> img
         self.min_area = 0.001      # cenas grandes (palco) pulam triângulos menores que um pixel
+        self.post_fn = None        # ajuste final do modelo já posado: post_fn(modelo) -> modelo (ex.: mannequin girado)
+        self.drag_hook = None      # quem usa pode pegar o arraste do botão esquerdo (ex.: alças de mover/girar)
+        self._hooked = False
+        self._last_prep = None
         self.speed = tk.StringVar(value="1x")
         self.anim_cb = ttk.Combobox(self.anim_bar, state="readonly", width=40)
         self.anim_cb.bind("<<ComboboxSelected>>", lambda e: self._pick_anim())
@@ -237,12 +242,14 @@ class ModelView(tk.Frame):
         _lbl(self.anim_bar, "Animação:", "dim", th.UI_S, bg=bg).pack(side="left")
         self.anim_cb.pack(side="left", padx=4)
         self.play_btn.pack(side="left", padx=4)
+        th.Check(self.anim_bar, text="Espelhar", variable=self.mirror, command=lambda: self.redraw()).pack(side="left", padx=4)
         self.time_lbl.pack(side="right", padx=4)
         self.scale.pack(side="left", fill="x", expand=True, padx=4)
         ttk.Combobox(self.anim_bar, state="readonly", width=5, textvariable=self.speed,
                      values=("0.25x", "0.5x", "1x", "2x")).pack(side="left", padx=4)
         th.Check(self.anim_bar, text="Repetir", variable=self.loop).pack(side="left", padx=4)
         th.Check(self.anim_bar, text="Parado no lugar", variable=self.lock, command=lambda: self.redraw()).pack(side="left", padx=4)
+
         self.anim_scroll.bind_children()
         self.info = _lbl(self, "", "dim", th.UI_S, bg=bg)
         self.info.pack(fill="x", side="bottom")
@@ -450,6 +457,20 @@ class ModelView(tk.Frame):
 
     def _current_prep(self):
         """O que desenhar agora: o modelo parado ou deformado pela animação no tempo atual."""
+        if self.post_fn is not None and self.prep is not None and self.scene is None:
+            base = self.model
+            if self.cur is not None and self.skel is not None:
+                base = anim.posed_model(self.model, self.skel, anim.pose(self.skel, self.cur, self.t, lock_root=self.lock.get(), mirror=self.mirror.get()))
+            try:
+                out = self.post_fn(base)
+                fr = getattr(out, "view_frame", None)  # quem ajusta pode pedir o enquadramento (ex.: dois bonecos lado a lado)
+                if fr is None:
+                    k = float(getattr(out, "view_scale", 1.0) or 1.0)
+                    c, rad = self._frame()
+                    fr = (np.asarray(c) * k, rad * k)
+                return render.Prepared(out, self.hidden, frame=fr)
+            except Exception:  # noqa: BLE001
+                return self.prep
         if self.cur is None or self.skel is None or self.prep is None:
             return self.prep
         if self.scene is not None:
@@ -457,17 +478,35 @@ class ModelView(tk.Frame):
             mats = anim.pose(self.skel, an, lt, lock_root=self.lock.get())
             fr = (self.prep.center, self.prep.radius * 1.7)  # espaço para os efeitos em volta
             return render.Prepared(anim.posed_model(self.model, self.skel, mats), self.hidden, frame=fr)
-        mats = anim.pose(self.skel, self.cur, self.t, lock_root=self.lock.get())
+        mats = anim.pose(self.skel, self.cur, self.t, lock_root=self.lock.get(), mirror=self.mirror.get())
         return render.Prepared(anim.posed_model(self.model, self.skel, mats), self.hidden, frame=self._frame())
 
     def set_view(self, yaw):
         self.yaw, self.pitch, self.zoom = float(yaw), 0.0, 1.0
         self.redraw()
 
+    def camera(self):
+        """A projeção do quadro que está na tela (no tamanho do canvas)."""
+        if self._last_prep is None:
+            return None
+        c = self.canvas
+        return render.Camera(self._last_prep, max(c.winfo_width(), 32), max(c.winfo_height(), 32), self.yaw, self.pitch, self.zoom)
+
     def _press(self, e, mode):
+        if mode == "yaw" and self.drag_hook is not None:
+            try:
+                if self.drag_hook.press(e):
+                    self._hooked = True
+                    self._drag = None
+                    return
+            except Exception:  # noqa: BLE001
+                pass
         self._drag = (mode, e.x, e.y, self.yaw, self.pitch)
 
     def _motion(self, e):
+        if self._hooked:
+            self.drag_hook.motion(e)
+            return
         if not self._drag or self.prep is None:
             return
         mode, x0, y0, yaw0, pitch0 = self._drag
@@ -477,6 +516,12 @@ class ModelView(tk.Frame):
         self.redraw(fast=True)
 
     def _release(self, e):
+        if self._hooked:
+            self._hooked = False
+            try:
+                self.drag_hook.release(e)
+            except Exception:  # noqa: BLE001
+                pass
         self._drag = None
         self.redraw()
 
@@ -489,6 +534,7 @@ class ModelView(tk.Frame):
 
     def frame(self, w, h) -> Image.Image:
         prep = self._current_prep()
+        self._last_prep = prep
         if self.scene is None and self.overlay_fn is not None:
             img, zbuf, cam = render.render(prep, w, h, self.yaw, self.pitch, self.zoom, self.wire.get(), self.bgc,
                                            self.tex.get(), extra=True, min_area=self.min_area)
@@ -557,8 +603,8 @@ class IgbViewer:
         top = tk.Frame(win, bg=th.BG)
         top.pack(fill="x", padx=12, pady=(8, 0))
         th.Button(top, text="Abrir .igb...", style="Accent.TButton", command=self.pick).pack(side="left")
-        self.path_lbl = _lbl(top, "", "dim", th.UI_S, bg=th.BG)
-        self.path_lbl.pack(side="left", padx=10, fill="x", expand=True)
+        self.path_lbl = _lbl(win, "", "dim", th.UI_S, bg=th.BG)
+        self.path_lbl.pack(fill="x", padx=12, pady=(4, 0))
         nb = ttk.Notebook(win)
         nb.pack(fill="both", expand=True, padx=12, pady=10)
         self.view = ModelView(nb)
@@ -566,6 +612,8 @@ class IgbViewer:
         self.view.delete_label = "Salvar cópia sem as desmarcadas..."
         nb.add(self.view, text="Modelo 3D")
         th.Button(top, text="Animações de...", command=self.pick_anims).pack(side="right")
+        th.Button(top, text="Tamanho e posição...", command=self.transform).pack(side="right", padx=6)
+        th.Button(top, text="Criar mannequin...", command=self.make_mannequin).pack(side="right")
         th.Button(top, text="Editar texturas...", command=lambda: getattr(self, "path", None) and IgbTexturesDialog(
             self.win, self.host, self.path, on_saved=lambda: self.open(self.path))).pack(side="right", padx=6)
         self.imgs = th.ScrollFrame(nb)
@@ -583,6 +631,22 @@ class IgbViewer:
                                          initialdir=os.path.dirname(self.path), filetypes=[("IGB", "*.igb")])
         if ps and not self.view.set_animations(core.read(self.path), list(ps)):
             messagebox.showinfo("Animações", "Não consegui ligar animações a este modelo.", parent=self.win)
+        elif ps:
+            self.anim_paths = list(ps)
+
+    def make_mannequin(self):
+        if not getattr(self, "path", None) or self.view.model is None or not anim.animatable(self.view.model):
+            return messagebox.showinfo("Criar mannequin", "Abra uma skin com esqueleto (actors/<número>.igb).", parent=self.win)
+        from .mannequin_ui import MannequinMaker
+        try:
+            MannequinMaker(self.host, skin_path=self.path)
+        except Exception as e:  # noqa: BLE001
+            messagebox.showerror("Criar mannequin", str(e), parent=self.win)
+
+    def transform(self):
+        if not getattr(self, "path", None) or self.view.model is None:
+            return messagebox.showinfo("Tamanho e posição", "Abra um .igb com modelo 3D primeiro.", parent=self.win)
+        TransformDialog(self)
 
     def save_without(self, parts):
         p = filedialog.asksaveasfilename(parent=self.win, title="Salvar cópia sem as partes", defaultextension=".igb",
@@ -615,6 +679,7 @@ class IgbViewer:
 
     def open(self, path: str):
         self.path = path
+        self.anim_paths = []
         self.path_lbl.configure(text=path)
         self.win.title(f"Visualizador de IGB - {os.path.basename(path)}")
         data = core.read(path)
@@ -653,6 +718,140 @@ class IgbViewer:
             _lbl(self.imgs.inner, "Nenhuma imagem embutida.", "dim", bg=th.BG).pack(anchor="w", padx=8, pady=8)
         self.path_lbl.configure(text=path + extra)
         self.nb.select(0 if model is not None else 1)
+
+
+class TransformDialog:
+    """Tamanho, giro e posição de um .igb aberto no visualizador (skin: só o tamanho, o esqueleto acompanha)."""
+
+    def __init__(self, viewer: IgbViewer):
+        from . import mannequin as MQ
+        self.MQ = MQ
+        self.v = viewer
+        self.path = viewer.path
+        self.data = core.read(self.path)
+        r = igb.Reader(self.data)
+        has_skel = anim.animatable(viewer.view.model) and bool(r.of_type("igSkeleton"))
+        # mannequin com esqueleto (cópia da skin parada): pode girar e mover como qualquer malha parada
+        self.static = tk.BooleanVar(value="ui/models/mannequin" in self.path.replace("\\", "/").lower())
+        self.has_skel = has_skel
+        self.skin = has_skel and not self.static.get()
+        self.win = win = tk.Toplevel(viewer.win)
+        win.title("Tamanho e posição - " + os.path.basename(self.path))
+        win.configure(bg=th.BG)
+        win.transient(viewer.win)
+        _lbl(win, "TAMANHO E POSIÇÃO", "accent", th.UI_SB, bg=th.BG).pack(fill="x", padx=12, pady=(10, 2))
+        note = ("Skin: só o tamanho (o esqueleto acompanha). As animações põem o quadril na altura original, então "
+                "maior pode afundar os pés e menor pode flutuar; no jogo, o normal para o personagem é o scale_factor "
+                "do herostat. Teste com 'Animações de...' depois da prévia." if self.skin else
+                "Muda os vértices do arquivo: tamanho, giro em volta do eixo vertical e posição (unidades do jogo).")
+        self.note = _lbl(win, note, "dim", th.UI_S, bg=th.BG, wraplength=th.px(420))
+        self.note.pack(fill="x", padx=12)
+        if has_skel:
+            th.Check(win, text="É um mannequin (fica parado): liberar giro e posição, sem mexer no esqueleto",
+                     variable=self.static, command=self._mode).pack(anchor="w", padx=12, pady=(6, 0))
+        self._spins = {}
+        g = tk.Frame(win, bg=th.BG)
+        g.pack(fill="x", padx=12, pady=8)
+        self.vars = {}
+        rows = [("scale", "Tamanho (x)", "1.00", 0.05, 20, 0.05), ("yaw", "Girar (graus)", "0", -180, 180, 15),
+                ("x", "Mover X", "0", -500, 500, 1), ("y", "Mover Y", "0", -500, 500, 1), ("z", "Mover Z", "0", -500, 500, 1)]
+        for i, (k, label, val, lo, hi, step) in enumerate(rows):
+            _lbl(g, label, bg=th.BG).grid(row=i, column=0, sticky="w", pady=2)
+            v = tk.StringVar(value=val)
+            sb = ttk.Spinbox(g, from_=lo, to=hi, increment=step, width=8, textvariable=v, command=self.preview)
+            sb.grid(row=i, column=1, sticky="w", padx=8)
+            sb.bind("<Return>", lambda e: self.preview())
+            if self.skin and k != "scale":
+                sb.configure(state="disabled")
+            self.vars[k] = v
+            self._spins[k] = sb
+        self.info = _lbl(win, "", "dim", th.UI_S, bg=th.BG, wraplength=th.px(420))
+        self.info.pack(fill="x", padx=12)
+        if self.has_skel:
+            self._mode()
+        row = tk.Frame(win, bg=th.BG)
+        row.pack(fill="x", padx=12, pady=10)
+        th.Button(row, text="Prévia", command=self.preview).pack(side="left")
+        th.Button(row, text="Desfazer prévia", command=self.reset).pack(side="left", padx=6)
+        th.Button(row, text="Sobrescrever (com backup)", style="Accent.TButton", command=self.overwrite).pack(side="right")
+        th.Button(row, text="Salvar cópia...", command=self.save_copy).pack(side="right", padx=6)
+        self.out = None
+
+    def _mode(self):
+        self.skin = self.has_skel and not self.static.get()
+        for k, sb in self._spins.items():
+            if k != "scale":
+                sb.configure(state="disabled" if self.skin else "normal")
+        self.note.configure(text="Skin: só o tamanho (o esqueleto acompanha)." if self.skin else
+                            "Mannequin: tamanho, giro e posição vão para os vértices; o esqueleto fica como está "
+                            "(na pose de repouso ele não mexe em nada).")
+
+    def params(self):
+        def f(k, d):
+            try:
+                return float(self.vars[k].get().replace(",", "."))
+            except ValueError:
+                return d
+        return f("scale", 1.0), f("yaw", 0.0), (f("x", 0.0), f("y", 0.0), f("z", 0.0))
+
+    def build(self):
+        sc, yaw, off = self.params()
+        try:
+            self.out, info = self.MQ.transform_igb(self.data, sc, yaw, off, static=not self.skin)
+        except Exception as e:  # noqa: BLE001
+            self.out = None
+            self.info.configure(text=f"Não deu: {e}")
+            return None
+        m = igb.load_model(self.out)
+        allp = np.concatenate([x.pos for x in m.meshes])
+        lo, hi = allp.min(0), allp.max(0)
+        self.info.configure(text=f"{info['vertices']} vértices · altura {hi[2] - lo[2]:.1f} · chão {lo[2]:.1f}"
+                                 + ("  ·  esqueleto ajustado" if info["skeleton"] else ""))
+        return m
+
+    def preview(self):
+        m = self.build()
+        if m is None:
+            return
+        vw = self.v.view
+        vw.set_model(m)
+        if self.skin and self.v.anim_paths:
+            vw.set_animations(self.out, self.v.anim_paths)
+        self.v.path_lbl.configure(text=self.path + "   ·   PRÉVIA (ainda não gravado)")
+
+    def reset(self):
+        self.v.open(self.path)
+
+    def _write(self, p):
+        if self.v.host.proj.owns(p):
+            core.write_file(self.v.host.proj, p, self.out)
+        else:
+            if os.path.isfile(p) and not os.path.isfile(p + ".bak"):
+                import shutil
+                shutil.copy2(p, p + ".bak")
+            with open(p, "wb") as fh:
+                fh.write(self.out)
+
+    def overwrite(self):
+        if self.build() is None:
+            return
+        if not messagebox.askyesno("Tamanho e posição", f"Gravar por cima de\n{self.path}?\n\nO original vai para os backups "
+                                   "(ou fica ao lado como .bak, fora da pasta do jogo).", parent=self.win):
+            return
+        self._write(self.path)
+        _after_change(self.v.host)
+        self.v.open(self.path)
+        self.win.destroy()
+
+    def save_copy(self):
+        if self.build() is None:
+            return
+        p = filedialog.asksaveasfilename(parent=self.win, title="Salvar cópia", defaultextension=".igb",
+                                         initialfile=os.path.basename(self.path), filetypes=[("IGB", "*.igb")])
+        if p:
+            self._write(p)
+            self.v.open(p)
+            self.win.destroy()
 
 
 # ============================================================== skins e HUDs
@@ -695,10 +894,11 @@ class CharacterWindow:
         th.tree_tooltips(self.tv)
         fl = th.Flow(left)
         fl.pack(fill="x", padx=8, pady=8)
-        for t, cmd in (("Renomear...", self.rename), ("Trocar skin...", self.replace_skin), ("Trocar HUD...", self.replace_hud),
+        for t, cmd in (("Renomear...", self.rename), ("Trocar número da skin...", self.renumber), ("Trocar nome interno...", self.rename_internal),("Trocar skin...", self.replace_skin), ("Trocar HUD...", self.replace_hud),
                        ("Adicionar traje...", self.add), ("Importar de pacote de skins...", self.from_pack),
                        ("Guardar no guarda-roupa", self.remove),
                        ("Guarda-roupa...", self.restore), ("Ver mannequin", self.mannequin),
+                       ("Criar mannequin (pose)...", self.make_mannequin),
                        ("Trocar tela de loading...", self.replace_loading),
                        ("Editar HUD no Editor de Imagem...", self.edit_hud), ("Editar loading no Editor de Imagem...", self.edit_loading),
                        ("Ícones dos poderes...", self.icons),
@@ -909,6 +1109,79 @@ class CharacterWindow:
             return
         if _guard(self.win, "Renomear traje", core.rename_costume, self.book, self.name, c[0], new):
             self._done(f"Traje {c[0]} renomeado para '{new.strip()}' (herostat salvo com backup)", c[0])
+
+    def rename_internal(self):
+        """Troca o nome interno do personagem (herostat 'name', pacotes, .chrb e spawners)."""
+        if self.stats() is None or _dirty_herostat(self.host, self.win, getattr(self, 'book', None)):
+            return
+        new = simpledialog.askstring(
+            "Trocar nome interno",
+            f"Nome interno atual: {self.name}\n\nNovo nome interno (letras, números e _, sem espaço).\n"
+            "Muda o herostat, os pacotes <nome>_<skin>.pkgb e as referências nos mapas.\n"
+            "Powerstyle, talentos, entidades, ícones e animações ficam como estão.",
+            initialvalue=self.name, parent=self.win)
+        if not new or new.strip() == self.name:
+            return
+        res = _guard(self.win, "Trocar nome interno", core.rename_internal, self.book, self.name, new.strip())
+        if res:
+            messagebox.showinfo("Trocar nome interno", "\n".join(res), parent=self.win)
+            _after_change(self.host)
+            try:
+                self.fill_chars(new.strip())
+            except Exception:  # noqa: BLE001
+                self.load(new.strip())
+
+    def renumber(self):
+        """Troca o número das skins (ex.: 25501 -> 25551) renomeando skin, HUD, loading, pacotes e herostat."""
+        s = self.stats()
+        if s is None or _dirty_herostat(self.host, self.win, getattr(self, 'book', None)):
+            return
+        cs = core.costumes(s)
+        if not cs:
+            return
+        d = tk.Toplevel(self.win)
+        d.title("Trocar número da skin")
+        d.configure(bg=th.PANEL)
+        d.transient(self.win)
+        _lbl(d, "Digite o número novo de cada traje. Skin (.igb e nome interno), HUD, tela de loading,\n"
+                "pacotes, referências em mapas e o herostat são atualizados juntos (com backup).",
+             "dim", th.UI_S).grid(row=0, column=0, columnspan=4, sticky="w", padx=10, pady=(10, 6))
+        pre = tk.StringVar(value=cs[0][1][:-2])
+        _lbl(d, "Número do personagem (prefixo):", "", th.UI_S).grid(row=1, column=0, columnspan=2, sticky="w", padx=10)
+        pe = ttk.Entry(d, textvariable=pre, width=10)
+        pe.grid(row=1, column=2, sticky="w", pady=4)
+        vars_ = {}
+        for r, (i, sid, nm) in enumerate(cs, start=2):
+            _lbl(d, f"Traje {i}", "", th.UI_S).grid(row=r, column=0, sticky="w", padx=10)
+            _lbl(d, nm or ("Original" if i == 1 else f"Alternativo {i}"), "dim", th.UI_S).grid(row=r, column=1, sticky="w", padx=6)
+            _lbl(d, f"{sid}  →", "", th.UI_S).grid(row=r, column=2, sticky="e", padx=6)
+            v = tk.StringVar(value=sid)
+            ttk.Entry(d, textvariable=v, width=10).grid(row=r, column=3, sticky="w", padx=(0, 10), pady=2)
+            vars_[i] = v
+
+        def apply_prefix(*_):
+            p = pre.get().strip()
+            if p.isdigit():
+                for i, v in vars_.items():
+                    cur = v.get().strip()
+                    v.set(p + (cur[-2:] if len(cur) >= 2 else ""))
+        pe.bind("<Return>", apply_prefix)
+        pe.bind("<FocusOut>", apply_prefix)
+
+        def ok():
+            mapping = {i: v.get().strip() for i, v in vars_.items()}
+            plan = _guard(d, "Trocar número da skin", core.renumber_plan, self.proj, self.name, s, mapping)
+            if not plan or not messagebox.askyesno("Trocar número da skin", "Confirmar?\n\n" + "\n".join(plan), parent=d):
+                return
+            res = _guard(d, "Trocar número da skin", core.renumber_costumes, self.book, self.name, mapping)
+            if res:
+                d.destroy()
+                messagebox.showinfo("Trocar número da skin", "\n".join(res), parent=self.win)
+                self._done("Números das skins trocados (com backup)")
+        fl = th.Flow(d)
+        fl.grid(row=len(cs) + 2, column=0, columnspan=4, sticky="e", padx=10, pady=10)
+        fl.add(th.Button(fl, text="Trocar", command=ok))
+        fl.add(th.Button(fl, text="Cancelar", command=d.destroy))
 
     def replace_skin(self):
         c = self._need()
@@ -1126,6 +1399,15 @@ class CharacterWindow:
         s = self.stats()
         if s is not None:
             IconsDialog(self.host, self.name, self.book)
+
+    def make_mannequin(self):
+        if self.stats() is None:
+            return
+        from .mannequin_ui import MannequinMaker
+        try:
+            MannequinMaker(self.host, self.book, self.name)
+        except core.GalleryError as e:
+            messagebox.showinfo("Criar mannequin", str(e), parent=self.win)
 
     def mannequin(self):
         s = self.stats()

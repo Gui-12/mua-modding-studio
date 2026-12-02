@@ -482,6 +482,9 @@ class CompileDialog(tk.Toplevel):
         hr.pack(fill="x")
         tk.Label(hr, text="LEIAME (escreva o que quiser)", font=th.UI_SB, bg=PANEL, fg=DIM).pack(side="left")
         th.Button(hr, text="Texto padrão", command=self.default_readme).pack(side="right")
+        ip = th.Button(hr, text="Inserir poderes", command=self.insert_powers)
+        ip.pack(side="right", padx=(0, 6))
+        th.tooltip(ip, "Põe no cursor a lista dos poderes (nome, tipo, nível e descrição) gerada dos talentos")
         nr = tk.Frame(right, bg=PANEL)
         nr.pack(fill="x", pady=(6, 0))
         self.readme_on = tk.BooleanVar(value=self.rec.get("readme_on", True))
@@ -615,6 +618,14 @@ class CompileDialog(tk.Toplevel):
         else:
             self.off_dirs = {self._dir(f).lower() for f in self.files} | {self.ROOT.lower()}
         self.refresh()
+
+    def insert_powers(self):
+        txt = ops.powers_readme(self.char)
+        if not txt:
+            return messagebox.showinfo("Compilar personagem", "Este personagem não tem poderes no arquivo de talentos.", parent=self)
+        self.readme.insert("insert", (chr(10) if self.readme.get("insert linestart", "insert") else "") + txt)
+        self.readme.see("insert")
+        self.readme.focus_set()
 
     def default_readme(self):
         self.readme.delete("1.0", "end")

@@ -526,6 +526,253 @@ def add_costume(proj, name: str, from_index: int, new_name: str, skin_data: byte
     return idx, target
 
 
+# ------------------------------------------------------- trocar número das skins
+_REF_DIRS = ("packages", "maps")
+_REF_EXTS = (".pkgb", ".chrb")
+
+
+def _sub_refs(root: Node, pats) -> int:
+    """Troca referências (hud_head_X, actors/X, nome_X) nos valores de atributo. Devolve quantas trocou."""
+    n = 0
+    for node in root.walk():
+        for a in node.attrs:
+            v = a[1]
+            for rx, rep in pats:
+                v = rx.sub(rep, v)
+            if v != a[1]:
+                a[1] = v
+                n += 1
+    return n
+
+
+def renumber_plan(proj, name: str, stats: Node, mapping: dict[int, str]) -> list[str]:
+    """Checa a troca {índice do traje: número novo} e devolve o que vai acontecer (texto)."""
+    cs = costumes(stats)
+    olds = {i: sid for i, sid, _ in cs}
+    new = {i: (mapping.get(i) or olds[i]).strip() for i in olds}
+    for i, v in new.items():
+        need(re.match(r"^[0-9]{3,7}$", v), f"Traje {i}: número inválido '{v}' (3 a 7 dígitos).")
+    need(len(set(new.values())) == len(new), "Dois trajes ficariam com o mesmo número.")
+    prefixes = {v[:-2] for v in new.values()}
+    need(len(prefixes) == 1, "Todos os trajes precisam começar igual (só os 2 últimos dígitos mudam entre trajes). "
+                             "Para mudar o número do personagem, troque todos.")
+    changed = {i: (olds[i], new[i]) for i in olds if olds[i] != new[i]}
+    need(changed, "Nenhum número mudou.")
+    others = used_skins(proj, except_name=name)
+    mine_old = set(olds.values())
+    for i, (o, n) in changed.items():
+        if n in others:
+            raise GalleryError(f"O número {n} já é usado por: {', '.join(others[n])}.")
+        if n in mine_old:
+            continue  # troca entre trajes do mesmo personagem
+        need(not os.path.isfile(skin_path(proj, n)), f"Já existe actors/{n}.igb no disco.")
+        need(not package_paths(proj, name, n), f"Já existe pacote {name}_{n}.pkgb no disco.")
+    out = [f"Traje {i}: {o} → {n}" for i, (o, n) in sorted(changed.items())]
+    if cs[0][1][:-2] != prefixes.pop():
+        out.append("Atenção: o prefixo mudou. Animações e mannequin NÃO são renomeados "
+                   f"(o arquivo continua {cs[0][1][:-2]}01.igb, mas o jogo vai procurar {sorted(new.values())[0][:-2]}01.igb).")
+    return out
+
+
+def renumber_costumes(proj, name: str, mapping: dict[int, str]) -> list[str]:
+    """Troca o número das skins de um personagem e tudo que depende dele: actors/<n>.igb (nome interno incluído),
+    hud/hud_head_<n>.igb, textures/loading/<n>, pacotes <nome>_<n>[_nc|_c].pkgb,
+    referências em outros pacotes/mapas (packages/, maps/) e o herostat. Tudo com backup."""
+    book = as_book(proj)
+    proj = book.proj
+    need(book.writable, book.why_readonly())
+    root = book.root()
+    s = hero(root, name)
+    need(s is not None, f"{name} não está no {book.label}.")
+    renumber_plan(proj, name, s, mapping)
+    cs = costumes(s)
+    changed = [(i, sid, mapping[i].strip()) for i, sid, _ in cs if mapping.get(i) and mapping[i].strip() != sid]
+    writes: dict = {}   # caminho novo -> bytes ou Node
+    removes: list[str] = []
+    log = []
+    for i, o, n in changed:
+        sp = skin_path(proj, o)
+        d = read(sp)
+        if d is not None:
+            try:
+                writes[skin_path(proj, n)] = igb.rename_skin(d, n)
+            except igb.IgbError:
+                writes[skin_path(proj, n)] = d
+                log.append(f"Aviso: actors/{o}.igb sem nome interno reconhecível (só o arquivo foi renomeado).")
+            removes.append(sp)
+        else:
+            log.append(f"Aviso: actors/{o}.igb não existe.")
+        hp = gpath(proj, f"hud/hud_head_{o}.igb")
+        d = read(hp)
+        if d is not None:
+            try:
+                d = igb.rename_hud(d, n)
+            except igb.IgbError:
+                pass
+            writes[gpath(proj, f"hud/hud_head_{n}.igb")] = d
+            removes.append(hp)
+        lp = loading_path(proj, o)
+        if lp:
+            writes[gpath(proj, f"textures/loading/{n}{os.path.splitext(lp)[1]}")] = read(lp)
+            removes.append(lp)
+        for suf in ("", "_nc", "_c"):
+            p = package_file(proj, name, o, suf)
+            if not p:
+                continue
+            base = os.path.basename(p)
+            at = base.lower().rfind(f"_{o}{suf}.pkgb")
+            writes[os.path.join(os.path.dirname(p), base[:at] + f"_{n}{suf}.pkgb")] = proj.load(p).clone()
+            removes += [p, p + ".txt"]
+    # o conjunto de animações e o mannequin ficam como estão (só skin, HUD, loading e pacotes mudam)
+    # referências (marcadores temporários evitam que A→B e B→A se atropelem)
+    pats1, pats2 = [], []
+    for k, (i, o, n) in enumerate(changed):
+        tok = f"\x01{k}\x01"
+        pats1 += [(re.compile(rf"(?i)(hud_head_){o}(?![0-9])"), rf"\g<1>{tok}"),
+                  (re.compile(rf"(?i)((?:^|[/\\])actors[/\\]){o}(?![0-9])"), rf"\g<1>{tok}"),
+                  (re.compile(rf"(?i)^{o}(\.igb)?$"), rf"{tok}\g<1>"),
+                  (re.compile(rf"(?i)(\b{re.escape(name)}_){o}(?![0-9])"), rf"\g<1>{tok}")]
+        pats2.append((re.compile(re.escape(tok)), n))
+    pats = pats1 + pats2
+    olds_b = [o.encode() for _, o, _ in changed]
+    for p, v in list(writes.items()):
+        if isinstance(v, Node) and not p.lower().endswith("_c.pkgb"):
+            _sub_refs(v, pats)
+    refs = 0
+    seen = {os.path.normcase(r) for r in removes}
+    for top in _REF_DIRS:
+        for dp, _, fs in os.walk(gpath(proj, top)):
+            for f in fs:
+                if not f.lower().endswith(_REF_EXTS):
+                    continue
+                p = os.path.join(dp, f)
+                if os.path.normcase(p) in seen:
+                    continue
+                try:
+                    raw = read(p)
+                    if not any(b in raw for b in olds_b):
+                        continue
+                    r = proj.load(p).clone()
+                except Exception:
+                    continue
+                if _sub_refs(r, pats):
+                    writes[p] = r
+                    refs += 1
+    if refs:
+        log.append(f"{refs} pacote(s)/lista(s) de mapa fora do personagem com referência atualizada.")
+    # herostat
+    for i, o, n in changed:
+        if i == 1:
+            s.set("skin", n)
+        else:
+            cur = s.get(f"skin_{i:02d}", "")
+            s.set(f"skin_{i:02d}", n if len(cur) > 2 else n[-2:])
+    # grava: primeiro remove os antigos (com backup), depois escreve os novos
+    for p in removes:
+        if os.path.isfile(p):
+            proj.backup(p)
+            os.remove(p)
+            proj._cache.pop(p, None)
+    for p, v in writes.items():
+        if isinstance(v, Node):
+            proj.save(p, v)
+        else:
+            write_file(proj, p, v)
+    book.save(root)
+    return [f"Traje {i}: {o} → {n}" for i, o, n in changed] + log
+
+
+# ------------------------------------------------------- trocar nome interno
+_MAP_EXTS = (".pkgb", ".chrb", ".engb", ".xmlb")
+
+
+def rename_internal(proj, name: str, new: str) -> list[str]:
+    """Troca o nome interno (stats 'name') e o que o jogo procura por ele: os pacotes
+    packages/generated/characters/<nome>_<skin>[_nc|_c].pkgb, referências <nome>_<skin> em outros pacotes,
+    listas de personagens dos mapas (.chrb) e spawners (character = <nome>). Powerstyle, talentos, entidades,
+    ícones e animações continuam com os nomes de arquivo atuais (os pacotes apontam para eles). Com backup."""
+    book = as_book(proj)
+    proj = book.proj
+    need(book.writable, book.why_readonly())
+    new = (new or "").strip()
+    need(re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{1,31}", new),
+         "Nome interno: letras, números e _ (2 a 32, começando por letra; sem espaços).")
+    need(new.lower() != name.lower() or new != name, "O nome não mudou.")
+    root = book.root()
+    s = hero(root, name)
+    need(s is not None, f"{name} não está no {book.label}.")
+    if new.lower() != name.lower():
+        pools = [root]
+        try:
+            pools.append(herostat(proj))
+        except GalleryError:
+            pass
+        for r in pools:
+            need(not any(h.get("name", "").lower() == new.lower() for h in r.children if h.name == "stats"),
+                 f"Já existe um personagem chamado '{new}'.")
+        try:
+            need(not any(c.name.lower() == new.lower() for c in proj.npcs()), f"Já existe um NPC chamado '{new}'.")
+        except GalleryError:
+            raise
+        except Exception:
+            pass
+    writes: dict = {}
+    removes: list[str] = []
+    for _, sid, _ in costumes(s):
+        for suf in ("", "_nc", "_c"):
+            p = package_file(proj, name, sid, suf)
+            if p:
+                np_ = os.path.join(os.path.dirname(p), f"{new.lower()}_{sid}{suf}.pkgb")
+                writes[np_] = proj.load(p).clone()
+                if os.path.normcase(np_) != os.path.normcase(p):
+                    removes += [p, p + ".txt"]
+    log = [f"{len(writes)} pacote(s) do personagem renomeado(s)."]
+    pkg_rx = re.compile(rf"(?i)(^|[/\\]){re.escape(name)}(_[0-9]{{3,7}}(?:_nc|_c)?(?:\.pkgb)?)$")
+    nb = name.lower().encode()
+    seen = {os.path.normcase(r) for r in removes}
+    refs = 0
+    for top in ("packages", "maps"):
+        for dp, _, fs in os.walk(gpath(proj, top)):
+            for f in fs:
+                if not f.lower().endswith(_MAP_EXTS):
+                    continue
+                p = os.path.join(dp, f)
+                if os.path.normcase(p) in seen:
+                    continue
+                try:
+                    raw = read(p)
+                    if nb not in raw.lower():
+                        continue
+                    r = proj.load(p).clone()
+                except Exception:
+                    continue
+                n = 0
+                for node in r.walk():
+                    for a in node.attrs:
+                        k = a[0].lower()
+                        if k == "filename" and pkg_rx.search(a[1].replace("\\", "/")):
+                            a[1] = pkg_rx.sub(lambda m: m.group(1) + new.lower() + m.group(2), a[1])
+                            n += 1
+                        elif ((k == "name" and node.name == "character") or k == "character") and a[1].lower() == name.lower():
+                            a[1] = new
+                            n += 1
+                if n:
+                    writes[p] = r
+                    refs += 1
+    if refs:
+        log.append(f"{refs} arquivo(s) de mapa/pacote com referência atualizada (.chrb, spawners, pacotes).")
+    s.set("name", new)
+    for p in removes:
+        if os.path.isfile(p):
+            proj.backup(p)
+            os.remove(p)
+            proj._cache.pop(p, None)
+    for p, v in writes.items():
+        proj.save(p, v)
+    book.save(root)
+    return [f"Nome interno: {name} → {new}"] + log
+
+
 # ------------------------------------------------- telas de loading e ícones
 def loading_image(path: str):
     """Tela de loading (.igb, .png ou .jpg) como RGBA na orientação de exibição."""
@@ -1567,4 +1814,66 @@ def models_of(proj, stats) -> list[dict]:
     for r in features(proj, stats):
         if r["rel"].lower().endswith(".igb") and r["cat"] in ("Modelos",):
             out.append(r)
+    return out
+
+
+# ============================================================ boltons (armas/acessórios) do personagem
+def boltons(book, name: str) -> list[dict]:
+    """Acessórios que o personagem prende em ossos: os fixos do herostat (bloco bolton) e os dos golpes/eventos do
+    powerstyle (inherit = bolton, bolt = osso, model = models/...). [{model, path, bone, where}] sem repetir."""
+    from . import moves
+    book = as_book(book)
+    proj = book.proj
+    out, seen = [], set()
+
+    def add(model, bone, where):
+        model = (model or "").strip().replace("\\", "/")
+        if model.lower().endswith(".igb"):
+            model = model[:-4]
+        bone = (bone or "").strip()
+        if not model or not bone:
+            return
+        key = (model.lower(), bone.lower())
+        p = proj.resolve(model, (".igb",))
+        if key in seen:
+            for x in out:
+                if (x["model"].lower(), x["bone"].lower()) == key and where not in x["where"]:
+                    x["where"].append(where)
+            return
+        seen.add(key)
+        out.append({"model": model, "path": p, "bone": bone, "where": [where]})
+    stats = hero(book.root(), name)
+    if stats is not None:
+        for b in stats.walk():
+            if b.name.lower() == "bolton" and b.get("model"):
+                add(b.get("model"), b.get("bolt") or b.get("bone"), "herostat (fixo)")
+    ch = book.character(name)
+    if ch is not None and getattr(ch, "powerstyle_path", None):
+        try:
+            lib = moves.MoveLib.load(proj, ch, {})
+        except Exception:  # noqa: BLE001
+            lib = None
+        if lib is not None:
+            nodes = list(lib.ps.walk()) if hasattr(lib, "ps") else []
+            if not nodes:
+                try:
+                    nodes = list(proj.load(ch.powerstyle_path).walk())
+                except Exception:  # noqa: BLE001
+                    nodes = []
+            owner = {}
+            for n in nodes:
+                for c in n.children:
+                    owner[id(c)] = n
+            for n in nodes:
+                if n.name not in ("event", "trigger"):
+                    continue
+                a = lib.resolve(n)
+                if a.get("removebolton", "").lower() == "true" or not a.get("model"):
+                    continue
+                if not (a.get("bolt") and ("bolton" in (n.get("inherit") or "").lower() or a.get("boltslot") or n.name == "event")):
+                    continue
+                par = owner.get(id(n))
+                where = (f"golpe {par.get('name')}" if par is not None and par.name.lower() == "fightmove"
+                         else f"evento {n.get('name') or '?'}")
+                add(a.get("model"), a.get("bolt"), where)
     return out

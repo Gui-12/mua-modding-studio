@@ -124,6 +124,8 @@ class Reader:
         if flags & 0x10000000:
             p = self.end(p)
         entry_end = self.rng(p, self.word(0))
+        self.dir_start, self.dir_end = p, entry_end   # para quem grava (igbwrite)
+        self.index_start = self.index_end = entry_end
         lengths = []
         while p < entry_end:
             t, n = self.word(p), self.word(p + 4)
@@ -138,10 +140,12 @@ class Reader:
         if self.version >= 6:
             num = self.word(p + 4)
             p = self.end(p)
+            self.index_end = p
             need(0 <= num <= 100000 and 8 + num * 2 <= p - ids, "Índice de referências inválido.")
             if flags & 0x80000000:
                 p = self.rng(p, 4)
         self.objects_start = p
+        self.entry_of: list[int] = []  # registro -> entrada do diretório
         obj = p
         obj_end = self.rng(p, self.word(16))
         self.objects_end = obj_end
@@ -150,6 +154,7 @@ class Reader:
         for i in range(num):
             j = struct.unpack_from("<H", b, ids + 8 + i * 2)[0] if self.version >= 6 else i
             need(j < len(lengths), "Referência de diretório inválida.")
+            self.entry_of.append(j)
             n = lengths[j]
             if n >= 0:
                 r = _Record(i, mem, self.rng(mem, n))
@@ -411,12 +416,14 @@ def decode_pixels(data: bytes, w: int, h: int, fmt: int, order: int = 0, palette
 
 # ==================================================================== modelo 3D
 class Mesh:
-    __slots__ = ("pos", "uv", "tris", "tex", "color", "part", "src", "weights", "bidx", "palette")
+    __slots__ = ("pos", "uv", "tris", "tex", "color", "part", "src", "weights", "bidx", "palette", "loc", "bone")
 
     def __init__(self, pos, uv, tris, tex, color, part=""):
         self.pos, self.uv, self.tris, self.tex, self.color, self.part = pos, uv, tris, tex, color, part
         self.src = None  # (id da lista de atributos, id do igGeometryAttr): onde a malha está pendurada
         self.weights = self.bidx = self.palette = None  # pesos de osso, índices locais e paleta (para animar)
+        self.loc = None   # onde estão gravadas: {"pos": (byte, passo), "nrm": (byte, passo) ou None} (para gravar pose)
+        self.bone = None  # nome do osso quando a malha é rígida, presa a um igModelViewMatrixBoneSelect
 
 
 class Model:
@@ -445,6 +452,8 @@ class _ModelReader(Reader):
         m = Model()
         m.version = self.real_version
         self.added, self.surfaces, self.walks = set(), {}, 0
+        self._bones: list[str] = []
+        self._loc = None
         self.warns: list[str] = []
         roots = []
         for r in self.records:
@@ -510,6 +519,9 @@ class _ModelReader(Reader):
         need(depth <= 128 and self.walks <= 100000, "Cena complexa demais.")
         need(node.id not in anc, "Cena cíclica.")
         anc.add(node.id)
+        boned = self.is_(node, "igModelViewMatrixBoneSelect")
+        if boned:
+            self._bones.append(nm)
         if self.is_(node, "igAttrSet"):
             if "_outline" in nm.lower():
                 anc.discard(node.id)
@@ -543,6 +555,7 @@ class _ModelReader(Reader):
                     if mesh.weights is not None and palette is not None:
                         mesh.palette = palette
                     mesh.src = (holder.get(a.id), a.id)
+                    mesh.bone = self._bones[-1] if self._bones else None
                     if texture is not None:
                         try:
                             mesh.tex = self.texture(texture)
@@ -556,6 +569,8 @@ class _ModelReader(Reader):
                     need(m.vertices <= 400000 and m.triangles <= 400000, "Modelo grande demais para a pré-visualização.")
         for c in list(self.children(node)):
             self.walk(c, texture, color, m, anc, depth + 1, part, palette)
+        if boned:
+            self._bones.pop()
         anc.discard(node.id)
 
     def geometry(self, attr) -> Mesh:
@@ -619,6 +634,7 @@ class _ModelReader(Reader):
         mesh = Mesh(pos, uv, tris.astype(np.int32), None, (200, 200, 200, 255))
         mesh.weights, mesh.bidx = getattr(self, "_skin", (None, None))
         self._skin = (None, None)
+        mesh.loc, self._loc = self._loc, None
         return mesh
 
     def _floats(self, raw, n, stride, start, comps):
@@ -645,7 +661,15 @@ class _ModelReader(Reader):
         self._skin = (None, None)
         fmt0 = self.opt(va, 6 + s, 0)
         if external:
-            pos = self._floats(self.mem(self.word(raw.start)), n, 12, 0, 3)
+            pr = self.mem(self.word(raw.start))
+            pos = self._floats(pr, n, 12, 0, 3)
+            nr = self.word(raw.start + 4)
+            nloc = None
+            if nr != -1:
+                nm_ = self.mem(nr)
+                if nm_.end - nm_.start >= n * 12:
+                    nloc = (nm_.start, 12)
+            self._loc = {"pos": (pr.start, 12), "nrm": nloc}
             u = self.word(raw.start + 11 * 4)
             if u != -1:
                 uv = self._floats(self.mem(u), n, 8, 0, 2)
@@ -668,6 +692,7 @@ class _ModelReader(Reader):
             off = 12 + (12 if fmt & 2 else 0) + (4 if fmt & 4 else 0) + weights * 4 + indices
             need(off + sets * 8 <= stride <= 512, "Passo de vértice não suportado.")
             pos = self._floats(raw, n, stride, 0, 3)
+            self._loc = {"pos": (raw.start, stride), "nrm": (raw.start + 12, stride) if fmt & 2 else None}
             if sets > 0:
                 uv = self._floats(raw, n, stride, off, 2)
             if weights and indices:
@@ -698,7 +723,16 @@ class _ModelReader(Reader):
         need(self.is_(lst, "igVec3fList"), "Formato de posição não suportado.")
         n = self.f(lst, 2 + s)
         need(0 < n <= 200000, "Quantidade de vértices inválida.")
-        pos = self._floats(self.mem(self.f(lst, 4 + s)), n, 12, 0, 3)
+        pm = self.mem(self.f(lst, 4 + s))
+        pos = self._floats(pm, n, 12, 0, 3)
+        nloc = None
+        for c in comps:
+            if self.is_(c, "igVertexData") and self.f(c, 4 + s) == 2:
+                nl = self.ref(self.f(c, 3 + s))
+                if self.is_(nl, "igVec3fList") and self.f(nl, 2 + s) == n:
+                    nloc = (self.mem(self.f(nl, 4 + s)).start, 12)
+                break
+        self._loc = {"pos": (pm.start, 12), "nrm": nloc}
         if uvr is not None:
             lst = self.ref(self.f(uvr, 3 + s))
             need(self.is_(lst, "igVec2fList") and self.f(lst, 2 + s) == n, "Formato de UV não suportado.")

@@ -18,6 +18,28 @@ EFFECT_KEYS = {"effect", "hiteffect", "loopfx", "deatheffect", "xdeatheffect", "
                "attackfx", "effect_cust1", "effect_cust2", "effect_cust3", "effect_cust4"}
 SOUND_KEYS = {"sound", "deathsound", "xdeathsound", "loopsound", "spawnsound"}
 MOVE_REF_KEYS = {"result", "fallback"}
+MODEL_KEYS = {"model", "modelname"}  # nos arquivos de efeito o model vem em 'modelname' (Model { modelname = ... })
+
+
+def effect_assets(root) -> list[tuple[str, str]]:
+    """[('model'|'texture', valor)] usados num arquivo de efeito. Ignora nós e chaves comentados com '--'."""
+    out = []
+
+    def visit(n):
+        if n.name.startswith("--"):
+            return
+        for k, v in n.attrs:
+            kl = k.lower()
+            if not v.strip() or kl.startswith("--"):
+                continue
+            if kl in MODEL_KEYS:
+                out.append(("model", v.strip()))
+            elif "texture" in kl:
+                out.append(("texture", v.strip()))
+        for c in n.children:
+            visit(c)
+    visit(root)
+    return out
 # destinos de chain que o proprio jogo resolve (aparecem em dezenas de powerstyles sem FightMove)
 BUILTIN_MOVES = {"null", "powers", "rollforward", "advance", "retreat", "strafeleft", "straferight",
                  "dodgeleft", "dodgeright", "sprint", "fastballland"}

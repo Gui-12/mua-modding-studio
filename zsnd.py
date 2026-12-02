@@ -33,6 +33,26 @@ def pjw_hash(name: str) -> int:
     return h
 
 
+RANDOM = "/***random***/"  # som com várias versões: o jogo sorteia entre <nome>/***random***/0, /1, /2...
+
+
+def pjw_continue(h: int, text: str) -> int:
+    """pjw_hash(prefixo + text) a partir de h = pjw_hash(prefixo) (para testar muitos nomes com o mesmo começo)."""
+    for c in text.upper().replace("\\", "/").encode("latin-1", "replace"):
+        h = ((h << 4) + c) & 0xFFFFFFFF
+        g = h & 0xF0000000
+        if g:
+            h ^= g >> 24
+        h &= ~g & 0xFFFFFFFF
+    return h
+
+
+def variant_hash(name: str, k: int, h: int | None = None) -> int:
+    """Código da versão k (0, 1, 2...) de um som com variações. A referência no powerstyle usa só <nome>.
+    h = pjw_hash(name) já calculado (opcional, economiza o recálculo)."""
+    return pjw_continue(pjw_hash(name) if h is None else h, f"{RANDOM}{k}")
+
+
 class Bank:
     def __init__(self, path: str):
         self.path = path

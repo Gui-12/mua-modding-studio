@@ -4,11 +4,13 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import textwrap
 
 import xmlb
 import zsnd
 import transfer
 from xmlb import Node
+from project import effect_assets as pj_effect_assets
 from project import (Project, Character, EFFECT_KEYS, SOUND_KEYS, MOVE_REF_KEYS, VAR_RE, norm, strip_ext)
 
 IMG_EXTS = (".igb", ".png", ".tga", ".dds")
@@ -150,10 +152,9 @@ def character_files(char: Character, with_assets: bool = True) -> tuple[list[str
         p = add_bin("effects/" + e)
         if p and with_assets:
             try:
-                for n in proj.load(p).walk():
-                    for k, v in n.attrs:
-                        if v.strip() and ("texture" in k.lower() or k.lower() == "model"):
-                            add_any(_asset_candidates(v))
+                for kind, v in pj_effect_assets(proj.load(p)):
+                    add_any(_asset_candidates(v, ("", "models/") if kind == "model" else ("", "textures/")),
+                            f"{v}  (usado no efeito {e})")
             except Exception:
                 pass
     for m in char.referenced({"model"}):
@@ -200,6 +201,9 @@ def default_readme(char: Character) -> str:
              "", f"skins: {', '.join(s for s, _ in char.skins)}",
              (f"powerstyle: {char.powerstyle}   som: {char.sounddir or '-'} (som de NPC costuma ficar no banco do mapa)"
               if char.is_npc else f"menulocation: {char.stats.get('menulocation', '-')}")]
+    pw = powers_readme(char)
+    if pw:
+        lines += ["", pw.rstrip()]
     return "\n".join(lines) + "\n"
 
 
@@ -746,7 +750,7 @@ def clone_apply(plan: ClonePlan, anim_tools=None) -> list[str]:
         for i in range(len(old.sounds)):  # o nome do .wav de cada som também é candidato a nome
             st = os.path.splitext(old.file_name(i))[0].lower()
             names |= {st, st.replace(" ", "_"), re.sub(r"[ _]?\(?\d+\)?$", "", st)}
-        # código antigo -> código novo. Um som com variações usa códigos seguidos: nome, nome+1, nome+2...
+        # código antigo -> código novo (som simples, versões <nome>/***random***/N e o esquema antigo nome, nome+1...)
         known: dict[int, int] = {}
         have = {x[0] for x in old.sounds}
         suffix = ob[-2:]
@@ -755,11 +759,19 @@ def clone_apply(plan: ClonePlan, anim_tools=None) -> list[str]:
             for n in names:
                 if not n:
                     continue
-                ho, hn = zsnd.pjw_hash(f"char/{old_folder}/{n}"), zsnd.pjw_hash(f"char/{new_folder}/{n}")
+                on, nn = f"char/{old_folder}/{n}", f"char/{new_folder}/{n}"
+                ho, hn = zsnd.pjw_hash(on), zsnd.pjw_hash(nn)
                 k = 0
                 while ho + k in have and k < 32:
                     known.setdefault(ho + k, hn + k)
                     k += 1
+                # falas com várias versões ficam em <nome>/***random***/0, /1, ... (o jogo sorteia uma)
+                for k in range(32):
+                    hv = zsnd.variant_hash(on, k, ho)
+                    if hv in have:
+                        known[hv] = zsnd.variant_hash(nn, k, hn)
+                    elif k >= 10:
+                        break
         new = zsnd.Bank.empty(d)
         cache: dict = {}
         hit, unnamed = 0, []
@@ -1919,3 +1931,56 @@ def set_power_text_plan(char: Character, talent_name: str, descname: str, descri
         plan.changes.append(transfer.FileChange(char.talents_path, tal, notes))
         plan.info.append(f"PODER {t.get('name')} ({char.display}): nome/descrição alterados")
     return plan
+
+
+# ------------------------------------------------- descrição automática dos poderes (LEIAME)
+_TOKENS = {  # como o jogo mostra (as descrições dos talentos são em inglês)
+    "MOVE": "the power button", "PT_TAP": "(tap)", "PT_HOLD": "(hold)", "PT_CHARGE": "(hold to charge)",
+    "PT_TOGGLE": "(toggle)", "LEFT_STICK": "the left stick", "BLOCK": "Block", "GUARD": "Guard", "ATTACK": "Attack",
+    "SMASH": "Smash", "DMG": "damage", "DMG_PHYSICAL": "Physical damage", "DMG_ENERGY": "Energy damage",
+    "DMG_FIRE": "Fire damage", "DMG_ELECTRICITY": "Electric damage", "DMG_COLD": "Cold damage",
+    "DMG_MENTAL": "Mental damage", "DMG_WIND": "Wind damage", "DMG_BLEED": "Bleed damage",
+    "DMG_RADIATION": "Radiation damage", "DMG_DIRECT": "Direct damage", "DMG_ELEMENTAL": "Elemental damage",
+    "DMG_CRUSH": "Crush damage", "EP": "Energy", "HP": "Health", "XP": "Experience", "DR": "Damage Reduction",
+    "KB": "Knockback",
+}
+_KIND_PT = {"power": "Poder", "boost": "Boost", "xtreme": "Xtreme"}
+
+
+def _clean_desc(text: str) -> str:
+    bs = chr(92)
+    t = (text or "").replace(bs + "n", " ")
+    t = re.sub(r"%[A-Za-z_][A-Za-z0-9_]*", "", t)  # variáveis do talento (%nome_p1_dmg); "25%" fica
+    t = re.sub(r"\$([A-Za-z_]+)", lambda m: _TOKENS.get(m.group(1).upper(), ""), t)
+    return re.sub(r"\s+", " ", t).replace(" .", ".").replace(" ,", ",").strip()
+
+
+def powers_readme(char: Character) -> str:
+    """Lista dos poderes na ordem de liberação: nome, tipo, nível e descrição (tokens do jogo em português)."""
+    if not char.talents_path:
+        return ""
+    try:
+        tal = {t.get("name", "").lower(): t for t in char.proj.load(char.talents_path).children if t.name == "talent"}
+        rows = power_talents(char)
+    except Exception:
+        return ""
+    lines = [f"PODERES ({len(rows)}):"]
+    for i, (tn, dn, kind, lv) in enumerate(rows, 1):
+        t = tal.get(tn.lower())
+        short = (t.get("descshort", "") if t is not None else "") or ""
+        tags = [_KIND_PT.get(kind, kind)] + ([short] if short and short.lower() != kind.lower() else []) + ([f"nível {lv}"] if lv and lv != "?" else [])
+        lines.append(f"{i:>2}. {dn or tn}  [{' · '.join(tags)}]")
+        d = _clean_desc(t.get("description", "") if t is not None else "")
+        if d:
+            lines += ["      " + l for l in textwrap.wrap(d, 86)]
+    passives = [t for t in tal.values() if not t.get("power") and t.get("descname") and t.get("description")]
+    if passives:
+        lines += ["", "TALENTOS PASSIVOS:"]
+        seen: dict[tuple, int] = {}
+        for t in passives:
+            k = (t.get("descname"), _clean_desc(t.get("description", "")))
+            seen[k] = seen.get(k, 0) + 1
+        for (name, d), n in seen.items():
+            lines.append(f" - {name}" + (f"  (x{n})" if n > 1 else ""))
+            lines += ["      " + l for l in textwrap.wrap(d, 86)]
+    return "\n".join(lines) + "\n"

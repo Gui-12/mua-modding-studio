@@ -1170,4 +1170,17 @@ EN.update({
     'Usar esta tela na zona': 'Use this screen in the zone',
     'Tirar a tela da zona': 'Remove screen from zone',
     'mostrar trajes sem tela': 'show costumes without a screen',
+    # módulo lugares
+    'Lugares (nomes e pontos de extração)...': 'Places (names and extraction points)...',
+    'Lugares': 'Places',
+    'Nome e imagem de cada zona e ponto de extração; renomeia em saídas, objetivos e falas.': 'Name and image of each zone and extraction point; renames in exits, objectives and dialogue.',
+    'Aplicar o nome novo': 'Apply new name',
+    'Nome do lugar:': 'Place name:',
+    'Abrir em Loadscreens': 'Open in Loadscreens',
+    'Abrir no Trocar NPC do mapa': 'Open in Swap map NPC',
+    'só com ponto de extração': 'only with extraction point',
+    'também no italiano (.itab)': 'also in Italian (.itab)',
+    'Inserir poderes': 'Insert powers',
+    'Põe no cursor a lista dos poderes (nome, tipo, nível e descrição) gerada dos talentos': 'Inserts at the cursor the list of powers (name, type, level and description) built from the talents',
+    'Este personagem não tem poderes no arquivo de talentos.': 'This character has no powers in the talents file.',
 })

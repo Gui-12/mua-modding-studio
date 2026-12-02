@@ -72,3 +72,21 @@ def preview_anim(host, set_path: str, anim_name: str, owner=None, other=None):
     """Toca a animação 'anim_name' do conjunto set_path no corpo do dono (ou do outro personagem)."""
     from .ui import preview_animation
     return preview_animation(host, set_path, anim_name, owner, other)
+
+
+def make_mannequin(host, target=None, book=None):
+    """Criar mannequin: congelar a skin num quadro de animação, virar e gravar (ui/models/mannequin/<número>01.igb).
+    target: Character de qualquer categoria ou nome interno (com book, ou o herostat do jogo selecionado)."""
+    from .mannequin_ui import MannequinMaker
+    from . import core
+    from tkinter import messagebox
+    if target is None:
+        target = host._galeria_char() if hasattr(host, "_galeria_char") else None
+    if target is None:
+        return messagebox.showinfo("Criar mannequin", "Selecione um personagem primeiro.", parent=host)
+    if not isinstance(target, str):
+        book, target = core.book_for(target), target.name
+    try:
+        return MannequinMaker(host, book or core.Book(host.proj, "herostat"), target)
+    except core.GalleryError as e:
+        return messagebox.showinfo("Criar mannequin", str(e), parent=host)

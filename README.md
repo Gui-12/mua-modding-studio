@@ -2,7 +2,7 @@
 
 ### The All-in-One Modding IDE for Marvel: Ultimate Alliance (2006)
 
-**Version 2.0** · **Versão 2.0**
+**Version 2.1** · **Versão 2.1**
 
 An integrated modding environment designed to simplify, accelerate, and centralize the creation of mods and boosters for **Marvel: Ultimate Alliance (2006)**.
 
@@ -23,6 +23,28 @@ The goal is to bring together all the essential tools needed for game modificati
 With MUA Modding Studio, you can transfer powers between characters, assign abilities to NPCs, copy fightmoves, edit character configurations, manage animations, and experiment with new gameplay possibilities.
 
 Instead of switching between multiple utilities and manually editing different game files, you can perform many of these tasks directly within one environment.
+
+## 🆕 What's New in Version 2.1
+
+### Characters, costumes and mannequins
+- **Change internal name**: renames the character's internal name (herostat `name`, packages, `.chrb` and spawners) in one step.
+- **Change skin number**: renumbers costumes and updates everything that uses the number — skin `.igb`, HUD, loading screen, mannequin and packages.
+- **Mannequin maker**: builds a posed menu mannequin for a character (Gallery / right-click → Visual → *Create mannequin*).
+- **Places** (`lugares/`, `Run Lugares.bat`): zone names shown at extraction points / saves, and the extraction-point image.
+
+### Compile character
+- Type your own **README** (LEIAME) in the compile window; it is remembered for next time.
+- **Automatic power descriptions** in the README (name, type, unlock level, description and passives), or *Insert powers* anywhere in your text.
+- **Compile only changed files** since the last compile (or compared with the destination folder).
+- **Choose which folders** to compile.
+- Models used **inside effect files** (`modelname`, e.g. Parallax's planets) are now included.
+
+### Powers
+- **Rename a power and edit its description and type** right in the character sheet inspector (F2 on the powers list).
+- Copying a power now also brings effects in `beameffect`, `hitenemyeffect`, `acteffect`, `paineffect`, `projectileeffect`, `attackfx`… and adds **bolton models** and **animated boltons** (`actorskin` / `anim_set`) to the destination packages.
+
+### Audio
+- Sound editor improvements (variants, foreign sounds in a bank).
 
 ## 🆕 What's New in Version 2.0
 
@@ -288,6 +310,28 @@ A proposta é reunir todas as ferramentas essenciais para modificação do jogo 
 Com o MUA Modding Studio, você pode transferir poderes entre personagens, atribuir habilidades a NPCs, copiar fightmoves, editar configurações de personagens, gerenciar animações e experimentar novas possibilidades de gameplay.
 
 Em vez de alternar entre diversos utilitários e editar manualmente diferentes arquivos do jogo, você pode realizar várias dessas tarefas diretamente em um único ambiente.
+
+## 🆕 Novidades da Versão 2.1
+
+### Personagens, trajes e mannequins
+- **Trocar nome interno**: renomeia o nome interno do personagem (herostat `name`, pacotes, `.chrb` e spawners) de uma vez.
+- **Trocar número da skin**: renumera os trajes e atualiza tudo que usa o número — `.igb` da skin, HUD, tela de loading, mannequin e pacotes.
+- **Criador de mannequin**: monta o mannequin posado do menu (Galeria / botão direito → Visual → *Criar mannequin*).
+- **Lugares** (`lugares/`, `Run Lugares.bat`): nome das zonas nos pontos de extração / save e a imagem do ponto de extração.
+
+### Compilar personagem
+- Escreva o seu **LEIAME** na janela de compilar; ele fica guardado para a próxima vez.
+- **Descrição automática dos poderes** no LEIAME (nome, tipo, nível, descrição e passivos), ou *Inserir poderes* em qualquer ponto do texto.
+- **Compilar só os arquivos alterados** desde a última compilação (ou comparando com a pasta de destino).
+- **Escolher quais pastas** compilar.
+- Models usados **dentro dos efeitos** (`modelname`, ex.: os planetas do Parallax) agora vão junto.
+
+### Poderes
+- **Renomear o poder e editar descrição e tipo** direto no inspetor da ficha (F2 na lista de poderes).
+- Copiar poder agora leva também os efeitos de `beameffect`, `hitenemyeffect`, `acteffect`, `paineffect`, `projectileeffect`, `attackfx`… e coloca os **models de bolton** e os **boltons animados** (`actorskin` / `anim_set`) nos pacotes do destino.
+
+### Áudio
+- Melhorias no editor de sons (variações, sons de outro banco).
 
 ## 🆕 Novidades da Versão 2.0
 

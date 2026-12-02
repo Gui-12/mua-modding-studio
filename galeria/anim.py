@@ -9,6 +9,7 @@ Só leitura; nada aqui grava arquivo.
 """
 from __future__ import annotations
 
+import re
 import struct
 
 import numpy as np
@@ -207,9 +208,59 @@ def load_animations(data: bytes) -> dict[str, Animation]:
 
 
 # ------------------------------------------------------------------ pose e skin
-def pose(skel: Skeleton, anim: Animation | None, t: float, use_trans: bool = True, lock_root: bool = False) -> np.ndarray:
+_MX = np.diag([-1.0, 1.0, 1.0, 1.0])  # espelho esquerda/direita (na pose de repouso o corpo olha para -Y: o lado é X)
+
+
+def mirror_map(skel: Skeleton) -> list[int]:
+    """Para cada osso, o do outro lado (Bip01 L Hand <-> Bip01 R Hand); os do meio apontam para si mesmos."""
+    import re
+    if getattr(skel, "_mirror", None) is not None:
+        return skel._mirror
+    idx = {nm.lower(): i for i, (nm, par, bm) in enumerate(skel.bones)}
+    swap = {"l": "r", "r": "l", "left": "right", "right": "left"}
+
+    def other(nm):
+        return re.sub(r"(?i)(?<![a-z0-9])(l|r|left|right)(?![a-z0-9])", lambda m: swap[m.group(1).lower()], nm)
+    skel._mirror = [idx.get(other(nm).lower(), i) for i, (nm, par, bm) in enumerate(skel.bones)]
+    return skel._mirror
+
+
+def body_axes(skel: Skeleton) -> tuple[np.ndarray, np.ndarray]:
+    """(lado esquerdo, frente) do corpo na pose de repouso, pelos pares de ossos L/R (cada skin pode estar virada
+    para um lado diferente). Vetores unitários no plano do chão."""
+    if getattr(skel, "_axes", None) is not None:
+        return skel._axes
+    mm = mirror_map(skel)
+    pos = {}
+    for i, (nm, par, bm) in enumerate(skel.bones):
+        if 0 <= bm < len(skel.inv):
+            pos[i] = np.linalg.inv(skel.inv[bm])[3, :3]
+    lat = np.zeros(3)
+    for i, (nm, par, bm) in enumerate(skel.bones):
+        j = mm[i]
+        if j != i and i in pos and j in pos and re.search(r"(?i)(?<![a-z0-9])(l|left)(?![a-z0-9])", nm):
+            lat += pos[i] - pos[j]
+    lat[2] = 0.0
+    if np.linalg.norm(lat) < 1e-6:
+        lat = np.array([1.0, 0.0, 0.0])
+    lat /= np.linalg.norm(lat)
+    fwd = np.cross(lat, [0.0, 0.0, 1.0])
+    skel._axes = (lat, fwd / max(np.linalg.norm(fwd), 1e-9))
+    return skel._axes
+
+
+def mirror_matrix(skel: Skeleton) -> np.ndarray:
+    lat = body_axes(skel)[0]
+    m = np.eye(4)
+    m[:3, :3] -= 2.0 * np.outer(lat, lat)   # reflexão pelo plano do meio do corpo
+    return m
+
+
+def pose(skel: Skeleton, anim: Animation | None, t: float, use_trans: bool = True, lock_root: bool = False,
+         mirror: bool = False) -> np.ndarray:
     """Matrizes de blend (uma por índice de blend do esqueleto) no tempo t.
-    lock_root: o osso raiz que anda (ex.: Bip01) fica parado no chão (x, y), só sobe e desce."""
+    lock_root: o osso raiz que anda (ex.: Bip01) fica parado no chão (x, y), só sobe e desce.
+    mirror: a animação espelhada (o que o lado direito faz, o esquerdo faz, e vice-versa)."""
     n = len(skel.bones)
     world = [None] * n
     animated = set()
@@ -233,6 +284,27 @@ def pose(skel: Skeleton, anim: Animation | None, t: float, use_trans: bool = Tru
     for i, (nm, par, bm) in enumerate(skel.bones):
         if 0 <= bm < len(skel.inv):
             mats[bm] = skel.inv[bm] @ world[i]
+    if mirror and anim is not None:
+        mm = mirror_map(skel)
+        MX = mirror_matrix(skel)
+        skin = [None] * n  # deformação de cada osso (bind -> pose): a do osso do outro lado, refletida
+        bind = [None] * n
+        for i, (nm, par, bm) in enumerate(skel.bones):
+            bind[i] = np.linalg.inv(skel.inv[bm]) if 0 <= bm < len(skel.inv) else None
+        for i in range(n):
+            j = mm[i]
+            if bind[j] is not None:
+                skin[i] = MX @ (np.linalg.inv(bind[j]) @ world[j]) @ MX
+        mats = np.tile(np.eye(4), (max(len(skel.inv), 1), 1, 1))
+        new_world = list(world)
+        for i, (nm, par, bm) in enumerate(skel.bones):
+            if skin[i] is None:
+                continue
+            if 0 <= bm < len(skel.inv):
+                mats[bm] = skin[i]
+            if bind[i] is not None:
+                new_world[i] = bind[i] @ skin[i]
+        world = new_world
     skel.last_world = world  # matrizes de mundo de cada osso no último quadro (para prender efeitos)
     return mats
 

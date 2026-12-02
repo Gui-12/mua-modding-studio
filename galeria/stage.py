@@ -144,6 +144,7 @@ def camera_angles(layout: dict, center) -> tuple[float, float]:
     if cam is None:
         return 0.0, 15.0
     d = np.asarray(center) - cam[3, :3]
-    yaw = float(np.degrees(np.arctan2(d[0], d[1])))  # 0 = olhando para +Y (a partir de -Y)
+    # 0 = câmera em -Y olhando para +Y; -90 = câmera em +X (convenção do render.Camera)
+    yaw = float(np.degrees(np.arctan2(d[0], d[1])))
     pitch = float(np.degrees(np.arctan2(-d[2], np.hypot(d[0], d[1]))))
-    return -yaw, max(-60.0, min(60.0, pitch))
+    return yaw, max(-60.0, min(60.0, pitch))
