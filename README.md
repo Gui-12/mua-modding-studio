@@ -2,7 +2,7 @@
 
 ### The All-in-One Modding IDE for Marvel: Ultimate Alliance (2006)
 
-**Version 2.2** · **Versão 2.2**
+**Version 2.2.1** · **Versão 2.2.1**
 
 An integrated modding environment designed to simplify, accelerate, and centralize the creation of mods and boosters for **Marvel: Ultimate Alliance (2006)**.
 
@@ -23,6 +23,17 @@ The goal is to bring together all the essential tools needed for game modificati
 With MUA Modding Studio, you can transfer powers between characters, assign abilities to NPCs, copy fightmoves, edit character configurations, manage animations, and experiment with new gameplay possibilities.
 
 Instead of switching between multiple utilities and manually editing different game files, you can perform many of these tasks directly within one environment.
+
+## 🆕 What's New in Version 2.2.1 — Mannequin maker
+
+- **Weapons and accessories (boltons) saved inside the mannequin**: pick the character's weapons (*Choose weapons...*) and they are written into the mannequin `.igb` in the pose. Confirmed in-game with Captain Cold's cold gun.
+- **Adjust each weapon**: size, rotation and position in the hand bone's space, by numbers or directly on the preview (arrows to move, red/green/blue rings to rotate on X/Y/Z). Saved per character.
+- **Weapon presets**: save a weapon position with a name (e.g. "pistol in right hand") and reuse it on another character.
+- **Move the bones (advanced)**: click a joint (yellow dot) on the preview and rotate it with the rings; child bones follow. Works for the still pose and the animated one. Reset one bone or all.
+- **Pose presets**: save a pose (animation, frame and rotated bones) with a name and apply it to other characters.
+- **Root motion**: "Stay in place" removes the root bone's forward/sideways drift (and optionally up/down) so animated mannequins don't walk away on each loop.
+- **Face the game front**, **feet on the floor**, **mirror** (right arm becomes left), **save animated** (loops in the menu) and size comparison.
+- Side panel reorganized into collapsible sections.
 
 ## 🆕 What's New in Version 2.2
 
@@ -337,6 +348,17 @@ A proposta é reunir todas as ferramentas essenciais para modificação do jogo 
 Com o MUA Modding Studio, você pode transferir poderes entre personagens, atribuir habilidades a NPCs, copiar fightmoves, editar configurações de personagens, gerenciar animações e experimentar novas possibilidades de gameplay.
 
 Em vez de alternar entre diversos utilitários e editar manualmente diferentes arquivos do jogo, você pode realizar várias dessas tarefas diretamente em um único ambiente.
+
+## 🆕 Novidades da Versão 2.2.1 — Criador de mannequin
+
+- **Armas e acessórios (boltons) gravados dentro do mannequin**: escolha as armas do personagem (*Escolher armas...*) e elas entram no `.igb` do mannequin já na pose. Confirmado no jogo com a cold gun do Captain Cold.
+- **Ajuste de cada arma**: tamanho, giro e posição no espaço do osso da mão, por números ou direto na prévia (setas para mover, anéis vermelho/verde/azul para girar em X/Y/Z). Fica salvo para o personagem.
+- **Presets de arma**: guarde a posição de uma arma com um nome (ex.: "pistola na mão direita") e use em outro personagem.
+- **Mexer os ossos (avançado)**: clique numa junta (ponto amarelo) na prévia e gire pelos anéis; os ossos de baixo acompanham. Vale para a pose parada e para a animada. Zerar um osso ou todos.
+- **Presets de pose**: salve uma pose (animação, quadro e ossos girados) com um nome e aplique em outros personagens.
+- **Movimento da raiz**: "Parado no lugar" tira o deslocamento do osso raiz para frente/lados (e, se quiser, sobe/desce), para o mannequin animado não sair andando a cada volta do loop.
+- **Olhar para a frente do jogo**, **pés no chão**, **espelhar** (braço direito vira esquerdo), **gravar animado** (toca em loop no menu) e comparar tamanho.
+- Painel lateral reorganizado em seções que abrem e fecham.
 
 ## 🆕 Novidades da Versão 2.2
 

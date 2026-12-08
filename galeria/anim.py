@@ -265,9 +265,11 @@ def mirror_matrix(skel: Skeleton) -> np.ndarray:
 
 
 def pose(skel: Skeleton, anim: Animation | None, t: float, use_trans: bool = True, lock_root: bool = False,
-         mirror: bool = False) -> np.ndarray:
+         mirror: bool = False, lock_z: bool = False, freeze: dict | None = None) -> np.ndarray:
     """Matrizes de blend (uma por índice de blend do esqueleto) no tempo t.
     lock_root: o osso raiz que anda (ex.: Bip01) fica parado no chão (x, y), só sobe e desce.
+    freeze: {osso: 'pos' | 'rot' | 'both'}: o osso fica na pose de repouso (posição, giro ou os dois).
+    lock_z: com lock_root, a raiz também não sobe nem desce (fica na altura de repouso).
     mirror: a animação espelhada (o que o lado direito faz, o esquerdo faz, e vice-versa)."""
     n = len(skel.bones)
     world = [None] * n
@@ -278,8 +280,17 @@ def pose(skel: Skeleton, anim: Animation | None, t: float, use_trans: bool = Tru
         if tr is not None:
             q, v = tr.sample(t)
             animated.add(i)
+            fz = freeze.get(nm) if freeze else None
+            if fz in ("rot", "both"):
+                q = None
+                if v is None:
+                    v = skel.trans[i]
+            if fz in ("pos", "both"):
+                v = None
+            if fz == "both":
+                q = v = None
         if lock_root and v is not None and par not in animated:
-            v = np.array([skel.trans[i][0], skel.trans[i][1], v[2]])
+            v = np.array([skel.trans[i][0], skel.trans[i][1], skel.trans[i][2] if lock_z else v[2]])
         if q is None:
             local = skel.bind_local[i].copy()
             if v is not None and use_trans:
@@ -313,8 +324,34 @@ def pose(skel: Skeleton, anim: Animation | None, t: float, use_trans: bool = Tru
             if bind[i] is not None:
                 new_world[i] = bind[i] @ skin[i]
         world = new_world
+    ex = getattr(skel, "extra_rot", None)
+    if ex:
+        world = _apply_extra(skel, world, ex, mats)
     skel.last_world = world  # matrizes de mundo de cada osso no último quadro (para prender efeitos)
     return mats
+
+
+def _apply_extra(skel: Skeleton, world: list, ex: dict, mats: np.ndarray) -> list:
+    """Giro extra por osso (skel.extra_rot = {nome: matriz 3x3 no espaço do osso}), por cima da animação:
+    o osso gira na própria junta e os filhos acompanham. Atualiza mats no lugar."""
+    n = len(world)
+    new = list(world)
+    eye = np.eye(4)
+    for i, (nm, par, bm) in enumerate(skel.bones):
+        R = ex.get(nm)
+        pw_old = world[par] if 0 <= par < n else eye
+        pw_new = new[par] if 0 <= par < n else eye
+        if R is None and pw_new is pw_old:
+            continue
+        local = world[i] @ np.linalg.inv(pw_old)
+        if R is not None:
+            M = np.eye(4)
+            M[:3, :3] = np.asarray(R, float).reshape(3, 3)
+            local = M @ local
+        new[i] = local @ pw_new
+        if 0 <= bm < len(mats):
+            mats[bm] = mats[bm] @ np.linalg.inv(world[i]) @ new[i]
+    return new
 
 
 def bone_world(skel: Skeleton, name: str) -> np.ndarray | None:

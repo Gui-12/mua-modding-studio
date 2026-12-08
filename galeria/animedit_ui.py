@@ -230,8 +230,18 @@ class AnimEditor:
         self.mirror = tk.BooleanVar(value=False)
         th.Check(side, text="Espelhar (direita <-> esquerda)", variable=self.mirror, command=self._changed).pack(
             anchor="w", padx=10, pady=2)
+        sec("MOVIMENTO DA RAIZ")
+        self.lock_xy = tk.BooleanVar(value=False)
+        th.Check(side, text="Parado no lugar (a raiz não anda para frente/lados)", variable=self.lock_xy,
+                 command=self._changed).pack(anchor="w", padx=10, pady=2)
+        self.lock_z = tk.BooleanVar(value=False)
+        th.Check(side, text="Também sem subir/descer (altura fixa)", variable=self.lock_z,
+                 command=self._changed).pack(anchor="w", padx=10, pady=2)
+        _lbl(side, "Tira da animação o deslocamento do osso raiz (Bip01): o personagem não 'vai para a frente' a cada "
+                   "volta do loop. O corpo continua se mexendo normalmente.", "dim", th.UI_XS,
+             wraplength=th.px(320)).pack(fill="x", padx=10)
         f = tk.Frame(side, bg=th.PANEL)
-        f.pack(fill="x", padx=10, pady=(4, 0))
+        f.pack(fill="x", padx=10, pady=(8, 0))
         _lbl(f, "Girar o corpo (graus)", "fg", th.UI_S).pack(side="left")
         self.yaw_lbl = _lbl(f, "0°", "strong", th.UI_S)
         self.yaw_lbl.pack(side="right")
@@ -411,7 +421,8 @@ class AnimEditor:
         a = self.anims.get(self.cur_name())
         dur = a.duration if a else 0.0
         return animedit.Edit(start=num(self.start, 0.0), end=min(num(self.end, dur), dur), speed=num(self.speed, 1.0),
-                             mirror=bool(self.mirror.get()), yaw=float(self.yaw.get()), loop_blend=num(self.blend, 0.0))
+                             mirror=bool(self.mirror.get()), yaw=float(self.yaw.get()), loop_blend=num(self.blend, 0.0),
+                             lock_root=bool(self.lock_xy.get()), lock_z=bool(self.lock_z.get()))
 
     # ---- mudanças --------------------------------------------------------------------
     def _changed(self):

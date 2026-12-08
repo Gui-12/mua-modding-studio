@@ -1,0 +1,63 @@
+   stats {
+ailevel = 1 ;
+autospend = support ;
+body = 7 ;
+characteranims = 39_ccold ;
+charactername = Captain Cold ;
+level = 1 ;
+menulocation = 0 ;
+mind = 10 ;
+name = ccold ;
+playable = true ;
+powerstyle = ps_ccold ;
+scale_factor = 1 ;
+scriptlevel = 3 ;
+skin = 3931 ;
+skin_01_name = Modern ;
+sounddir = ccold_m ;
+strength = 5 ;
+team = hero ;
+textureicon = 4 ;
+   BoltOn {
+   bolt = Bip01 R Hand ;
+   model = models/weapons/cold_gun ;
+   name = bolton ;
+   slot = ebolton_weapon ;
+   }
+
+   talent {
+   level = 1 ;
+   name = ccold_p1 ;
+   }
+
+   talent {
+   level = 1 ;
+   name = fightstyle_default ;
+   }
+
+   talent {
+   level = 1 ;
+   name = might ;
+   }
+
+   talent {
+   level = 1 ;
+   name = block ;
+   }
+
+   talent {
+   level = 1 ;
+   name = ccold_cryo_chem ;
+   }
+
+   talent {
+   level = 1 ;
+   name = melee_moves ;
+   }
+
+   talent {
+   level = 1 ;
+   name = ccold_p2 ;
+   }
+
+}

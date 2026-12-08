@@ -1,0 +1,72 @@
+   stats {
+ailevel = 1 ;
+autospend = support_heavy ;
+body = 12 ;
+characteranims = 78_bizarro ;
+charactername = Bizarro ;
+level = 1 ;
+menulocation = 48 ;
+mind = 8 ;
+moveset1 = moveset_flying ;
+name = Bizarro ;
+playable = true ;
+powerstyle = ps_bizarro ;
+scriptlevel = 3 ;
+skin = 7812 ;
+skin_01_name = Injustice 2 ;
+skin_02 = 13 ;
+skin_02_name = Classic ;
+skin_03 = 14 ;
+skin_03_name = New 52 ;
+skin_04 = 15 ;
+skin_04_name = DCEU ;
+sounddir = bizarro_m ;
+strength = 8 ;
+team = hero ;
+textureicon = 4 ;
+   talent {
+   level = 1 ;
+   name = bizarro_p1 ;
+   }
+
+   talent {
+   level = 1 ;
+   name = fightstyle_default ;
+   }
+
+   talent {
+   level = 1 ;
+   name = flight ;
+   }
+
+   talent {
+   level = 1 ;
+   name = block ;
+   }
+
+   talent {
+   level = 1 ;
+   name = might ;
+   }
+
+   talent {
+   level = 1 ;
+   name = melee_moves ;
+   }
+
+   talent {
+   level = 1 ;
+   name = grab ;
+   }
+
+   talent {
+   level = 1 ;
+   name = bizarre_psy ;
+   }
+
+   talent {
+   level = 1 ;
+   name = healing_factor ;
+   }
+
+}

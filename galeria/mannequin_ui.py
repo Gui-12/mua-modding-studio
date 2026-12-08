@@ -16,6 +16,75 @@ from . import mannequin as MQ
 from .ui import ModelView, IgbViewer, _toplevel, _lbl, _after_change
 
 
+def _bolt_file() -> str:
+    return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bolton_ajustes.json")
+
+
+def _bolt_saved() -> dict:
+    import json
+    try:
+        with open(_bolt_file(), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def _bolt_save(d: dict):
+    import json
+    with open(_bolt_file(), "w", encoding="utf-8") as f:
+        json.dump(d, f, indent=1)
+
+
+def _pose_file() -> str:
+    return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "pose_presets.json")
+
+
+def _pose_presets() -> dict:
+    import json
+    try:
+        with open(_pose_file(), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def _pose_presets_save(d: dict):
+    import json
+    with open(_pose_file(), "w", encoding="utf-8") as f:
+        json.dump(d, f, indent=1)
+
+
+class _Section(tk.Frame):
+    """Seção recolhível do painel: cabeçalho clicável (▾/▸ + título) e corpo que aparece/some."""
+    _state: dict[str, bool] = {}
+
+    def __init__(self, parent, title, open_=True, summary=None):
+        super().__init__(parent, bg=th.PANEL)
+        self.title = title
+        self.open = _Section._state.get(title, open_)
+        self.head = tk.Frame(self, bg=th.PANEL, cursor="hand2")
+        self.head.pack(fill="x")
+        self.lbl = _lbl(self.head, "", "accent", th.UI_SB)
+        self.lbl.pack(side="left", pady=4)
+        tk.Frame(self, bg=th.LINE, height=1).pack(fill="x")
+        self.body = tk.Frame(self, bg=th.PANEL)
+        for w in (self.head, self.lbl):
+            w.bind("<Button-1>", lambda e: self.toggle())
+        self._paint()
+
+    def _paint(self):
+        self.lbl.configure(text=("▾  " if self.open else "▸  ") + self.title)
+        if self.open:
+            self.body.pack(fill="x", padx=4, pady=(8, 4))
+        else:
+            self.body.pack_forget()
+
+    def toggle(self, to=None):
+        self.open = (not self.open) if to is None else to
+        _Section._state[self.title] = self.open
+        self._paint()
+
+
 class MannequinMaker:
     """Congela a skin num quadro de animação, vira para o lado que quiser e grava como o mannequin do personagem."""
 
@@ -80,111 +149,162 @@ class MannequinMaker:
         self._gdrag = None
         self.view.canvas.bind("<Motion>", self._hover, add="+")
         self.show_grid = tk.BooleanVar(value=True)
-        # ---- lado: pose
-        _lbl(side, "POSE", "accent", th.UI_SB).pack(fill="x", padx=10, pady=(10, 2))
-        _lbl(side, "Escolha a animação embaixo da prévia, pause e arraste a linha do tempo até o quadro.",
-             "dim", th.UI_S, wraplength=th.px(300)).pack(fill="x", padx=10)
-        brow = tk.Frame(side, bg=th.PANEL)
-        brow.pack(fill="x", padx=10, pady=(6, 0))
-        th.Button(brow, text="Mais animações...", command=self.add_set).pack(side="left")
-        th.Button(brow, text="Boltons (armas)...", command=self.pick_boltons).pack(side="left", padx=6)
-        th.Button(brow, text="Editar animação...", command=self.edit_anim).pack(side="left")
-        self.bolt_lbl = _lbl(side, "Boltons: nenhum", "dim", th.UI_S, wraplength=th.px(300))
-        self.bolt_lbl.pack(fill="x", padx=10, pady=(2, 0))
+        # ---- painel: seções recolhíveis (o essencial aberto, o avançado fechado)
         self.bolt_all: list[dict] | None = None   # boltons do powerstyle/herostat
         self.bolt_on: set[int] = set()
         self.bolt_models: list[dict] = []          # os marcados, com o modelo carregado
         self.front = tk.BooleanVar(value=True)
         self.floor = tk.BooleanVar(value=True)
-        th.Check(side, text="Olhar para a frente do jogo (+X)", variable=self.front,
-                 command=self.view.redraw).pack(anchor="w", padx=10, pady=(8, 0))
-        th.Check(side, text="Pés no chão (a pose não flutua nem afunda)", variable=self.floor,
-                 command=self.view.redraw).pack(anchor="w", padx=10, pady=(4, 0))
-        th.Check(side, text="Espelhar a pose (o braço direito vira o esquerdo)", variable=self.view.mirror,
-                 command=self.view.redraw).pack(anchor="w", padx=10, pady=(4, 0))
         self.animated = tk.BooleanVar(value=False)
-        th.Check(side, text="Gravar animado (a animação inteira toca em loop no menu)", variable=self.animated,
-                 command=self.view.redraw).pack(
-            anchor="w", padx=10, pady=(8, 0))
-        _lbl(side, "Animado: grava a skin com a animação escolhida embaixo (com espelho, giro, tamanho e posição "
-                   "daqui). Boltons não entram; para cortar ou fazer o loop, use 'Editar animação...'.",
-             "dim", th.UI_XS, wraplength=th.px(300)).pack(fill="x", padx=10)
-        # ---- lado: giro
-        _lbl(side, "VIRAR O PERSONAGEM", "accent", th.UI_SB).pack(fill="x", padx=10, pady=(14, 2))
-        _lbl(side, "Positivo = vira para a esquerda dele. A frente do jogo é +X (botão Frente da prévia).",
-             "dim", th.UI_S, wraplength=th.px(300)).pack(fill="x", padx=10)
         self.yaw = tk.DoubleVar(value=0.0)
-        row = tk.Frame(side, bg=th.PANEL)
-        row.pack(fill="x", padx=10, pady=(6, 0))
+        self.bones_on = tk.BooleanVar(value=False)
+        self.bone_rot: dict = {}        # giros feitos à mão: {osso: matriz 3x3 no espaço do osso}
+        self._bone_sel: str | None = None
+        self._bone_ver = 0
+        self._joints = None             # (posições na tela, mundo de cada osso) do último quadro
+        self.sections: dict[str, _Section] = {}
+
+        def section(key, title, open_=True):
+            sec = _Section(side, title, open_, summary=lambda: "")
+            sec.pack(fill="x", padx=8, pady=(8, 0))
+            self.sections[key] = sec
+            return sec.body
+
+        def hint(parent, text):
+            _lbl(parent, text, "dim", th.UI_XS, wraplength=th.px(290)).pack(fill="x", pady=(2, 0))
+
+        # 1) POSE ------------------------------------------------------------------
+        b1 = section("pose", "POSE")
+        hint(b1, "Escolha a animação embaixo da prévia, pause e arraste até o quadro.")
+        r1 = tk.Frame(b1, bg=th.PANEL)
+        r1.pack(fill="x", pady=(6, 0))
+        th.Button(r1, text="Mais animações...", command=self.add_set).pack(side="left")
+        th.Button(r1, text="Editar animação...", command=self.edit_anim).pack(side="left", padx=6)
+        for txt, var, cmd in (("Olhar para a frente do jogo", self.front, self.view.redraw),
+                              ("Pés no chão", self.floor, self.view.redraw),
+                              ("Espelhar (braço direito vira esquerdo)", self.view.mirror, self.view.redraw),
+                              ("Gravar animado (toca em loop no menu)", self.animated, self._on_animated)):
+            th.Check(b1, text=txt, variable=var, command=cmd).pack(anchor="w", pady=(5, 0))
+        th.Check(b1, text="Mexer os ossos (avançado)", variable=self.bones_on,
+                 command=self._on_bones).pack(anchor="w", pady=(8, 0))
+        self.bone_box = tk.Frame(b1, bg=th.PANEL)
+        bb = self.bone_box
+        hint(bb, "Clique numa junta (ponto amarelo) na prévia e gire pelos anéis X/Y/Z. Os ossos de baixo "
+                 "acompanham. Vale para a pose parada e para o animado.")
+        r = tk.Frame(bb, bg=th.PANEL)
+        r.pack(fill="x", pady=(6, 0))
+        _lbl(r, "Osso:", "dim", th.UI_S, bg=th.PANEL).pack(side="left")
+        self.bone_cb = ttk.Combobox(r, state="readonly", width=24)
+        self.bone_cb.pack(side="left", padx=6, fill="x", expand=True)
+        self.bone_cb.bind("<<ComboboxSelected>>", lambda e: self._pick_bone_cb())
+        r = tk.Frame(bb, bg=th.PANEL)
+        r.pack(fill="x", pady=(6, 0))
+        th.Button(r, text="Zerar osso", command=self._bone_reset).pack(side="left")
+        th.Button(r, text="Zerar todos", command=self._bone_reset_all).pack(side="left", padx=6)
+        self.bone_lbl = _lbl(bb, "", "dim", th.UI_XS, bg=th.PANEL)
+        self.bone_lbl.pack(anchor="w", pady=(4, 0))
+        _lbl(bb, "PRESETS DE POSE", "dim", th.UI_XS, bg=th.PANEL).pack(anchor="w", pady=(8, 0))
+        r = tk.Frame(bb, bg=th.PANEL)
+        r.pack(fill="x", pady=(2, 0))
+        self.pose_cb = ttk.Combobox(r, state="readonly", width=18)
+        self.pose_cb.pack(side="left", fill="x", expand=True)
+        r = tk.Frame(bb, bg=th.PANEL)
+        r.pack(fill="x", pady=(4, 0))
+        th.Button(r, text="Usar", command=self._pose_use).pack(side="left")
+        th.Button(r, text="Salvar como...", command=self._pose_save).pack(side="left", padx=6)
+        th.Button(r, text="Apagar", command=self._pose_del).pack(side="left")
+        self._fill_pose_presets()
+        # 2) ARMAS -------------------------------------------------------------------
+        b2 = section("bolt", "ARMAS E ACESSÓRIOS")
+        r2 = tk.Frame(b2, bg=th.PANEL)
+        r2.pack(fill="x")
+        th.Button(r2, text="Escolher armas...", command=self.pick_boltons).pack(side="left")
+        self.bolt_lbl = _lbl(b2, "Nenhuma arma no mannequin", "dim", th.UI_S, wraplength=th.px(290))
+        self.bolt_lbl.pack(fill="x", pady=(6, 0))
+        r2b = tk.Frame(b2, bg=th.PANEL)
+        r2b.pack(fill="x", pady=(8, 0))
+        _lbl(r2b, "Mexer na tela:", bg=th.PANEL).pack(side="left")
+        self.giz_cb = ttk.Combobox(r2b, state="readonly", width=18, values=["Personagem"])
+        self.giz_cb.current(0)
+        self.giz_cb.pack(side="left", padx=6, fill="x", expand=True)
+        self.giz_cb.bind("<<ComboboxSelected>>", lambda e: self.view.redraw())
+        self.giz_vals_btn = th.Button(b2, text="Valores e presets da arma...", command=self._adjust_target)
+        self.giz_vals_btn.pack(anchor="w", pady=(6, 0))
+        hint(b2, "Escolha a arma em 'Mexer na tela' e arraste as setas (mover) e os anéis vermelho/verde/azul (girar em "
+                 "X/Y/Z) na prévia. Fica salvo para este personagem.")
+        # 3) TAMANHO, GIRO E POSIÇÃO ----------------------------------------------------
+        b3 = section("size", "TAMANHO, GIRO E POSIÇÃO")
+        row = tk.Frame(b3, bg=th.PANEL)
+        row.pack(fill="x")
+        _lbl(row, "Girar", bg=th.PANEL, width=8).pack(side="left")
         ttk.Scale(row, from_=-180, to=180, orient="horizontal", variable=self.yaw,
                   command=lambda v: self._yaw_changed()).pack(side="left", fill="x", expand=True)
-        self.yaw_lbl = _lbl(row, "0°", bg=th.PANEL, width=6)
-        self.yaw_lbl.pack(side="left", padx=(6, 0))
-        fl = tk.Frame(side, bg=th.PANEL)
-        fl.pack(fill="x", padx=10, pady=(6, 0))
+        self.yaw_lbl = _lbl(row, "0°", bg=th.PANEL, width=5)
+        self.yaw_lbl.pack(side="left")
+        fl = tk.Frame(b3, bg=th.PANEL)
+        fl.pack(fill="x", pady=(4, 0))
         for t, d in (("◀45°", 45), ("◀15°", 15), ("0°", None), ("15°▶", -15), ("45°▶", -45)):
             th.Button(fl, text=t, width=52, command=lambda d=d: self.turn(d)).pack(side="left", padx=(0, 4))
-        # ---- lado: tamanho e posição
-        _lbl(side, "TAMANHO E POSIÇÃO", "accent", th.UI_SB).pack(fill="x", padx=10, pady=(14, 2))
-        _lbl(side, "Ficam gravados no .igb (o scale_factor do herostat não vale para o mannequin).",
-             "dim", th.UI_S, wraplength=th.px(300)).pack(fill="x", padx=10)
-        row2 = tk.Frame(side, bg=th.PANEL)
-        row2.pack(fill="x", padx=10, pady=(6, 0))
         try:
-            sf = float(((self.stats.get("scale_factor") if self.stats is not None else None) or "1").replace(",", "."))
+            sf0 = float(((self.stats.get("scale_factor") if self.stats is not None else None) or "1").replace(",", "."))
         except ValueError:
-            sf = 1.0
-        self.scale = tk.StringVar(value=f"{sf:.2f}")
-        _lbl(row2, "Multiplicar por:", bg=th.PANEL).pack(side="left")
-        sp = ttk.Spinbox(row2, from_=0.25, to=5.0, increment=0.05, width=6, textvariable=self.scale,
+            sf0 = 1.0
+        self.scale = tk.StringVar(value=f"{sf0:.2f}")
+        row2 = tk.Frame(b3, bg=th.PANEL)
+        row2.pack(fill="x", pady=(10, 0))
+        _lbl(row2, "Tamanho", bg=th.PANEL, width=8).pack(side="left")
+        sp = ttk.Spinbox(row2, from_=0.25, to=5.0, increment=0.05, width=7, textvariable=self.scale,
                          command=self.view.redraw)
-        sp.pack(side="left", padx=6)
+        sp.pack(side="left")
+        _lbl(row2, "×", "dim", th.UI_S, bg=th.PANEL).pack(side="left", padx=4)
         sp.bind("<Return>", lambda e: self.view.redraw())
         sp.bind("<FocusOut>", lambda e: self.view.redraw())
-        row4 = tk.Frame(side, bg=th.PANEL)
-        row4.pack(fill="x", padx=10, pady=(6, 0))
-        _lbl(row4, "Mover", bg=th.PANEL).pack(side="left")
+        row4 = tk.Frame(b3, bg=th.PANEL)
+        row4.pack(fill="x", pady=(8, 0))
+        _lbl(row4, "Posição", bg=th.PANEL, width=8).pack(side="left")
         self.move = []
         for ax in ("X", "Y", "Z"):
             v = tk.StringVar(value="0")
             self.move.append(v)
-            _lbl(row4, ax, "dim", th.UI_S, bg=th.PANEL).pack(side="left", padx=(8, 2))
+            _lbl(row4, ax, "dim", th.UI_S, bg=th.PANEL).pack(side="left", padx=(4, 2))
             sb = ttk.Spinbox(row4, from_=-500, to=500, increment=1, width=5, textvariable=v, command=self.view.redraw)
             sb.pack(side="left")
             sb.bind("<Return>", lambda e: self.view.redraw())
             sb.bind("<FocusOut>", lambda e: self.view.redraw())
-        self.height_lbl = _lbl(side, "", "dim", th.UI_S, wraplength=th.px(300))
-        self.height_lbl.pack(fill="x", padx=10, pady=(2, 0))
-        # ---- movimento no loop (só no mannequin animado)
-        _lbl(side, "MOVIMENTO NO LOOP (animado)", "accent", th.UI_SB).pack(fill="x", padx=10, pady=(14, 2))
-        _lbl(side, "Ex.: subir e descer. Pause num quadro, ajuste o Mover e clique 'Pôr chave'; repita em outros "
-                   "quadros. Entre as chaves a posição vai e volta suave.", "dim", th.UI_XS,
-             wraplength=th.px(300)).pack(fill="x", padx=10)
+        self.height_lbl = _lbl(b3, "", "dim", th.UI_S, wraplength=th.px(290))
+        self.height_lbl.pack(fill="x", pady=(6, 0))
+        hint(b3, "Tamanho e posição ficam gravados no .igb (o scale_factor do herostat não vale aqui).")
+        # 4) MOVIMENTO NO LOOP (avançado: só no animado) ---------------------------------
+        b4 = section("loop", "MOVIMENTO NO LOOP", open_=False)
+        hint(b4, "Só no mannequin animado. Pause num quadro, ajuste a Posição e clique 'Pôr chave'; repita em outros "
+                 "quadros (ex.: subir e descer).")
         self.path_keys: list[tuple[float, tuple]] = []
-        self.key_tv = ttk.Treeview(side, columns=("t", "x", "y", "z"), show="headings", height=4, selectmode="browse")
+        self.key_tv = ttk.Treeview(b4, columns=("t", "x", "y", "z"), show="headings", height=4, selectmode="browse")
         for c, txt, w in (("t", "Tempo (s)", 70), ("x", "X", 50), ("y", "Y", 50), ("z", "Z", 50)):
             self.key_tv.heading(c, text=txt)
             self.key_tv.column(c, width=th.px(w), anchor="center")
-        self.key_tv.pack(fill="x", padx=10, pady=(4, 0))
+        self.key_tv.pack(fill="x", pady=(6, 0))
         self.key_tv.bind("<<TreeviewSelect>>", lambda e: self._key_picked())
-        kf = tk.Frame(side, bg=th.PANEL)
-        kf.pack(fill="x", padx=10, pady=(4, 0))
+        kf = tk.Frame(b4, bg=th.PANEL)
+        kf.pack(fill="x", pady=(6, 0))
         th.Button(kf, text="Pôr chave aqui", style="Accent.TButton", command=self.add_key).pack(side="left")
         th.Button(kf, text="Fechar o loop", command=self._key_loop).pack(side="left", padx=4)
         th.Button(kf, text="Tirar", command=self._del_key).pack(side="left")
         th.Button(kf, text="Limpar", command=self._clear_keys).pack(side="left", padx=4)
-        self.key_lbl = _lbl(side, "Sem chaves: o mannequin fica na posição do Mover.", "dim", th.UI_XS,
-                            wraplength=th.px(300))
-        self.key_lbl.pack(fill="x", padx=10, pady=(2, 0))
-        row3 = tk.Frame(side, bg=th.PANEL)
-        row3.pack(fill="x", padx=10, pady=(8, 0))
-        _lbl(row3, "Comparar com:", bg=th.PANEL).pack(side="left")
+        self.key_lbl = _lbl(b4, "Sem chaves: fica na Posição acima.", "dim", th.UI_XS, wraplength=th.px(290))
+        self.key_lbl.pack(fill="x", pady=(4, 0))
+        # 5) COMPARAR ---------------------------------------------------------------------
+        b5 = section("cmp", "COMPARAR TAMANHO", open_=False)
+        row3 = tk.Frame(b5, bg=th.PANEL)
+        row3.pack(fill="x")
+        _lbl(row3, "Com:", bg=th.PANEL).pack(side="left")
         self.cmp_cb = extras.SearchCombo(row3, width=14)
         self.cmp_cb.pack(side="left", padx=6, fill="x", expand=True)
         self.cmp_cb.bind("<<ComboboxSelected>>", lambda e: self._pick_compare())
         th.Button(row3, text="Arquivo...", command=self._compare_file).pack(side="left")
         self.compare = None       # (nome, Model) do mannequin que fica ao lado
         self._fill_compare()
+        tk.Frame(side, bg=th.PANEL, height=th.px(16)).pack()
         th.Check(self.view.bar_scroll.inner, text="Grade e régua (10 em 10)", variable=self.show_grid,
                  command=self.view.redraw).pack(side="left", padx=(12, 0))
         self.view.bar_scroll.bind_children()
@@ -288,7 +408,10 @@ class MannequinMaker:
             sets = self._sets() + [p for p in self.extra_sets]
             labels = core.anim_labels(self.book, self.name) if self.book is not None else {}
             self._set_paths = list(dict.fromkeys(sets))
-            self.view.set_animations(self.data, self._set_paths, labels)
+            self.view.set_animations(self.data, self._set_paths, labels, whole=set(self.extra_sets))
+            if self.view.skel is not None:
+                self.view.skel.extra_rot = self.bone_rot
+                self._fill_bones()
             names = getattr(self.view, "_anim_names", [])
             pick = next((n for n in ("menu_idle", "idle") if n in names), None)
             own = [n for n in names if n and getattr(self.view.anims.get(n), "source", "") == "no próprio arquivo"]
@@ -313,6 +436,10 @@ class MannequinMaker:
         if p and p not in self.extra_sets:
             self.extra_sets.append(p)
             self.load()
+            src = os.path.splitext(os.path.basename(p))[0]
+            n = sum(1 for x in self.view.anims.values() if getattr(x, "source", "") == src)
+            self.status.configure(text=f"{os.path.basename(p)}: {n} animações importadas (inteiro; "
+                                       f"nomes repetidos aparecem como 'nome [{src}]')")
 
     # ---- giro e prévia ------------------------------------------------------------
     def _turn_now(self) -> float:
@@ -320,7 +447,7 @@ class MannequinMaker:
         if not self.front.get() or v.skel is None:
             return 0.0
         if self._animating():   # animado: um giro só (o do 1º quadro), igual ao do arquivo
-            key = (id(v.cur), v.mirror.get(), v.lock.get())
+            key = (id(v.cur), v.mirror.get(), v.lock.get(), self._bone_ver)
             if getattr(self, "_turn_key", None) != key:
                 self._turn_val = MQ.front_turn(v.skel, v.cur, 0.0, v.lock.get(), mirror=v.mirror.get())
                 self._turn_key = key
@@ -424,7 +551,7 @@ class MannequinMaker:
         """Mannequin animado: um chão só para a animação inteira (o do 1º quadro), igual ao que vai no arquivo;
         pôr os pés no chão a cada quadro faria a prévia diferente do jogo."""
         v = self.view
-        key = (id(v.cur), v.mirror.get(), v.lock.get(), id(self.model))
+        key = (id(v.cur), v.mirror.get(), v.lock.get(), id(self.model), self._bone_ver)
         if getattr(self, "_floor_key", None) != key:
             posed = anim.posed_model(self.model, v.skel, anim.pose(v.skel, v.cur, 0.0, lock_root=v.lock.get(),
                                                                    mirror=v.mirror.get()))
@@ -438,9 +565,18 @@ class MannequinMaker:
             if self.floor.get():
                 off[2] += self._anim_floor() * self._scale()
             out = MQ.adjust(self.model, posed, self.yaw.get() + self._turn_now(), False, self._scale(), off)
+            jdz, joff = 0.0, off
         else:
             out = MQ.adjust(self.model, posed, self.yaw.get() + self._turn_now(), self.floor.get(), self._scale(),
                             self._offset())
+            jdz = MQ._floor_shift(self.model, posed) if self.floor.get() else 0.0
+            joff = self._offset()
+        self._joints = None
+        if self.bones_on.get() and self.view.skel is not None:
+            try:
+                self._joints = self._joint_frame(jdz, joff)
+            except Exception:  # noqa: BLE001
+                self._joints = None
         if self.bolt_models:
             v = self.view
             dz = MQ._floor_shift(self.model, posed) if self.floor.get() else 0.0
@@ -448,6 +584,8 @@ class MannequinMaker:
             try:
                 out.meshes = list(out.meshes) + MQ.place_boltons(v.skel, v.cur, v.t, v.lock.get(), v.mirror.get(),
                                                                  self.bolt_models, dz, yaw, self._scale(), self._offset())
+                self._bframes = MQ.bolton_frames(v.skel, v.cur, v.t, v.lock.get(), v.mirror.get(), self.bolt_models,
+                                                 dz, yaw, self._scale(), self._offset())
             except Exception:  # noqa: BLE001  um bolton estranho não derruba a prévia
                 pass
         h1 = MQ.height(out)
@@ -552,21 +690,259 @@ class MannequinMaker:
         return [], lambda img, cam: self._labels_and_gizmo(img, cam, labels), lines
 
     # ---- alças: arrastar na tela para mover e girar ------------------------------------
-    GIZ_COLORS = {"x": (235, 90, 90), "y": (90, 200, 120), "z": (90, 150, 255), "xy": (255, 210, 90), "turn": (200, 140, 255)}
+    GIZ_COLORS = {"x": (235, 90, 90), "y": (90, 200, 120), "z": (90, 150, 255), "xy": (255, 210, 90), "turn": (200, 140, 255),
+                  "rx": (235, 90, 90), "ry": (90, 200, 120), "rz": (90, 150, 255)}
+    RING_BASIS = {"rz": ((1.0, 0, 0), (0, 1.0, 0)), "rx": ((0, 1.0, 0), (0, 0, 1.0)), "ry": ((0, 0, 1.0), (1.0, 0, 0)),
+                  "turn": ((1.0, 0, 0), (0, 1.0, 0))}
     AXES = {"x": (1.0, 0.0, 0.0), "y": (0.0, 1.0, 0.0), "z": (0.0, 0.0, 1.0)}
 
+    # ---- mexer os ossos ------------------------------------------------------------------
+    def _joint_frame(self, dz, off):
+        v = self.view
+        anim.pose(v.skel, v.cur, v.t, lock_root=v.lock.get(), mirror=v.mirror.get())
+        world = [w.copy() for w in v.skel.last_world]
+        R = MQ._rot(self.yaw.get() + self._turn_now()) * self._scale()
+        P = np.array([w[3, :3] for w in world], float)
+        P[:, 2] += dz
+        return {"P": P @ R + np.asarray(off, float), "world": world, "R": R}
+
+    def _bone_names(self) -> list[str]:
+        sk = self.view.skel
+        return [nm for nm, par, bm in sk.bones] if sk is not None else []
+
+    def _fill_bones(self):
+        names = self._bone_names()
+        self.bone_cb["values"] = names
+        if self._bone_sel in names:
+            self.bone_cb.current(names.index(self._bone_sel))
+        else:
+            self._bone_sel = None
+            self.bone_cb.set("")
+        self._bone_info()
+
+    def _bone_info(self):
+        n = len(self.bone_rot)
+        self.bone_lbl.configure(text=(f"{n} osso(s) girado(s): " + ", ".join(list(self.bone_rot)[:4])
+                                      + ("..." if n > 4 else "")) if n else "Nenhum osso girado.")
+
+    def _on_bones(self):
+        if self.bones_on.get():
+            self.bone_box.pack(fill="x", pady=(4, 0))
+            self.show_grid.set(True)   # as juntas e os anéis são desenhados junto com a grade
+            self._fill_bones()
+        else:
+            self.bone_box.pack_forget()
+            self._bone_sel = None
+        self.view.redraw()
+
+    def _pick_bone_cb(self):
+        names = self._bone_names()
+        i = self.bone_cb.current()
+        self._bone_sel = names[i] if 0 <= i < len(names) else None
+        self.view.redraw()
+
+    def _select_bone(self, nm):
+        self._bone_sel = nm
+        names = self._bone_names()
+        if nm in names:
+            self.bone_cb.current(names.index(nm))
+        self.view.redraw()
+
+    def _bone_changed(self):
+        self._bone_ver += 1
+        self._bone_info()
+        self.view.redraw()
+
+    def _bone_reset(self):
+        if self._bone_sel and self.bone_rot.pop(self._bone_sel, None) is not None:
+            self._bone_changed()
+
+    def _bone_reset_all(self):
+        if self.bone_rot:
+            self.bone_rot.clear()
+            self._bone_changed()
+
+    def _bone_target(self) -> int | None:
+        """Índice do osso escolhido (com as juntas já calculadas), ou None."""
+        if not self.bones_on.get() or not self._bone_sel or self._joints is None:
+            return None
+        names = self._bone_names()
+        return names.index(self._bone_sel) if self._bone_sel in names else None
+
+    def _pick_joint(self, e, cam):
+        J = self._joints
+        if J is None or cam is None:
+            return None
+        sx, sy, _ = cam.project(J["P"])
+        d = np.hypot(sx - e.x, sy - e.y)
+        i = int(np.argmin(d))
+        return self._bone_names()[i] if float(d[i]) <= 8 else None
+
+    def _draw_bones(self, d, cam):
+        J = self._joints
+        if J is None:
+            return
+        sk = self.view.skel
+        sx, sy, _ = cam.project(J["P"])
+        sel = self._bone_sel
+        for i, (nm, par, bm) in enumerate(sk.bones):
+            if 0 <= par < len(sk.bones):
+                d.line([(sx[par], sy[par]), (sx[i], sy[i])], fill=(150, 150, 150), width=1)
+        for i, (nm, par, bm) in enumerate(sk.bones):
+            r = 5 if nm == sel else 3
+            col = (255, 120, 60) if nm == sel else (200, 120, 255) if nm in self.bone_rot else (255, 210, 90)
+            d.ellipse([sx[i] - r, sy[i] - r, sx[i] + r, sy[i] + r], fill=col)
+        if sel in self._bone_names():
+            i = self._bone_names().index(sel)
+            d.text((sx[i] + 8, sy[i] + 6), sel, fill=(255, 120, 60))
+
+    def _bone_motion(self, st, k, e):
+        a = self._ring_angle(e, st["cam"], k)
+        deg = round((a - st["a0"] + 180.0) % 360.0 - 180.0)
+        R = st["R"]
+        Rd = MQ._axis_rot(deg, *MQ._RING_IJ[k[1]])
+        Rw = R @ Rd @ np.linalg.inv(R)           # eixo da tela -> eixo do mundo
+        W3 = st["W3"]
+        old = st["rot0"]
+        new = W3 @ Rw @ np.linalg.inv(W3) @ old   # o osso gira na junta, no eixo escolhido da tela
+        if deg == 0 and st["had"] is False:
+            self.bone_rot.pop(st["bone"], None)
+        else:
+            self.bone_rot[st["bone"]] = new
+        self._bone_ver += 1
+        self.view.redraw(fast=True)
+
+    # ---- presets de pose
+    def _fill_pose_presets(self, sel=None):
+        names = sorted(_pose_presets())
+        self.pose_cb["values"] = names
+        if sel in names:
+            self.pose_cb.current(names.index(sel))
+        elif not names:
+            self.pose_cb.set("")
+
+    def _pose_use(self):
+        nm = self.pose_cb.get()
+        pr = _pose_presets().get(nm)
+        if not pr:
+            return
+        warn = self._pose_anim_load(pr.get("anim"))
+        have = set(self._bone_names())
+        self.bone_rot.clear()
+        miss = []
+        for b, m in pr.get("bones", {}).items():
+            if b in have:
+                self.bone_rot[b] = np.array(m, float).reshape(3, 3)
+            else:
+                miss.append(b)
+        self._bone_changed()
+        if miss:
+            warn.append(f"Este esqueleto não tem {len(miss)} osso(s) do preset: " + ", ".join(miss[:6]))
+        if warn:
+            messagebox.showinfo("Presets de pose", "\n\n".join(warn), parent=self.win)
+
+    def _pose_anim_info(self) -> dict | None:
+        """A animação da prévia agora: nome, conjunto (actors/<set>.igb), quadro e espelho."""
+        v = self.view
+        if v.cur is None:
+            return None
+        sp = self._set_of(v.cur)
+        if sp and self.proj.owns(sp):
+            sp = os.path.relpath(sp, self.proj.root).replace("\\", "/")
+        return {"name": v.cur.name, "set": sp, "t": round(float(v.t), 4), "mirror": bool(v.mirror.get())}
+
+    def _pose_anim_find(self, info, exact=False) -> int | None:
+        v = self.view
+        names = getattr(v, "_anim_names", [])
+        src = os.path.splitext(os.path.basename(info.get("set") or ""))[0]
+        hit = [i for i, n in enumerate(names) if n and getattr(v.anims.get(n), "name", n) == info["name"]]
+        same = [i for i in hit if getattr(v.anims.get(names[i]), "source", "") == src]
+        if exact and info.get("set"):
+            return (same or [None])[0]
+        return (same or hit or [None])[0]
+
+    def _pose_anim_load(self, info) -> list[str]:
+        """Põe na prévia a animação do preset (carrega o conjunto dela se não estiver na lista). Devolve avisos."""
+        if not info or not info.get("name"):
+            return []
+        v = self.view
+        i = self._pose_anim_find(info, exact=True)   # a do mesmo conjunto (nome igual em outro set não serve)
+        sp = info.get("set")
+        if i is None and sp:
+            full = sp if os.path.isabs(sp) else os.path.join(self.proj.root, sp)
+            if os.path.isfile(full) and full not in self._set_paths and full not in self.extra_sets:
+                self.extra_sets.append(full)
+                self.load()
+                i = self._pose_anim_find(info)
+        if i is None:
+            return [f"Não achei a animação '{info['name']}'" + (f" ({sp})" if sp else "")
+                    + ": os giros foram aplicados na animação atual."]
+        v.stop()
+        v.mirror.set(bool(info.get("mirror")))
+        v.anim_cb.current(i)
+        v._pick_anim()
+        t = min(max(float(info.get("t") or 0.0), 0.0), v.cur.duration if v.cur is not None else 0.0)
+        v.t = t
+        v.time_var.set(t)
+        v._show_time()
+        return []
+
+    def _pose_save(self):
+        from tkinter import simpledialog
+        if not self.bone_rot and self.view.cur is None:
+            return messagebox.showinfo("Presets de pose", "Escolha uma animação ou gire algum osso antes de salvar.",
+                                       parent=self.win)
+        nm = simpledialog.askstring("Presets de pose", "Nome do preset:", parent=self.win,
+                                    initialvalue=self.pose_cb.get() or "")
+        if not nm:
+            return
+        d = _pose_presets()
+        if nm in d and not messagebox.askyesno("Presets de pose", f"Substituir '{nm}'?", parent=self.win):
+            return
+        d[nm] = {"bones": {b: [round(float(x), 6) for x in np.asarray(m).ravel()] for b, m in self.bone_rot.items()},
+                 "from": self.name, "anim": self._pose_anim_info()}
+        _pose_presets_save(d)
+        self._fill_pose_presets(nm)
+
+    def _pose_del(self):
+        nm = self.pose_cb.get()
+        d = _pose_presets()
+        if nm in d and messagebox.askyesno("Presets de pose", f"Apagar o preset '{nm}'?", parent=self.win):
+            del d[nm]
+            _pose_presets_save(d)
+            self._fill_pose_presets()
+
+    def _giz_target(self) -> int | None:
+        """Índice em bolt_models da arma que as alças mexem; None = o personagem."""
+        i = self.giz_cb.current() - 1 if hasattr(self, "giz_cb") else -1
+        fr = getattr(self, "_bframes", None) or []
+        return i if 0 <= i < len(self.bolt_models) and i < len(fr) and fr[i] is not None else None
+
     def _giz_len(self) -> float:
-        return self._base_radius * 0.45
+        if self._bone_target() is not None:
+            return self._base_radius * 0.22
+        return self._base_radius * (0.32 if self._giz_target() is not None else 0.45)
 
     def _giz_origin(self):
+        j = self._bone_target()
+        if j is not None:
+            return np.array(self._joints["P"][j], float)
+        k = self._giz_target()
+        if k is not None:
+            return np.array(self._bframes[k]["center"], float)
         ox, oy, oz = self._offset()
         return np.array([ox, oy, oz], float)
 
-    def _ring(self, n=72):
+    def _rings(self) -> list[str]:
+        """Anéis de giro: o personagem só gira em pé (turn); a arma gira nos três eixos."""
+        return ["rx", "ry", "rz"] if (self._giz_target() is not None or self._bone_target() is not None) else ["turn"]
+
+    def _ring(self, n=72, kind="turn"):
         P = self._giz_origin()
         r = self._giz_len() * 0.8
         a = np.linspace(0, 2 * np.pi, n, endpoint=False)
-        return np.stack([P[0] + r * np.cos(a), P[1] + r * np.sin(a), np.full(n, P[2])], 1), a
+        u, v = (np.array(x, float) for x in self.RING_BASIS[kind])
+        return P + r * (np.cos(a)[:, None] * u + np.sin(a)[:, None] * v), a
 
     def _draw_gizmo(self, d, cam):
         if not self.show_grid.get():
@@ -575,11 +951,18 @@ class MannequinMaker:
         P = self._giz_origin()
         L = self._giz_len()
         hot = (self._gdrag or {}).get("kind") or getattr(self, "_ghover", None)
-        pts, ang = self._ring()
-        sx, sy, _ = cam.project(pts)
-        ring = list(zip(sx.tolist(), sy.tolist()))
-        d.line(ring + ring[:1], fill=self.GIZ_COLORS["turn"], width=3 if hot == "turn" else 1)
+        if self.bones_on.get():
+            self._draw_bones(d, cam)
+            if self._bone_target() is None:
+                return
+        for rk in self._rings():
+            pts, ang = self._ring(kind=rk)
+            sx, sy, _ = cam.project(pts)
+            ring = list(zip(sx.tolist(), sy.tolist()))
+            d.line(ring + ring[:1], fill=self.GIZ_COLORS[rk], width=3 if hot == rk else 1)
         p0 = cam.project(P[None])
+        if self._bone_target() is not None:
+            return
         for k, ax in self.AXES.items():
             q = cam.project((P + np.array(ax) * L)[None])
             w = max(1, int((4 if hot == k else 2) * max(sc, 0.5)))
@@ -592,7 +975,7 @@ class MannequinMaker:
                     outline=self.GIZ_COLORS["xy"], width=3 if hot == "xy" else 2)
 
     def _pick(self, e):
-        """Qual alça está debaixo do mouse: x/y/z (setas), xy (quadrado no chão), turn (anel) ou None."""
+        """Qual alça está debaixo do mouse: x/y/z (setas), xy (quadrado no chão), turn/rx/ry/rz (anéis) ou None."""
         cam = self.view.camera()
         if cam is None or not self.show_grid.get():
             return None, cam
@@ -600,6 +983,17 @@ class MannequinMaker:
         L = self._giz_len()
         m = np.array([e.x, e.y], float)
         p0 = np.array([c[0] for c in cam.project(P[None])[:2]])
+        if self.bones_on.get():
+            if self._bone_target() is None:
+                return None, cam
+            best, bd = None, 7.0
+            for rk in self._rings():
+                pts, ang = self._ring(kind=rk)
+                sx, sy, _ = cam.project(pts)
+                dist = float(np.hypot(sx - m[0], sy - m[1]).min())
+                if dist <= bd:
+                    best, bd = rk, dist
+            return best, cam
         if np.linalg.norm(m - p0) <= 10:
             return "xy", cam
         best, bd = None, 9.0
@@ -612,28 +1006,52 @@ class MannequinMaker:
                 best, bd = k, dist
         if best:
             return best, cam
-        pts, ang = self._ring()
-        sx, sy, _ = cam.project(pts)
-        dist = np.hypot(sx - m[0], sy - m[1])
-        if float(dist.min()) <= 7:
-            return "turn", cam
-        return None, cam
+        best, bd = None, 7.0
+        for rk in self._rings():
+            pts, ang = self._ring(kind=rk)
+            sx, sy, _ = cam.project(pts)
+            dist = float(np.hypot(sx - m[0], sy - m[1]).min())
+            if dist <= bd:
+                best, bd = rk, dist
+        return best, cam
 
     def _hover(self, e):
         if self._gdrag is not None:
             return
-        k, _ = self._pick(e)
+        k, cam = self._pick(e)
+        if k is None and self.bones_on.get() and self._pick_joint(e, cam):
+            k = "joint"
         if k != getattr(self, "_ghover", None):
             self._ghover = k
-            self.view.canvas.configure(cursor="fleur" if k in ("x", "y", "z", "xy") else "exchange" if k == "turn" else "")
+            self.view.canvas.configure(cursor="fleur" if k in ("x", "y", "z", "xy") else "hand2" if k == "joint" else "exchange" if k else "")
             self.view.redraw(fast=True)
 
     def press(self, e) -> bool:
         k, cam = self._pick(e)
+        if self.bones_on.get():
+            if k is None:   # clique numa junta escolhe o osso
+                nm = self._pick_joint(e, cam)
+                if nm is None:
+                    return False
+                self._select_bone(nm)
+                return True
+            j = self._bone_target()
+            nm = self._bone_sel
+            had = nm in self.bone_rot
+            self._gdrag = {"kind": k, "x0": e.x, "y0": e.y, "cam": cam, "bone": nm, "had": had,
+                           "rot0": np.array(self.bone_rot.get(nm, np.eye(3)), float),
+                           "W3": self._joints["world"][j][:3, :3].copy(), "R": self._joints["R"],
+                           "a0": self._ring_angle(e, cam, k)}
+            return True
         if k is None:
             return False
         P = self._giz_origin()
         st = {"kind": k, "x0": e.x, "y0": e.y, "off0": list(self._mover()), "yaw0": self.yaw.get(), "cam": cam}
+        tg = self._giz_target()
+        if tg is not None:
+            st["bolt"] = tg
+            st["adj0"] = list(self.bolt_models[tg]["adj"])
+            st["frame"] = dict(self._bframes[tg])
         p0 = np.array([c[0] for c in cam.project(P[None])[:2]])
         st["p0"] = p0
         unit = {}
@@ -641,13 +1059,13 @@ class MannequinMaker:
             q = np.array([c[0] for c in cam.project((P + np.array(ax))[None])[:2]])
             unit[name] = q - p0
         st["unit"] = unit
-        if k == "turn":
-            st["a0"] = self._ring_angle(e, cam)
+        if k in self.RING_BASIS:
+            st["a0"] = self._ring_angle(e, cam, k)
         self._gdrag = st
         return True
 
-    def _ring_angle(self, e, cam) -> float:
-        pts, ang = self._ring(360)
+    def _ring_angle(self, e, cam, kind="turn") -> float:
+        pts, ang = self._ring(360, kind)
         sx, sy, _ = cam.project(pts)
         return float(np.degrees(ang[int(np.argmin(np.hypot(sx - e.x, sy - e.y)))]))
 
@@ -657,6 +1075,12 @@ class MannequinMaker:
             return
         dm = np.array([e.x - st["x0"], e.y - st["y0"]], float)
         k = st["kind"]
+        if "bone" in st:
+            self._bone_motion(st, k, e)
+            return
+        if "bolt" in st:
+            self._bolt_motion(st, k, dm, e)
+            return
         off = list(st["off0"])
         if k in self.AXES:
             u = st["unit"][k]
@@ -679,9 +1103,51 @@ class MannequinMaker:
             v.set(f"{val:g}")
         self.view.redraw(fast=True)
 
+    def _bolt_motion(self, st, k, dm, e):
+        """Arrastar a arma: setas/quadrado movem, anel gira (tudo convertido para o espaço do osso)."""
+        adj = self.bolt_models[st["bolt"]]["adj"]
+        if k in self.AXES:
+            u = st["unit"][k]
+            if float(np.dot(u, u)) < 1e-6:
+                return
+            d3 = np.array(self.AXES[k]) * float(np.dot(dm, u) / np.dot(u, u))
+            new = MQ.move_adj(st["adj0"], st["frame"], d3)
+        elif k == "xy":
+            A = np.stack([st["unit"]["x"], st["unit"]["y"]], 1)
+            sol, *_ = np.linalg.lstsq(A, dm, rcond=None)
+            new = MQ.move_adj(st["adj0"], st["frame"], [float(sol[0]), float(sol[1]), 0.0])
+        elif k in ("rx", "ry", "rz", "turn"):
+            a = self._ring_angle(e, st["cam"], k)
+            new = MQ.rotate_adj(st["adj0"], st["frame"], round((a - st["a0"] + 180.0) % 360.0 - 180.0),
+                                "z" if k == "turn" else k[1])
+        else:
+            return
+        adj[:] = new
+        self.view.redraw(fast=True)
+
     def release(self, e):
+        st = self._gdrag
         self._gdrag = None
+        if st is not None and "bone" in st:
+            self._bone_info()
+        if st is not None and "bolt" in st:   # a posição nova da arma fica salva para este personagem
+            bm = self.bolt_models[st["bolt"]]
+            b = self.bolt_all[bm["idx"]]
+            d = _bolt_saved()
+            d[self._bolt_key(b)] = list(bm["adj"])
+            _bolt_save(d)
+            sync = getattr(self, "_adj_sync", None)
+            if sync:
+                sync()
         self.view.redraw()
+
+    def _adjust_target(self):
+        k = self._giz_target()
+        if k is None:
+            if not self.bolt_models:
+                return messagebox.showinfo("Armas", "Escolha primeiro as armas em 'Escolher armas...'.", parent=self.win)
+            k = 0
+        self._adjust_bolton(self.bolt_models[k]["idx"])
 
     # ---- boltons (armas/acessórios presos em ossos) --------------------------------
     def pick_boltons(self):
@@ -716,6 +1182,14 @@ class MannequinMaker:
             if not b["path"]:
                 c.configure(state="disabled")
 
+        def adjust(i):
+            self._adjust_bolton(i)
+
+        for i, b in enumerate(self.bolt_all):
+            if b["path"]:
+                th.Button(box, text=f"Ajustar posição de {b['model'].split('/')[-1]}...",
+                          command=lambda i=i: adjust(i)).pack(anchor="w", pady=(0, 4), padx=24)
+
         def ok():
             self.bolt_on = {i for i, v in enumerate(vars_) if v.get() and self.bolt_all[i]["path"]}
             self._load_boltons()
@@ -732,6 +1206,132 @@ class MannequinMaker:
         th.Button(row, text="Adicionar arquivo...", command=add_file).pack(side="left")
         th.Button(row, text="OK", style="Accent.TButton", command=ok).pack(side="right")
         th.Button(row, text="Cancelar", command=dlg.destroy).pack(side="right", padx=6)
+
+    def _bolt_key(self, b) -> str:
+        return f"{self.name}|{b['model'].lower()}|{b['bone'].lower()}"
+
+    def _adjust_bolton(self, i):
+        """Posição, giro e tamanho da peça no osso, com a prévia mudando na hora (fica salvo por personagem)."""
+        b = self.bolt_all[i]
+        if b.get("adj") is None:
+            b["adj"] = list(_bolt_saved().get(self._bolt_key(b), MQ.ADJ0))
+        adj = b["adj"]
+        if i not in self.bolt_on:
+            self.bolt_on.add(i)
+        self._load_boltons()
+        adj = b["adj"]
+        dlg = tk.Toplevel(self.win)
+        dlg.title(f"Ajustar {b['model'].split('/')[-1]}")
+        dlg.configure(bg=th.BG)
+        dlg.transient(self.win)
+        _lbl(dlg, "Valores no espaço do osso (a peça anda junto com a mão). Deslocamento em unidades do modelo, giro em "
+                  "graus. Compare com o jogo e ajuste até ficar igual; fica salvo para este personagem.",
+             "dim", th.UI_S, bg=th.BG, wraplength=th.px(420)).pack(fill="x", padx=12, pady=(10, 6))
+        vs = []
+        grid = tk.Frame(dlg, bg=th.BG)
+        grid.pack(padx=12)
+        for k, (lbl, lo, hi, step) in enumerate((("Posição X", -200, 200, 0.5), ("Posição Y", -200, 200, 0.5),
+                                                  ("Posição Z", -200, 200, 0.5), ("Giro X", -180, 180, 5),
+                                                  ("Giro Y", -180, 180, 5), ("Giro Z", -180, 180, 5),
+                                                  ("Tamanho (1 = igual)", 0.1, 5, 0.05))):
+            v = tk.StringVar(value=f"{adj[k]:g}")
+            vs.append(v)
+            _lbl(grid, lbl, "fg", th.UI_S, bg=th.BG).grid(row=k, column=0, sticky="w", pady=2)
+            sb = ttk.Spinbox(grid, from_=lo, to=hi, increment=step, width=9, textvariable=v)
+            sb.grid(row=k, column=1, padx=8)
+
+        def apply(*_):
+            for k, v in enumerate(vs):
+                try:
+                    adj[k] = float(v.get().replace(",", "."))
+                except ValueError:
+                    pass
+            self.view.redraw()
+        for v in vs:
+            v.trace_add("write", apply)
+
+        def sync():   # depois de arrastar na tela, os campos mostram os valores novos
+            try:
+                for k, v in enumerate(vs):
+                    v.set(f"{adj[k]:g}")
+            except tk.TclError:
+                pass
+        self._adj_sync = sync
+        dlg.bind("<Destroy>", lambda e: setattr(self, "_adj_sync", None) if e.widget is dlg else None, add="+")
+        # presets: posições com nome para reaproveitar em outros personagens
+        pf = tk.Frame(dlg, bg=th.BG)
+        pf.pack(fill="x", padx=12, pady=(10, 0))
+        _lbl(pf, "PRESETS", "accent", th.UI_SB, bg=th.BG).pack(anchor="w")
+        _lbl(pf, "Guarde esta posição com um nome e use em outro personagem (ex.: pistola na mão direita).",
+             "dim", th.UI_XS, bg=th.BG, wraplength=th.px(420)).pack(anchor="w")
+        prow = tk.Frame(pf, bg=th.BG)
+        prow.pack(fill="x", pady=(4, 0))
+        pcb = ttk.Combobox(prow, state="readonly", width=26)
+        pcb.pack(side="left")
+
+        def presets() -> dict:
+            return _bolt_saved().get("__presets__", {})
+
+        def fill(sel=None):
+            names = sorted(presets(), key=str.lower)
+            pcb.configure(values=names)
+            if sel in names:
+                pcb.set(sel)
+            elif names:
+                pcb.current(0)
+            else:
+                pcb.set("")
+
+        def use():
+            p = presets().get(pcb.get())
+            if not p:
+                return
+            for k, v in enumerate(vs):
+                v.set(f"{float(p['adj'][k]):g}")
+            if p.get("bone") and p["bone"].lower() != b["bone"].lower():
+                messagebox.showinfo("Preset", f"Este preset foi feito no osso {p['bone']}; esta arma está em "
+                                    f"{b['bone']}. A posição pode não bater.", parent=dlg)
+
+        def save_as():
+            from tkinter import simpledialog
+            nm = simpledialog.askstring("Preset", "Nome do preset:", initialvalue=pcb.get() or
+                                        f"{b['model'].split('/')[-1]} - {b['bone']}", parent=dlg)
+            if not nm or not nm.strip():
+                return
+            nm = nm.strip()
+            d = _bolt_saved()
+            ps = d.setdefault("__presets__", {})
+            if nm in ps and not messagebox.askyesno("Preset", f"Já existe '{nm}'. Substituir?", parent=dlg):
+                return
+            ps[nm] = {"adj": list(adj), "bone": b["bone"], "model": b["model"]}
+            _bolt_save(d)
+            fill(nm)
+
+        def delete():
+            nm = pcb.get()
+            d = _bolt_saved()
+            if nm in d.get("__presets__", {}) and messagebox.askyesno("Preset", f"Apagar o preset '{nm}'?", parent=dlg):
+                del d["__presets__"][nm]
+                _bolt_save(d)
+                fill()
+        th.Button(prow, text="Usar", command=use).pack(side="left", padx=(6, 0))
+        th.Button(prow, text="Salvar como...", command=save_as).pack(side="left", padx=4)
+        th.Button(prow, text="Apagar", command=delete).pack(side="left")
+        fill()
+
+        def save():
+            d = _bolt_saved()
+            d[self._bolt_key(b)] = list(adj)
+            _bolt_save(d)
+            dlg.destroy()
+
+        def reset():
+            for k, v in enumerate(vs):
+                v.set(f"{MQ.ADJ0[k]:g}")
+        row = tk.Frame(dlg, bg=th.BG)
+        row.pack(fill="x", padx=12, pady=10)
+        th.Button(row, text="Salvar", style="Accent.TButton", command=save).pack(side="right")
+        th.Button(row, text="Zerar", command=reset).pack(side="right", padx=6)
 
     def add_bolton_file(self) -> bool:
         """Qualquer .igb (arma, acessório) preso num osso escolhido."""
@@ -776,12 +1376,19 @@ class MannequinMaker:
             b = self.bolt_all[i]
             try:
                 m = igb.load_model(core.read(b["path"]))
-                out.append({"model": m, "bone": b["bone"], "name": b["model"].split("/")[-1]})
+                adj = b.get("adj")
+                if adj is None:
+                    adj = b["adj"] = list(_bolt_saved().get(self._bolt_key(b), MQ.ADJ0))
+                out.append({"model": m, "bone": b["bone"], "name": b["model"].split("/")[-1], "adj": adj, "idx": i})
             except Exception as e:  # noqa: BLE001
                 bad.append(f"{b['model']}: {e}")
         self.bolt_models = out
+        keep = self.giz_cb.get()
+        vals = ["Personagem"] + [f"{k + 1}. {x['name']}" for k, x in enumerate(out)]
+        self.giz_cb.configure(values=vals)
+        self.giz_cb.current(vals.index(keep) if keep in vals else 0)
         names = ", ".join(x["name"] for x in out)
-        self.bolt_lbl.configure(text=("Boltons: " + names if out else "Boltons: nenhum") + (f"  ·  {len(bad)} não abriram" if bad else ""))
+        self.bolt_lbl.configure(text=("Na cena: " + names if out else "Nenhuma arma no mannequin") + (f"  ·  {len(bad)} não abriram" if bad else ""))
         if bad:
             messagebox.showwarning("Boltons", "Não consegui abrir:\n" + "\n".join(bad), parent=self.win)
         self.view.redraw()
@@ -823,6 +1430,12 @@ class MannequinMaker:
                                        filetypes=[("IGB", "*.igb")])
         if p:
             self._set_compare(os.path.basename(p), p)
+
+    def _on_animated(self):
+        sec = self.sections.get("loop")
+        if sec is not None and self.animated.get():
+            sec.toggle(True)   # animado: o movimento do loop passa a fazer sentido
+        self.view.redraw()
 
     def _yaw_changed(self):
         self.yaw_lbl.configure(text=f"{self.yaw.get():.0f}°")
@@ -905,7 +1518,8 @@ class MannequinMaker:
         self.win.update_idletasks()
         try:
             out, info = MQ.bake(self.data, v.cur, v.t, self.yaw.get(), v.lock.get(), self.floor.get(), self.front.get(),
-                                self._scale(), v.mirror.get(), self.bolt_models, self._offset())
+                                self._scale(), v.mirror.get(), self.bolt_models, self._offset(),
+                                bone_rot=self.bone_rot)
             out = self._without_hidden(out)
         except Exception as e:  # noqa: BLE001
             messagebox.showerror("Mannequin", f"Não consegui gravar a pose: {e}", parent=self.win)
@@ -1005,6 +1619,11 @@ class MannequinMaker:
             return messagebox.showerror("Mannequin", f"Não consegui gravar: {e}", parent=self.win)
         _after_change(self.host)
         msg = f"Mannequin gravado: {rel} ({self._pose_text()}, {self._info['vertices']} vértices)"
+        if self._info.get("bolton_error"):
+            messagebox.showwarning("Mannequin", "O mannequin foi gravado, mas SEM as armas: este formato de skin ainda não "
+                                   "aceita peças extras presas.\n\n(" + self._info["bolton_error"] + ")\n\nA pose, o tamanho "
+                                   "e a posição foram gravados normalmente.", parent=self.win)
+            msg += "  ·  sem as armas"
         self.status.configure(text=msg)
         try:
             self.host.status(msg)

@@ -329,6 +329,47 @@ def _kids(r: Reader, n):
                     yield y
 
 
+def _templates2(r: Reader, aset, attrs_l, kids_l, attrs, bind, geo, g_attrs, g_kids):
+    """Modelo de peça para skins do formato novo (igGeometryAttr2 + igVertexArray2: um igVertexData por dado)."""
+    s = r.shift
+    ga = next((a for a in r.list_(g_attrs) if r.is_(a, "igGeometryAttr2")), None)
+    if ga is None:
+        return None
+    va, ia = r.ref(r.f(ga, 4)), r.ref(r.f(ga, 5))
+    if not r.is_(va, "igVertexArray2") or (ia is not None and not r.is_(ia, "igIndexArray")):
+        return None
+    clist = r.ref(r.f(va, 3 + s))
+    if clist is None or not r.is_(clist, "igObjectList"):
+        return None
+    comps = {}
+    for c in r.list_(clist):
+        if not r.is_(c, "igVertexData"):
+            continue
+        k = r.f(c, 4 + s)
+        lst = r.ref(r.f(c, 3 + s))
+        if lst is None:
+            continue
+        want = {1: "igVec3fList", 2: "igVec3fList", 3: "igVec3fList", 4: "igVec2fList",
+                5: "igFloatList", 6: "igUnsignedCharList"}.get(k)
+        if want and r.is_(lst, want):
+            key = {1: "pos", 2: "nrm", 3: "nrm", 4: "uv", 5: "w", 6: "i"}[k]
+            comps.setdefault(key, (c, lst))
+    if not all(k in comps for k in ("pos", "nrm", "uv")):
+        return None
+    tex = r.ref(r.f(bind, 4))
+    if not r.is_(tex, "igTextureAttr"):
+        return None
+    img = r.ref(r.f(tex, 12))
+    mip = r.f(tex, 16)
+    if not r.is_(img, "igImage") or r.f(img, 11 + s) not in (5, 7, 13, 14, 15, 16, 65536, 65537):
+        return None
+    return {"aset": aset, "attrs_l": attrs_l, "kids_l": kids_l, "attrs": attrs, "bind": bind, "geo": geo,
+            "g_attrs": g_attrs, "g_kids": g_kids, "ga": ga, "va": va, "ia": ia, "tab": None, "streams": None,
+            "tex": tex, "img": img, "mip": r.ref(mip) if mip != -1 else None, "list_mem": r.f(attrs_l, 4 + s),
+            "idx_mem": r.f(ia, 2 + s) if ia is not None else None, "px_mem": r.f(img, 13 + s),
+            "v2": {"clist": clist, "clist_mem": r.f(clist, 4 + s), "comps": comps}}
+
+
 def _templates(r: Reader) -> dict:
     """Um conjunto completo de objetos de exemplo: attrset com textura -> geometria -> vértices/índices -> imagem."""
     s = r.shift
@@ -348,6 +389,9 @@ def _templates(r: Reader) -> dict:
             continue
         ga = next((a for a in r.list_(g_attrs) if r.is_(a, "igGeometryAttr1_5")), None)
         if ga is None:
+            t2 = _templates2(r, aset, attrs_l, kids_l, attrs, bind, geo, g_attrs, g_kids)
+            if t2 is not None:
+                return t2
             continue
         va, ia = r.ref(r.f(ga, 4)), r.ref(r.f(ga, 5))  # campos 4 e 5 em todas as versões
         if not r.is_(va, "igVertexArray1_1") or (ia is not None and not r.is_(ia, "igIndexArray")):
@@ -431,14 +475,23 @@ def _texture_bytes(rgba: np.ndarray | None, color, fmt: int, swap: bool):
     return W, H, ((ix[0::2] & 15) | ((ix[1::2] & 15) << 4)).astype(np.uint8).tobytes(), bytes(pal), max(W // 2, 1)
 
 
-def add_static_meshes(data: bytes, meshes: list[dict]) -> bytes:
-    """Acrescenta malhas paradas (sem ossos) ao grupo principal da skin, cada uma com a sua textura."""
+def add_static_meshes(data: bytes, meshes: list[dict], skinned_in_bms: bool = False) -> bytes:
+    """Acrescenta malhas paradas (sem ossos) ao grupo principal da skin, cada uma com a sua textura.
+    Igual aos mannequins com bolton que funcionam no jogo (ex.: Aquaman, 23201.igb): a peça fica parada, ao lado do
+    igBlendMatrixSelect, no mesmo grupo. skinned_in_bms=True põe dentro dele com peso 1 no osso (alternativa)."""
     if not meshes:
         return data
     app = Appender(data)
     r, s = app.r, app.r.shift
     T = _templates(r)
     parent, parent_kids = _parent_of_skin(r)
+    skinned = None
+    if skinned_in_bms and T.get("v2") and "w" in T["v2"]["comps"] and "i" in T["v2"]["comps"]:
+        for bms in r.of_type("igBlendMatrixSelect"):
+            kl = next((x for x in r.refs(bms) if r.is_(x, "igNodeList")), None)
+            if kl is not None and any(c.id == T["aset"].id for c in r.list_(kl)):
+                parent, parent_kids, skinned = bms, kl, True
+                break
     fmt = r.f(T["img"], 11 + s)
     order = r.f(T["img"], 6 + s)
     new_nodes = []
@@ -455,28 +508,64 @@ def add_static_meshes(data: bytes, meshes: list[dict]) -> bytes:
             pos, nrm, uv = pos[flat], nrm[flat], uv[flat]
             n = len(pos)
             need(n <= 65535, "Peça com vértices demais (máximo 65.535).")
-        st = T["streams"]
-        # vértices: tabela de streams (posição, normal, uv) -> igVertexArray1_1 sem pesos de osso
-        p_mem = app.add_mem(st[0], pos.astype("<f4").tobytes())
-        n_mem = app.add_mem(st[1] if st[1] != -1 else st[0], nrm.astype("<f4").tobytes())
-        u_mem = app.add_mem(st[11], uv.astype("<f4").tobytes())
-        table = [-1] * len(st)
-        table[0], table[1], table[11] = p_mem, n_mem, u_mem
-        t_mem = app.add_mem(T["tab"], struct.pack(f"<{len(table)}i", *table))
-        old_fmt = r.f(T["va"], 6 + s)
-        new_fmt = (old_fmt & ~0xFF0) | 0x3                  # posição + normal, sem pesos/índices de osso
-        va_ints = {2 + s: t_mem, 3 + s: n, 6 + s: new_fmt}
-        for slot in (7 + s, 8 + s, 10 + s):                  # blocos de pesos/índices (e o que mais houver) = nada
-            fd = T["va"].type.fields.get(slot)
-            if fd is not None and fd.kind == "igMemoryRefMetaField":
-                va_ints[slot] = -1
-        va = app.clone_obj(T["va"], va_ints)
-        if T["ia"] is not None:
-            i_mem = app.add_mem(T["idx_mem"], tris.astype("<u2").tobytes())
-            ia = app.clone_obj(T["ia"], {2 + s: i_mem, 3 + s: tris.size})
+        if T.get("v2"):
+            # formato novo: um igVertexData (com a sua lista) para posição, normal e uv; sem pesos nem índices de osso
+            V = T["v2"]
+            made = []
+            for key, data in (("pos", pos), ("nrm", nrm), ("uv", uv)):
+                comp, lst = V["comps"][key]
+                l_mem = app.add_mem(r.f(lst, 4 + s), data.astype("<f4").tobytes())
+                new_l = app.clone_obj(lst, {2 + s: n, 3 + s: n, 4 + s: l_mem})
+                made.append(app.clone_obj(comp, {3 + s: new_l}))
+            if skinned:
+                # peso 1 no osso da peça (índice local da paleta do igBlendMatrixSelect): fica presa na mão
+                k = max(1, r.f(V["comps"]["w"][0], 6 + s))
+                wv = np.zeros((n, k), "<f4")
+                wv[:, 0] = 1.0
+                iv = np.zeros((n, k), np.uint8)
+                iv[:, 0] = int(m.get("blend_local") or 0)
+                for key, raw in (("w", wv.tobytes()), ("i", iv.tobytes())):
+                    comp, lst = V["comps"][key]
+                    l_mem = app.add_mem(r.f(lst, 4 + s), raw)
+                    new_l = app.clone_obj(lst, {2 + s: n * k, 3 + s: n * k, 4 + s: l_mem})
+                    made.append(app.clone_obj(comp, {3 + s: new_l}))
+            c_list = app.add_list(V["clist"], made, V["clist_mem"])
+            va_ints = {3 + s: c_list}
+            stream_t = r.ref(r.f(T["va"], 4 + s))
+            if stream_t is not None and r.is_(stream_t, "igVertexStream"):
+                # cada malha tem o seu igVertexStream (como nas skins do jogo): compartilhar com o corpo faz o jogo
+                # usar o buffer de vértices do corpo e a peça some
+                va_ints[4 + s] = app.clone_obj(stream_t)
+            va = app.clone_obj(T["va"], va_ints)
+            if T["ia"] is not None:
+                i_mem = app.add_mem(T["idx_mem"], tris.astype("<u2").tobytes())
+                ia = app.clone_obj(T["ia"], {2 + s: i_mem, 3 + s: tris.size})
+            else:
+                ia = -1
+            ga = app.clone_obj(T["ga"], {4 + s: va, 5 + s: ia, 8 + s: len(tris)})
         else:
-            ia = -1
-        ga = app.clone_obj(T["ga"], {4: va, 5: ia, 6: 3, 7: len(tris)})
+            st = T["streams"]
+            # vértices: tabela de streams (posição, normal, uv) -> igVertexArray1_1 sem pesos de osso
+            p_mem = app.add_mem(st[0], pos.astype("<f4").tobytes())
+            n_mem = app.add_mem(st[1] if st[1] != -1 else st[0], nrm.astype("<f4").tobytes())
+            u_mem = app.add_mem(st[11], uv.astype("<f4").tobytes())
+            table = [-1] * len(st)
+            table[0], table[1], table[11] = p_mem, n_mem, u_mem
+            t_mem = app.add_mem(T["tab"], struct.pack(f"<{len(table)}i", *table))
+            old_fmt = r.f(T["va"], 6 + s)
+            new_fmt = (old_fmt & ~0xFF0) | 0x3                  # posição + normal, sem pesos/índices de osso
+            va_ints = {2 + s: t_mem, 3 + s: n, 6 + s: new_fmt}
+            for slot in (7 + s, 8 + s, 10 + s):                  # blocos de pesos/índices (e o que mais houver) = nada
+                fd = T["va"].type.fields.get(slot)
+                if fd is not None and fd.kind == "igMemoryRefMetaField":
+                    va_ints[slot] = -1
+            va = app.clone_obj(T["va"], va_ints)
+            if T["ia"] is not None:
+                i_mem = app.add_mem(T["idx_mem"], tris.astype("<u2").tobytes())
+                ia = app.clone_obj(T["ia"], {2 + s: i_mem, 3 + s: tris.size})
+            else:
+                ia = -1
+            ga = app.clone_obj(T["ga"], {4: va, 5: ia, 6: 3, 7: len(tris)})
         # textura
         W, H, px, pal, row = _texture_bytes(m.get("rgba"), m.get("color", (200, 200, 200, 255)), fmt, order == 100)
         x_mem = app.add_mem(T["px_mem"], px)
@@ -514,7 +603,10 @@ def add_static_meshes(data: bytes, meshes: list[dict]) -> bytes:
         geo = app.clone_obj_bytes(geo_t, _rename(app, geo_t, bytes(gbody), m.get("name") or "bolton"))
         # só a textura de cor (unidade 0): as outras unidades (mapas extras da skin) não servem para a peça
         attrs = [bind if a.id == T["bind"].id else a.id for a in T["attrs"]
-                 if not ((r.is_(a, "igTextureBindAttr") or r.is_(a, "igTextureStateAttr")) and r.f(a, 5) != 0)]
+                 if not ((r.is_(a, "igTextureBindAttr") or r.is_(a, "igTextureStateAttr")) and r.f(a, 5) != 0)
+                 # peça parada: sem o liga-pesos de osso do corpo (com ele ligado e sem pesos o jogo não desenha a malha;
+                 # no bolton do Aquaman ele não existe)
+                 and not (not skinned and r.is_(a, "igVertexBlendStateAttr"))]
         a_list = app.add_list(T["attrs_l"], attrs, T["list_mem"])
         k_list = app.add_list(T["kids_l"], [geo], T["list_mem"])
         aset_t = T["aset"]

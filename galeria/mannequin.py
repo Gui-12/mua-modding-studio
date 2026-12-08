@@ -68,6 +68,15 @@ FRONT_YAW = -90.0  # para a prévia: a "frente" do mannequin no jogo é +X (como
 def front_turn(skel, animation, t: float, lock_root: bool = True, bone: str = "Bip01 Pelvis", mirror: bool = False) -> float:
     """Quantos graus girar a pose para ela olhar para +X, como os mannequins originais e os personagens nas
     animações. A frente da pose de repouso vem do próprio esqueleto (cada skin pode estar virada para um lado)."""
+    ex = getattr(skel, "extra_rot", None)   # a frente vem da pose da animação, sem os giros feitos à mão
+    skel.extra_rot = None
+    try:
+        return _front_turn(skel, animation, t, lock_root, bone, mirror)
+    finally:
+        skel.extra_rot = ex
+
+
+def _front_turn(skel, animation, t, lock_root, bone, mirror) -> float:
     fb = A.body_axes(skel)[1]
     rest = -float(np.degrees(np.arctan2(fb[1], fb[0])))
     rest = (rest + 180.0) % 360.0 - 180.0
@@ -101,13 +110,14 @@ def _blend_normals(n, weights, idx, palette, mats) -> np.ndarray:
 
 def bake(data: bytes, animation, t: float, yaw: float = 0.0, lock_root: bool = True, floor: bool = True,
          face_front: bool = True, scale: float = 1.0, mirror: bool = False, boltons: list | None = None,
-         offset=(0.0, 0.0, 0.0)) -> tuple[bytes, dict]:
+         offset=(0.0, 0.0, 0.0), bone_rot: dict | None = None) -> tuple[bytes, dict]:
     """Grava na cópia da skin a pose de 'animation' no tempo t (None = pose de repouso), girada 'yaw' graus
     (depois de virar de frente, se face_front)."""
     model = igb.load_model(data)
     need(A.animatable(model), "Esta skin não tem pesos de osso: não dá para mudar a pose.")
     r = igb.Reader(data)
     skel = A.Skeleton.from_reader(r)
+    skel.extra_rot = dict(bone_rot) if bone_rot else None   # giros de osso feitos à mão ("Mexer os ossos")
     if face_front:
         yaw = yaw + front_turn(skel, animation, t, lock_root, mirror=mirror)
     mats = A.pose(skel, animation, t, lock_root=lock_root, mirror=mirror)
@@ -172,8 +182,11 @@ def bake(data: bytes, animation, t: float, yaw: float = 0.0, lock_root: bool = T
     res = bytes(out)
     if extra:
         from . import igbwrite
-        res = igbwrite.add_static_meshes(res, bolton_entries(extra))
-        info["boltons"] = len(extra)
+        try:
+            res = igbwrite.add_static_meshes(res, bolton_entries(extra, skel, model))
+            info["boltons"] = len(extra)
+        except igb.IgbError as e:   # skins do formato novo (igGeometryAttr2): ainda sem como prender peças
+            info["bolton_error"] = str(e)
     igb.load_model(res)  # confere que continua abrindo
     return res, info
 
@@ -221,6 +234,102 @@ def _normals(pos: np.ndarray, tris: np.ndarray) -> np.ndarray:
     return np.where(ln > 1e-12, n / np.maximum(ln, 1e-12), [0.0, 0.0, 1.0])
 
 
+ADJ0 = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0)   # x, y, z, giro x, y, z (graus), tamanho
+
+
+def _axis_rot(a, i, j) -> np.ndarray:
+    r = np.eye(3)
+    c, sn = np.cos(np.radians(a)), np.sin(np.radians(a))
+    r[i, i] = r[j, j] = c
+    r[i, j], r[j, i] = sn, -sn
+    return r
+
+
+def _euler_rot(rx, ry, rz) -> np.ndarray:
+    return _axis_rot(rx, 1, 2) @ _axis_rot(ry, 2, 0) @ _axis_rot(rz, 0, 1)
+
+
+def adjust_matrix(adj) -> np.ndarray:
+    """Ajuste da peça no espaço do osso (vetores-linha): tamanho, giro (x, y, z) e depois deslocamento."""
+    tx, ty, tz, rx, ry, rz, s = [float(v) for v in adj]
+    m = np.eye(4)
+    m[:3, :3] = (np.eye(3) * (s if s else 1.0)) @ _euler_rot(rx, ry, rz)
+    m[3, :3] = (tx, ty, tz)
+    return m
+
+
+def euler_from(Rm: np.ndarray, guess=(0.0, 0.0, 0.0)) -> list[float]:
+    """Giro X/Y/Z (graus, a convenção de adjust_matrix) que dá a rotação Rm. Parte do palpite (os valores de antes)."""
+    x = np.array(guess, float)
+    target = np.asarray(Rm, float).ravel()
+
+    def f(a):
+        return _euler_rot(*a).ravel()
+    for _ in range(40):
+        r = f(x) - target
+        if float(np.abs(r).max()) < 1e-10:
+            break
+        J = np.zeros((9, 3))
+        for k in range(3):
+            d = np.zeros(3)
+            d[k] = 1e-3
+            J[:, k] = (f(x + d) - f(x - d)) / 2e-3
+        dx, *_ = np.linalg.lstsq(J, -r, rcond=None)
+        x += dx
+    return [float((v + 180.0) % 360.0 - 180.0) for v in x]
+
+
+def bolton_frames(skel, animation, t: float, lock_root: bool, mirror: bool, boltons: list[dict],
+                  dz: float, yaw: float, scale: float, offset=(0.0, 0.0, 0.0)) -> list[dict | None]:
+    """Para arrastar a peça na tela: por bolton, o giro do osso (W3), o centro da peça no espaço do osso e na tela."""
+    A.pose(skel, animation, t, lock_root=lock_root, mirror=mirror)
+    R = _rot(yaw) * float(scale)
+    out = []
+    for b in boltons:
+        W = A.bone_world(skel, b["bone"])
+        if W is None or b.get("model") is None or not b["model"].meshes:
+            out.append(None)
+            continue
+        cm = np.concatenate([m.pos for m in b["model"].meshes]).astype(np.float64).mean(0)
+        L = adjust_matrix(b.get("adj") or ADJ0)
+        c_bone = (np.append(cm, 1.0) @ L)[:3]
+        w = (np.append(c_bone, 1.0) @ W)[:3]
+        w[2] += dz
+        out.append({"W3": W[:3, :3].copy(), "c_bone": c_bone, "center": w @ R + np.asarray(offset, np.float64),
+                    "R": R})
+    return out
+
+
+def move_adj(adj, frame: dict, d_screen) -> list[float]:
+    """Deslocamento na tela (espaço do mannequin) -> deslocamento da peça no espaço do osso."""
+    dt = np.asarray(d_screen, float) @ np.linalg.inv(frame["R"]) @ np.linalg.inv(frame["W3"])
+    out = list(adj)
+    for k in range(3):
+        out[k] = round(float(adj[k]) + float(dt[k]), 2)
+    return out
+
+
+_RING_IJ = {"x": (1, 2), "y": (2, 0), "z": (0, 1)}
+
+
+def rotate_adj(adj, frame: dict, deg: float, axis: str = "z") -> list[float]:
+    """Gira a peça em volta de um eixo da tela (x, y ou z = vertical), pelo centro dela; devolve o ajuste novo
+    (x, y, z, giros, tamanho)."""
+    W3 = frame["W3"]
+    R = frame.get("R")
+    Rd = _axis_rot(deg, *_RING_IJ[axis])
+    if R is not None:   # eixo da tela -> eixo do mundo (a tela tem o giro/tamanho do mannequin)
+        Rd = R @ Rd @ np.linalg.inv(R)
+    Rb = W3 @ Rd @ np.linalg.inv(W3)
+    s = float(adj[6]) or 1.0
+    L = adjust_matrix(adj)
+    M = L[:3, :3] @ Rb
+    c = frame["c_bone"]
+    t = (L[3, :3] - c) @ Rb + c
+    ang = euler_from(M / s, adj[3:6])
+    return [round(float(t[0]), 2), round(float(t[1]), 2), round(float(t[2]), 2)] + [round(a, 1) for a in ang] + [s]
+
+
 def place_boltons(skel, animation, t: float, lock_root: bool, mirror: bool, boltons: list[dict],
                   dz: float, yaw: float, scale: float, offset=(0.0, 0.0, 0.0)) -> list:
     """Malhas dos boltons ({'model': Model, 'bone', 'name'}) no lugar do osso na pose, com o mesmo chão/giro/tamanho
@@ -232,27 +341,42 @@ def place_boltons(skel, animation, t: float, lock_root: bool, mirror: bool, bolt
         W = A.bone_world(skel, b["bone"])
         if W is None or b.get("model") is None:
             continue
+        adj = b.get("adj")
+        L = adjust_matrix(adj) if adj and list(adj) != list(ADJ0) else None
         for m in b["model"].meshes:
             h = np.concatenate([m.pos.astype(np.float64), np.ones((len(m.pos), 1))], 1)
-            p = (h @ W)[:, :3]
+            p = (h @ (L @ W if L is not None else W))[:, :3]
             p[:, 2] += dz
             y = copy.copy(m)
             y.pos = (p @ R + np.asarray(offset, np.float64)).astype(np.float32)
             y.part = "bolton: " + b.get("name", "")
-            y.weights = y.palette = y.bone = None
+            y.bone = b["bone"]
+            y.weights = y.palette = None
             out.append(y)
     return out
 
 
-def bolton_entries(meshes) -> list[dict]:
-    """Malhas posadas -> o que o igbwrite precisa (posição, normal, uv, triângulos, textura)."""
+def bolton_entries(meshes, skel=None, model=None) -> list[dict]:
+    """Malhas posadas -> o que o igbwrite precisa (posição, normal, uv, triângulos, textura, osso na paleta)."""
+    pal = next((x.palette for x in (model.meshes if model is not None else []) if x.palette is not None), None)
     out = []
     for m in meshes:
         pos = m.pos.astype(np.float64)
         out.append({"name": (m.part or "bolton").replace("bolton: ", "bolton_").replace(" ", "_")[:40],
                     "pos": pos, "nrm": _normals(pos, m.tris.astype(np.int64)), "uv": m.uv, "tris": m.tris,
-                    "rgba": m.tex, "color": m.color})
+                    "rgba": m.tex, "color": m.color, "blend_local": _blend_local(skel, pal, getattr(m, "bone", None))})
     return out
+
+
+def _blend_local(skel, pal, bone) -> int:
+    """Índice local (na paleta do igBlendMatrixSelect) do osso onde a peça está presa; 0 se não achar."""
+    if skel is None or pal is None or not bone:
+        return 0
+    for nm, par, bm in skel.bones:
+        if nm.lower() == bone.lower() and bm >= 0:
+            hit = np.nonzero(np.asarray(pal) == bm)[0]
+            return int(hit[0]) if len(hit) else 0
+    return 0
 
 
 # ============================================================ transformar qualquer IGB (tamanho, giro, posição)

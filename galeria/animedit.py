@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import math
 import struct
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -31,6 +31,8 @@ class Edit:
     yaw: float = 0.0          # graus: gira o esqueleto inteiro em volta do eixo vertical (a raiz junto)
     loop_blend: float = 0.0   # segundos no fim que se misturam com o começo (o loop não dá tranco)
     lock_root: bool = False   # a raiz que anda fica parada no lugar (x, y), como 'Parado no lugar' da prévia
+    lock_z: bool = False      # junto com lock_root: a raiz também não sobe nem desce
+    frozen: dict = field(default_factory=dict)   # {osso: 'pos' | 'rot' | 'both'}: fica na pose de repouso
     fps: float = 30.0
 
 
@@ -112,13 +114,16 @@ def _sample(skel: anim.Skeleton, src: anim.Animation, edit: Edit, names: list[st
     idx = {nm: i for i, (nm, par, bm) in enumerate(bones)}
     if names is None:
         names = [nm for nm in src.tracks if nm in idx]
+        # osso girado à mão ("Mexer os ossos" do mannequin) sem trilha na animação: ganha uma, senão o giro some
+        names += [nm for nm in (getattr(skel, "extra_rot", None) or {}) if nm in idx and nm not in names]
     need(names, "Nenhuma trilha da animação casa com os ossos deste esqueleto (esqueleto de outro personagem?).")
     Q = {nm: np.zeros((n, 4)) for nm in names}
     V = {nm: np.zeros((n, 3)) for nm in names}
     keep_world = getattr(skel, "last_world", None)
     try:
         for k, t in enumerate(times):
-            anim.pose(skel, src, a + t * speed, use_trans=True, lock_root=edit.lock_root, mirror=edit.mirror)
+            anim.pose(skel, src, a + t * speed, use_trans=True, lock_root=edit.lock_root, mirror=edit.mirror,
+                      lock_z=edit.lock_z, freeze=edit.frozen)
             W = [w @ R for w in skel.last_world]
             # cada trilha é relativa ao pai COMO ELE FICA AO TOCAR: osso sem trilha (ex.: a raiz) não gira nem
             # espelha sozinho, então quem gira é o primeiro osso com trilha
@@ -173,6 +178,28 @@ def _finish(skel, srcs, times, Q, V, name, order) -> Baked:
     return Baked(name, times, tracks, order)
 
 
+def bone_motion(skel: anim.Skeleton, a: anim.Animation, n: int = 36):
+    """Posição de TODOS os ossos no mundo ao longo da animação: (tempos, P[n, ossos, 3]). Sem travas: é o movimento real."""
+    times = np.linspace(0.0, max(a.duration, 1e-3), n)
+    keep = getattr(skel, "last_world", None)
+    P = np.zeros((n, len(skel.bones), 3))
+    try:
+        for k, t in enumerate(times):
+            anim.pose(skel, a, float(t))
+            for i, w in enumerate(skel.last_world):
+                P[k, i] = w[3, :3]
+    finally:
+        skel.last_world = keep
+    return times, P
+
+
+def motion_stats(P: np.ndarray):
+    """Por osso: (percurso = quanto ele se afasta do próprio ponto médio, deriva = distância entre o 1º e o último quadro)."""
+    spread = np.linalg.norm(P.max(0) - P.min(0), axis=1)
+    drift = np.linalg.norm(P[-1] - P[0], axis=1)
+    return spread, drift
+
+
 def bake(skel: anim.Skeleton, src: anim.Animation, edit: Edit, name: str | None = None) -> Baked:
     times, Q, V, names = _sample(skel, src, edit)
     _loop_blend(Q, V, len(times), edit.loop_blend, edit.fps)
@@ -214,7 +241,7 @@ def bake_sequence(skel: anim.Skeleton, clips: list[Clip], edit: Edit, name: str 
     T, Qa, Va = None, None, None
     for c in clips:
         e = Edit(start=c.start, end=c.end, speed=c.speed, mirror=edit.mirror, yaw=edit.yaw, lock_root=edit.lock_root,
-                 fps=fps)
+                 lock_z=edit.lock_z, frozen=edit.frozen, fps=fps)
         t, Q, V, _ = _sample(skel, c.anim, e, names)
         if T is None:
             T, Qa, Va = t, Q, V

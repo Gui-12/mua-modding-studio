@@ -389,8 +389,9 @@ class ModelView(tk.Frame):
         self.redraw()
 
     # ---- animação ---------------------------------------------------------------
-    def set_animations(self, skin_data: bytes, set_paths, labels: dict | None = None, extra_btn=None):
-        """Liga a animação: esqueleto da skin + animações dos conjuntos (actors/<set>.igb)."""
+    def set_animations(self, skin_data: bytes, set_paths, labels: dict | None = None, extra_btn=None, whole=()):
+        """Liga a animação: esqueleto da skin + animações dos conjuntos (actors/<set>.igb).
+        Os conjuntos em `whole` entram inteiros: o nome que já existe ganha o nome do conjunto ao lado."""
         self.stop()
         self.anims = {}
         self.cur = None
@@ -411,6 +412,8 @@ class ModelView(tk.Frame):
             try:
                 for nm, a in anim.load_animations(core.read(p)).items():
                     a.source = os.path.splitext(os.path.basename(p))[0]
+                    if nm in self.anims and p in whole:
+                        nm = f"{nm} [{a.source}]"
                     self.anims.setdefault(nm, a)
             except Exception as e:  # noqa: BLE001
                 errs.append(f"{os.path.basename(p)}: {e}")
