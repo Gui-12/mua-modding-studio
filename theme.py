@@ -72,6 +72,17 @@ def set_default_dir(kind: str, path: str | None):
         pass
 
 
+def set_setting(key: str, value):
+    """Grava uma chave no settings.json preservando o resto."""
+    data = read_settings()
+    data[key] = value
+    try:
+        with open(SETTINGS, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=1, ensure_ascii=False)
+    except OSError:
+        pass
+
+
 def save_mode(mode: str):
     """Grava o tema preservando o resto do settings.json."""
     data = {}
@@ -1971,3 +1982,222 @@ class loading:
                 pass
         self._close()
         return False
+
+
+# ===========================================================================================================
+# Kit de módulos (Fase A da auditoria de UX): as janelas dos módulos usam as mesmas peças.
+#   ActionBar    1 ação principal + secundárias + "Mais" (o resto e o que é perigoso), desativa sem seleção
+#   DetailPane   painel de detalhe com estado vazio (ícone, título, frase, ação) até haver seleção
+#   toast        aviso que não bloqueia, com "Desfazer" opcional
+#   busy         véu de carregamento com barra de progresso sobre uma lista
+#   fit_columns  cabeçalhos de coluna que nunca cortam o texto
+# ===========================================================================================================
+class ActionBar(tk.Frame):
+    """Barra de ações de um painel de detalhe.
+
+        bar = th.ActionBar(parent)
+        bar.primary("Ouvir", self.listen)                  # azul; uma só por tela
+        bar.secondary("Exportar WAV...", self.export)
+        bar.more([("Abrir a pasta", self.open_work), ("Apagar...", self.wipe, True)])   # True = perigosa (vermelha, no fim)
+        bar.set_enabled(False)                             # sem seleção: tudo desativado
+    """
+
+    def __init__(self, parent, bg=None):
+        super().__init__(parent, bg=bg or _bg_of(parent))
+        self._flow = Flow(self)
+        self._flow.pack(fill="x")
+        self._buttons: list = []   # botões que dependem de haver seleção
+        self._menu_items: list = []
+        self._more_btn = None
+        self._enabled = True
+
+    def _add(self, text, command, accent, needs_selection=True, tip=None):
+        b = Button(self._flow, text=text, command=command, style="Accent.TButton" if accent else None)
+        self._flow.add(b)
+        if needs_selection:
+            self._buttons.append(b)
+        if tip:
+            tooltip(b, tip)
+        return b
+
+    def primary(self, text, command, needs_selection=True, tip=None):
+        return self._add(text, command, True, needs_selection, tip)
+
+    def secondary(self, text, command, needs_selection=True, tip=None):
+        return self._add(text, command, False, needs_selection, tip)
+
+    def more(self, items, text="Mais"):
+        """Menu 'Mais'. items: (texto, comando) | (texto, comando, perigosa) | (texto, [subitens]) para submenu |
+        None para separador. As perigosas vão para o fim, em vermelho."""
+        self._menu_items = list(items)
+        b = self._more_btn = Button(self._flow, text=text + "  " + glyph("down"), command=self._open_more)
+        self._flow.add(b)
+        return b
+
+    def _fill_menu(self, m, items, st):
+        normal = [i for i in items if i is None or len(i) < 3 or not i[2]]
+        danger = [i for i in items if i is not None and len(i) > 2 and i[2]]
+        for it in normal:
+            if it is None:
+                m.add_separator()
+            elif isinstance(it[1], (list, tuple)):
+                sub = tk.Menu(m, tearoff=0, bg=PANEL, fg=FG, activebackground=SEL, activeforeground=STRONG, bd=0,
+                              relief="flat", font=UI)
+                self._fill_menu(sub, it[1], st)
+                m.add_cascade(label=it[0], menu=sub, state=st)
+            else:
+                m.add_command(label=it[0], command=it[1], state=st)
+        if normal and danger:
+            m.add_separator()
+        for it in danger:
+            m.add_command(label=it[0], command=it[1], state=st, foreground=ERR_SOFT)
+
+    def build_menu(self, parent=None):
+        m = tk.Menu(parent or self, tearoff=0, bg=PANEL, fg=FG, activebackground=SEL, activeforeground=STRONG, bd=0,
+                    relief="flat", font=UI)
+        self._fill_menu(m, self._menu_items, "normal" if self._enabled else "disabled")
+        return m
+
+    def popup(self, x, y):
+        """Mesmo menu do 'Mais', para o botão direito numa lista."""
+        m = self.build_menu()
+        try:
+            m.tk_popup(x, y)
+        finally:
+            m.grab_release()
+
+    def _open_more(self):
+        b = self._more_btn
+        self.popup(b.winfo_rootx(), b.winfo_rooty() + b.winfo_height())
+
+    def set_enabled(self, on: bool):
+        self._enabled = bool(on)
+        for b in self._buttons + ([self._more_btn] if self._more_btn is not None else []):
+            try:
+                b.configure(state="normal" if on else "disabled")
+            except tk.TclError:
+                pass
+
+
+class DetailPane(tk.Frame):
+    """Painel de detalhe com estado vazio. Monte o conteúdo em `.body`; sem seleção aparece só a mensagem.
+
+        pane = th.DetailPane(right, "play", "Nenhuma faixa escolhida", "Escolha uma faixa na lista para ouvir...")
+        ... coloque os widgets em pane.body ...
+        pane.show(True)   # quando houver seleção
+    """
+
+    def __init__(self, parent, icon, title, text, action=None, action_label=None, bg=PANEL):
+        super().__init__(parent, bg=bg)
+        self.body = tk.Frame(self, bg=bg)
+        self.empty = tk.Frame(self, bg=bg)
+        box = tk.Frame(self.empty, bg=bg)
+        box.place(relx=.5, rely=.40, anchor="center")
+        tk.Label(box, text=glyph(icon), font=("Segoe MDL2 Assets", 30), bg=bg, fg=FAINT).pack()
+        self.empty_title = tk.Label(box, text=title, font=H3, bg=bg, fg=STRONG)
+        self.empty_title.pack(pady=(10, 4))
+        self.empty_text = tk.Label(box, text=text, font=UI, bg=bg, fg=DIM, justify="center", wraplength=px(420))
+        self.empty_text.pack()
+        if action and action_label:
+            Button(box, text=action_label, command=action).pack(pady=(14, 0))
+        self.body.place(relx=0, rely=0, relwidth=1, relheight=1)
+        self.empty.place(relx=0, rely=0, relwidth=1, relheight=1)
+        self._shown = None
+        self.show(False)
+
+    def set_empty(self, title=None, text=None):
+        if title is not None:
+            self.empty_title.configure(text=title)
+        if text is not None:
+            self.empty_text.configure(text=text)
+
+    def show(self, has_content: bool):
+        if has_content == self._shown:
+            return
+        self._shown = has_content
+        (self.body if has_content else self.empty).tkraise()
+
+
+def toast(widget, text: str, kind: str = "ok", undo=None, ms: int = 5000):
+    """Aviso no pé da janela; não bloqueia. `undo` (função) mostra o link "Desfazer"."""
+    top = widget.winfo_toplevel()
+    old = getattr(top, "_toast", None)
+    if old is not None:
+        try:
+            old.destroy()
+        except tk.TclError:
+            pass
+    col = {"ok": OK, "warn": WARN_SOFT, "err": ERR_SOFT}.get(kind, ACCENT)
+    f = tk.Frame(top, bg=SURFACE, highlightthickness=1, highlightbackground=col)
+    row = tk.Frame(f, bg=SURFACE)
+    row.pack(padx=12, pady=8)
+    tk.Label(row, text=glyph({"ok": "check", "warn": "warn", "err": "error"}.get(kind, "info")), font=ICON, bg=SURFACE,
+             fg=col).pack(side="left", padx=(0, 8))
+    tk.Label(row, text=text, font=UI, bg=SURFACE, fg=STRONG, wraplength=px(520), justify="left").pack(side="left")
+
+    def close():
+        try:
+            f.destroy()
+        except tk.TclError:
+            pass
+        if getattr(top, "_toast", None) is f:
+            top._toast = None
+    if undo is not None:
+        u = tk.Label(row, text="Desfazer", font=UI_SB, bg=SURFACE, fg=ACCENT, cursor="hand2")
+        u.pack(side="left", padx=(14, 0))
+        u.bind("<Button-1>", lambda e: (close(), undo()))
+    x = tk.Label(row, text=glyph("close"), font=ICON_S, bg=SURFACE, fg=DIM, cursor="hand2")
+    x.pack(side="left", padx=(12, 0))
+    x.bind("<Button-1>", lambda e: close())
+    f.place(relx=.5, rely=1.0, anchor="s", y=-px(18))
+    f.lift()
+    top._toast = f
+    f.after(ms, close)
+    return f
+
+
+class busy:
+    """Véu de carregamento sobre uma lista/painel: barra de progresso + texto. `.say(texto)` troca o texto,
+    `.close()` tira. Evita a tela vazia 'travada' enquanto a lista é lida."""
+
+    def __init__(self, parent, text="Carregando..."):
+        bg = _bg_of(parent)
+        self.f = tk.Frame(parent, bg=bg)
+        box = tk.Frame(self.f, bg=bg)
+        box.place(relx=.5, rely=.4, anchor="center")
+        self.lbl = tk.Label(box, text=text, font=UI, bg=bg, fg=DIM)
+        self.lbl.pack(pady=(0, 10))
+        self.bar = ttk.Progressbar(box, mode="indeterminate", length=px(200))
+        self.bar.pack()
+        self.bar.start(14)
+        self.f.place(relx=0, rely=0, relwidth=1, relheight=1)
+        self.f.lift()
+
+    def say(self, text):
+        try:
+            self.lbl.configure(text=text)
+        except tk.TclError:
+            pass
+
+    def close(self):
+        try:
+            self.bar.stop()
+            self.f.destroy()
+        except tk.TclError:
+            pass
+
+
+def fit_columns(tree: ttk.Treeview, pad: int = 28):
+    """Largura mínima de cada coluna para o título do cabeçalho caber inteiro (nada de 'Quem ch')."""
+    try:
+        f = tkfont.nametofont("TkHeadingFont")
+    except tk.TclError:
+        f = tkfont.Font(font=UI_S)
+    for c in tuple(tree["columns"]) + ("#0",):
+        try:
+            need = f.measure(str(tree.heading(c, "text"))) + px(pad)
+            if int(tree.column(c, "width")) < need:
+                tree.column(c, width=need)
+            tree.column(c, minwidth=min(need, int(tree.column(c, "width"))))
+        except tk.TclError:
+            pass

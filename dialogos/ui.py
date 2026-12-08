@@ -64,7 +64,7 @@ class DialogWindow(tk.Toplevel):
         self.host, self.proj = host, host.proj
         self.title("Diálogos (roteiro)")
         self.configure(bg=th.PANEL)
-        extras.fit(self, 1400, 880)
+        extras.fit(self, 1400, 880, key="dialogos", esc=False)
         th.dialog_header(self, "Diálogos  ·  roteiro das conversas", "edit", th.PURPLE)
         self.cid: str | None = None
         self.maps: list[str] = []

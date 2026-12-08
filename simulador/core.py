@@ -142,17 +142,21 @@ def arena_map(proj, zone: str) -> str | None:
 _ARENA: dict = {}
 
 
-def arena_info(proj, zone: str) -> dict:
+def arena_info(proj, zone: str, root: Node | None = None) -> dict:
     """{'slots': {n: nome do ponto}, 'pos': {n: [(x, y)]}, 'starts': [(nome, x, y)] (início do jogador),
-    'hero_scripts': [(script, herói)], 'map': caminho ou None}."""
+    'hero_scripts': [(script, herói)], 'map': caminho ou None}. root: .engb da arena ainda não gravado (edição)."""
     p = arena_map(proj, zone)
-    if not p:
-        return {"slots": {}, "pos": {}, "starts": [], "hero_scripts": [], "map": None}
-    mt = os.path.getmtime(p)
-    c = _ARENA.get(p)
-    if c and c[0] == mt:
-        return c[1]
-    root = proj.load(p)
+    if root is None:
+        if not p:
+            return {"slots": {}, "pos": {}, "starts": [], "hero_scripts": [], "map": None}
+        mt = os.path.getmtime(p)
+        c = _ARENA.get(p)
+        if c and c[0] == mt:
+            return c[1]
+        root = proj.load(p)
+    else:
+        mt = None
+        p = p or "(nova)"
     slots = {}
     for e in root.walk():
         if e.get("slot"):
@@ -189,8 +193,17 @@ def arena_info(proj, zone: str) -> dict:
         for m in re.finditer(r"""hero\s*==\s*["']([^"']+)["']""", t):
             hero.append((s, m.group(1)))
     info = {"slots": slots, "pos": pos, "starts": starts, "hero_scripts": sorted(set(hero)), "map": p}
-    _ARENA[p] = (mt, info)
+    if mt is not None:
+        _ARENA[p] = (mt, info)
     return info
+
+
+def slot_names_of(root: Node) -> dict:
+    out = {}
+    for e in root.children:
+        if e.name == "entity" and (e.get("classname") or "").lower() == "playerstartent" and e.get("slot"):
+            out[e.get("slot")] = e.get("name")
+    return out
 
 
 # ------------------------------------------------------------------ discos
@@ -229,8 +242,11 @@ def disc_world_files(proj, map_rel: str) -> list[str]:
 
 
 # ------------------------------------------------------------------ conferência
-def check(proj, root: Node, c: Node) -> tuple[list[str], list[str]]:
-    """(erros, avisos) de uma missão."""
+def check(proj, root: Node, c: Node, pending: dict | None = None) -> tuple[list[str], list[str]]:
+    """(erros, avisos) de uma missão. pending: {'arena': Node ARENA nova, 'roots': {zona: Node .engb editado}}."""
+    pending = pending or {}
+    if pending.get("arena") is not None and arena_of(root, c.get("arena") or "") is None:
+        root = Node(root.name, list(root.attrs), list(root.children) + [pending["arena"]])
     E, W = [], []
     heroes, npcs = herostat(proj), npcstat(proj)
     name = c.get("name") or "?"
@@ -242,7 +258,8 @@ def check(proj, root: Node, c: Node) -> tuple[list[str], list[str]]:
     if a is None:
         E.append(f"arena '{c.get('arena')}' não existe (ARENA com esse title)")
     else:
-        info = arena_info(proj, a.get("zone") or "")
+        z = a.get("zone") or ""
+        info = arena_info(proj, z, (pending.get("roots") or {}).get(z))
         slots = info["slots"]
         if not info["map"]:
             W.append(f"o mapa da arena (maps/{a.get('zone')}.engb) não está no mod: não dá para conferir os slots")
@@ -350,15 +367,35 @@ def _sync_course_in(root: Node, new: Node, old_name: str, keep_title: bool):
         root.children.append(n)
 
 
-def build_plan(proj, sim_root: Node, c: Node, original_name: str | None, new_files: dict | None = None) -> Plan:
-    """c = COURSE editado. original_name = nome antes (None = missão nova). new_files: cópias de conversas."""
+def build_plan(proj, sim_root: Node, c: Node, original_name: str | None, new_files: dict | None = None,
+               pending: dict | None = None) -> Plan:
+    """c = COURSE editado. original_name = nome antes (None = missão nova). new_files: cópias de conversas.
+    pending: {'arena': dict de arena.new_arena (arena nova), 'roots': {zona: {caminho: Node}} (pontos editados)}."""
     name = c.get("name")
     plan = Plan(name)
     L, W, E = plan.lines, plan.warnings, plan.errors
     is_new = original_name is None
+    pending = pending or {}
+    na = pending.get("arena")
+    roots = pending.get("roots") or {}
     for k in c.walk():
         sort_attrs(k)
-    E0, W0 = check(proj, sim_root, c)
+    first_roots = {z: next(iter(rs.values())) for z, rs in roots.items() if rs}
+    E0, W0 = check(proj, sim_root, c, {"arena": na["arena"] if na else None, "roots": first_roots})
+    arena_lines = []
+    if na:
+        arena_lines.extend(na["lines"])
+        for p, r in na["changes"].items():
+            if p not in roots.get(na["zone"], {}):
+                plan.changes[p] = r
+        plan.copies.extend(na["copies"])
+        W0 = [w for w in W0 if "não está no mod: não dá para conferir" not in w]
+    for z, rs in roots.items():
+        for p, r in rs.items():
+            plan.changes[p] = r
+        if rs:
+            n = len(slot_names_of(next(iter(rs.values()))))
+            arena_lines.append(f"  mapa da arena maps/{z}: pontos (slots) editados, {n} no total")
     # na conferência o pacote/chrb de missão nova ainda não existe: o plano cria
     E += [e for e in E0 if not (is_new and "packages/generated/simulations" in e)]
     creating = set((new_files or {}).get("conv_map", {}).values())
@@ -373,6 +410,9 @@ def build_plan(proj, sim_root: Node, c: Node, original_name: str | None, new_fil
         if not is_new and course(r, original_name) is None:
             W.append(f"{os.path.basename(p)} não tem {original_name}: a missão é acrescentada nele")
         _sync_course_in(r, c, original_name or name, keep_title=(ext != "engb" and not is_new))
+        if na and arena_of(r, na["arena"].get("title")) is None:
+            r.children.insert(max([i for i, k in enumerate(r.children) if k.name == "ARENA"] or [-1]) + 1,
+                              na["arena"].clone())
         plan.changes[p] = r
     L.append("  data/simulator: " + ", ".join(os.path.basename(p) for p in sim_paths(proj).values()))
     # pacote da missão
@@ -431,10 +471,12 @@ def build_plan(proj, sim_root: Node, c: Node, original_name: str | None, new_fil
         plan.changes[cp] = chrb
         L.append(f"  lista de personagens {os.path.relpath(cp, proj.root)}: " + ", ".join(want))
     # conversas copiadas (missão nova)
-    for src, dst in (new_files or {}).get("conv_files", []):
-        plan.copies.append((src, dst))
-    if plan.copies:
-        L.append(f"  {len(plan.copies)} arquivo(s) de conversa copiados para a pasta nova (edite no Diálogos)")
+    conv = (new_files or {}).get("conv_files", [])
+    plan.copies.extend(conv)
+    if conv:
+        L.append(f"  {len(conv)} arquivo(s) de conversa copiados para a pasta nova (edite no Diálogos)")
+    if arena_lines:
+        L += [""] + arena_lines
     return plan
 
 
@@ -536,7 +578,7 @@ def duplicate_disc(proj, disc: dict, new_course: str) -> tuple[str, dict]:
 # ------------------------------------------------------------------ gravar / desfazer
 def apply(proj, changes: dict, copies: list, label: str) -> dict:
     """Grava com backup (pasta de backups do MUA Studio + histórico do módulo). Devolve o registro."""
-    blobs = {p: checked_bytes(r) for p, r in changes.items()}
+    blobs = {p: (bytes(r) if isinstance(r, (bytes, bytearray)) else checked_bytes(r)) for p, r in changes.items()}
     rid = time.strftime("%Y-%m-%d_%H%M%S") + "_" + re.sub(r"[^A-Za-z0-9_]+", "_", label)[:40]
     rdir = os.path.join(HISTORY_DIR, rid)
     rec = {"id": rid, "date": time.strftime("%Y-%m-%d %H:%M"), "label": label, "root": proj.root,

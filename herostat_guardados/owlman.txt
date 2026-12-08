@@ -1,0 +1,52 @@
+   stats {
+ailevel = 1 ;
+autospend = bruiser_light ;
+body = 6 ;
+characteranims = 07_owlman ;
+charactername = Owlman ;
+level = 1 ;
+menulocation = 46 ;
+mind = 8 ;
+name = Owlman ;
+playable = true ;
+powerstyle = ps_owlman ;
+scriptlevel = 3 ;
+skin = 0716 ;
+skin_01_name = Variation 1 ;
+skin_02 = 17 ;
+skin_02_name = Variation 2 ;
+sounddir = owlman_m ;
+strength = 6 ;
+team = hero ;
+textureicon = 17 ;
+   talent {
+   level = 1 ;
+   name = owlman_p1 ;
+   }
+
+   talent {
+   level = 1 ;
+   name = owlman_zip ;
+   }
+
+   talent {
+   level = 1 ;
+   name = leadership ;
+   }
+
+   talent {
+   level = 1 ;
+   name = block ;
+   }
+
+   talent {
+   level = 1 ;
+   name = fightstyle_default ;
+   }
+
+   talent {
+   level = 1 ;
+   name = melee_moves ;
+   }
+
+}

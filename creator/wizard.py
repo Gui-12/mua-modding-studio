@@ -160,7 +160,7 @@ class CreatorWindow(tk.Toplevel):
         self.settings = load_settings()
         self.title("Criar personagem do zero")
         self.configure(bg=th.PANEL)
-        extras.fit(self, 1180, 860)
+        extras.fit(self, 1180, 860, key="creator", esc=False)
         th.dialog_header(self, "Criar personagem do zero", "people", th.ACCENT)
         self.viewer = viewer.Viewer(self.settings.get("insight", ""))
         self.last_dir = self.settings.get("last_dir", "")
@@ -285,8 +285,11 @@ class CreatorWindow(tk.Toplevel):
         for k, f in self.pages.items():
             f.pack_forget()
         self.pages[key].pack(fill="both", expand=True)
+        self._seen = max(getattr(self, "_seen", 0), i)
         for j, (row, ic, t) in enumerate(self.step_lbls):
             cur = j == i
+            done = j < i and j < self._seen + 1 and self.base is not None
+            t.configure(text=("✓ " if done else "") + f"{j + 1}. {STEPS[j][1]}")
             bg = th.SEL if cur else self.side["bg"]
             for w in (row, ic, t):
                 w.configure(bg=bg)
@@ -313,11 +316,13 @@ class CreatorWindow(tk.Toplevel):
         self.base_cb.pack(side="left", padx=8)
         self.base_cb.bind("<<ComboboxSelected>>", lambda e: self.after_idle(self.base_changed), add="+")
         th.Button(row, text="Ver skins no Insight", command=lambda: (self.nb.select(self.view_tab), self.view_char(self.base))).pack(side="left")
-        self.base_info = extras._text(f, height=24)
-        self.base_info.pack(fill="both", expand=True, pady=(10, 0))
-        extras.show_plan(self.base_info, "Escolha um personagem. Ele não é alterado: tudo é copiado com o nome novo.\n\n"
-                         "Dica do guia: prefira alguém com animações parecidas com as do personagem que você quer criar "
-                         "(o guia usa o Beast como base para o Puck).")
+        self.base_pane = th.DetailPane(f, "people", "Escolha o personagem-base",
+                                       "Ele não é alterado: tudo é copiado com o nome novo. Prefira alguém com animações "
+                                       "parecidas com as do personagem que você quer criar (o guia usa o Beast como base "
+                                       "para o Puck).", bg=th.PANEL)
+        self.base_pane.pack(fill="both", expand=True, pady=(10, 0))
+        self.base_info = extras._text(self.base_pane.body, height=24)
+        self.base_info.pack(fill="both", expand=True)
 
     def base_changed(self):
         i = self.base_cb.current()
@@ -325,6 +330,7 @@ class CreatorWindow(tk.Toplevel):
             return
         c = self.chars[i]
         self.base = c
+        self.base_pane.show(True)
         s = builder.suggest(c, self.host.proj)
         if not self.v["num"].get().strip():
             self.v["num"].set(s["num"])

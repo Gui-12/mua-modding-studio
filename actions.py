@@ -84,6 +84,16 @@ def _is_created(app, ctx):
     return ctx.char is not None and getattr(ctx.char.proj, "kind", "") == "criado"
 
 
+def _from_other(app, ctx):
+    """Personagem de outra pasta carregada (outro jogo / avulso): pode ser instalado no jogo principal."""
+    c = ctx.char
+    if c is None or getattr(c, "is_npc", False) or getattr(c.proj, "kind", "") == "criado":
+        return False
+    main = getattr(app, "proj", None)
+    return main is not None and c.proj is not main and \
+        os.path.normcase(os.path.abspath(c.proj.root)) != os.path.normcase(os.path.abspath(main.root))
+
+
 def _herostat_of(ctx):
     c = ctx.char
     return getattr(c.proj, "snippets", {}).get(c.name.lower()) or c.proj.herostat_path
@@ -125,6 +135,11 @@ def _is_image(app, ctx):
     return bool(ctx.path) and ctx.path.lower().endswith(IMAGE_EXTS + (".igb",))
 
 
+def _pick_maptex(a, c):
+    import maptex
+    maptex.MapPicker(a, a.proj, lambda zone: maptex.open_map_textures(a, zone, a), "Texturas de qual mapa?")
+
+
 def _pick_textures(app, ctx):
     """Card 'Texturas de IGB': a função da Galeria precisa de um .igb; escolhe o arquivo e chama a mesma função."""
     from tkinter import filedialog
@@ -152,6 +167,9 @@ AREA_CARDS = {
         ("asset.igb", "Visualizador de IGB", "Skin, HUD, mannequin e acessórios em 3D, sem o Insight."),
         ("asset.image", "Editor de Imagem", "Estilo Photoshop: .psd com camadas, HUDs, ícones e telas de loading."),
         ("asset.loadscreens", "Loadscreens", "Todas as telas de loading por ato, personagem e zona; editar e criar."),
+        ("asset.musicas", "Músicas do jogo", "Exploração, combate (2 camadas) e ambiente de cada fase e missão: ouvir, trocar, SoundCraft."),
+        ("asset.videos", "Vídeos do jogo", "Cinemáticas, finais e briefings (.sfd): assistir, legendas e editar no FilmCraft."),
+        ("asset.maptex", "Texturas de mapa", "Texturas de cada mapa: trocar, levar para outros mapas e deixar em movimento."),
         ("asset.textures", "Texturas de IGB", "Escolha um .igb: exportar as texturas em PNG e carregar por cima, com backup."),
         ("asset.fx", "Efeitos e models", "Copiar efeitos e models entre personagens."),
         ("asset.skinpack", "Pacote de skins", "Trajes de uma pasta ou .zip: abre Skins e HUDs do personagem selecionado."),
@@ -162,6 +180,8 @@ AREA_CARDS = {
         ("create.clone", "Clonar / novo mod", "Parte de um personagem existente, com outro nome e número."),
         ("create.install", "Instalar personagem", "De uma pasta ou de um .zip, com o herostat."),
         ("create.export", "Compilar / exportar", "Salva o personagem selecionado pronto numa pasta."),
+        ("create.mannequin", "Criar mannequin", "Pose (ou animação em loop) do personagem para o menu de seleção."),
+        ("create.animation", "Criar animação", "A partir de outra: cortar, fazer loop, velocidade, espelhar e girar."),
     ],
 }
 
@@ -211,6 +231,9 @@ def register_defaults():
     R(Action("asset.igb", "Visualizador de IGB (skin, HUD, mannequin)...", ("app",), _galeria("view_igb"), menu="Assets"))
     R(Action("asset.image", "Editor de Imagem (PSD, HUDs, ícones)...", ("app",), lambda a, c: a.image_editor(), menu="Assets"))
     R(Action("asset.loadscreens", "Loadscreens (telas de loading)...", ("app",), lambda a, c: a.loadscreens(), menu="Assets"))
+    R(Action("asset.musicas", "Músicas do jogo (fases, combate, simulador, SoundCraft)...", ("app",), lambda a, c: a.musicas(), menu="Assets"))
+    R(Action("asset.videos", "Vídeos do jogo (cinemáticas, legendas, FilmCraft)...", ("app",), lambda a, c: a.videos(), menu="Assets"))
+    R(Action("asset.maptex", "Texturas de mapa (trocar, copiar, em movimento)...", ("app",), _pick_maptex, menu="Assets"))
     R(Action("asset.fx", "Efeitos e models...", ("app",), lambda a, c: a.copy_resources(c.char), menu="Assets"))
     R(Action("asset.textures", "Texturas de IGB...", ("app",), _pick_textures, menu="Assets"))
     R(Action("asset.skinpack", "Pacote de skins (em Skins e HUDs)...", ("app",),
@@ -223,6 +246,10 @@ def register_defaults():
              menu="Criar"))
     R(Action("create.export", "Compilar personagem (salvar numa pasta)...", ("app",), lambda a, c: a.export_character(c.char),
              menu="Criar"))
+    R(Action("create.mannequin", "Criar mannequin (pose ou animado)...", ("app",),
+             lambda a, c: a.galeria("create_mannequin", c.char), menu="Criar"))
+    R(Action("create.animation", "Criar animação (cortar, loop, espelhar)...", ("app",),
+             lambda a, c: a.galeria("create_animation", c.char), menu="Criar"))
 
     # ================================================================ personagem (herói, criado, avulso, outro jogo) e NPC
     R(Action("char.sheet", "Abrir ficha", ("char",), lambda a, c: a.open_sheet(c.char), default=True))
@@ -247,6 +274,8 @@ def register_defaults():
     R(Action("vis.mannequin", "Criar mannequin (pose)...", ("char",), _galeria("make_mannequin", _ch), group="Visual"))
     R(Action("vis.fx", "Efeitos e models...", ("char", "npc"), lambda a, c: a.copy_resources(c.char), group="Visual"))
     R(Action("vis.power_colors", "Cores dos poderes...", ("char",), lambda a, c: a.power_colors(c.char), group="Visual"))
+    R(Action("vis.fx_remove", "Remover efeitos dos golpes...", ("char",),
+             lambda a, c: __import__("fx_remove").open_dialog(a, c.char), group="Visual"))
     R(Action("anim.mixer", "Mixer de animações...", ("char", "npc"), lambda a, c: a.anim_mixer(c.char), group="Animação e som"))
     R(Action("anim.audio", "Editor de áudio...", ("char", "npc"), lambda a, c: a.audio_editor(c.char), group="Animação e som"))
     R(Action("anim.test", "Testar golpes...", ("char", "npc"), _galeria("test_move", _ch), group="Animação e som",
@@ -254,6 +283,8 @@ def register_defaults():
     R(Action("npc.where", "Onde aparece / usar em mapas...", ("npc",), lambda a, c: a.npc_spawner(c.char.name, where=True)))
     R(Action("char.lines", "Falas nos diálogos...", ("char", "npc"), lambda a, c: a.dialogos(speaker=c.char.name)))
     R(Action("mg.clone", "Clonar / novo mod...", ("char",), lambda a, c: a.clone_character(c.char), group="Gerenciar"))
+    R(Action("mg.install_here", "Instalar no meu jogo...", ("char",), lambda a, c: a.galeria("install_character", char=c.char),
+             group="Gerenciar", when=_from_other))
     R(Action("mg.export", "Compilar (salvar numa pasta)...", ("char",), lambda a, c: a.export_character(c.char), group="Gerenciar"))
     R(Action("mg.export_npc", "Compilar NPC (salvar numa pasta)...", ("npc",), _export_npc, group="Gerenciar"))
     R(Action("mg.check", "Verificar arquivos...", ("char", "npc"), _galeria("check_character", _ch), group="Gerenciar"))
@@ -265,6 +296,8 @@ def register_defaults():
     R(Action("pw.open_ps", "Abrir no powerstyle", ("power",), lambda a, c: a.open_power(c.char, c.talent, c.move)))
     R(Action("pw.open_talent", "Abrir o talento", ("power",), lambda a, c: a.open_talent(c.talent, c.char)))
     R(Action("pw.colors", "Cores do poder...", ("power",), lambda a, c: a.power_colors(c.char, c.talent)))
+    R(Action("pw.fx_remove", "Remover efeitos dos golpes...", ("power",),
+             lambda a, c: __import__("fx_remove").open_dialog(a, c.char, c.talent)))
     R(Action("pw.rename", "Renomear / editar descrição...", ("power",), lambda a, c: a.rename_power(c.char, c.talent), "F2"))
     R(Action("pw.icon", "Trocar ícone...", ("power",), lambda a, c: a.galeria("open_icons", c.char, talent=c.talent)))
     R(Action("pw.test", "Testar golpe", ("power",), lambda a, c: a.galeria("test_move", c.char, c.move or None)))

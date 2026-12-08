@@ -183,11 +183,14 @@ def height(model) -> float:
     return float(allp[:, 2].max() - allp[:, 2].min())
 
 
-def side_by_side(model, other, gap: float = 12.0):
+def side_by_side(model, other, gap: float = 12.0, offset=(0.0, 0.0, 0.0)):
     """Junta 'other' (outro mannequin, como está no arquivo) ao lado de 'model', no mesmo chão, para comparar
-    o tamanho. Fica em +Y: à direita na vista Frente (de +X). Devolve (modelo junto, altura do outro)."""
+    o tamanho. Fica em +Y: à direita na vista Frente (de +X). Devolve (modelo junto, altura do outro).
+    offset = quanto 'model' foi deslocado: o outro fica ao lado da posição original (no lugar fixo do chão),
+    não segue o personagem quando ele é movido."""
     out = copy.copy(model)
     mine = np.concatenate([m.pos for m in model.meshes if _kind(m) != "rigid"]).astype(np.float64)
+    mine = mine - np.asarray(offset, np.float64)
     theirs = np.concatenate([m.pos for m in other.meshes]).astype(np.float64)
     dy = mine[:, 1].max() + gap - theirs[:, 1].min()
     dz = mine[:, 2].min() - theirs[:, 2].min()
@@ -346,3 +349,29 @@ def transform_igb(data: bytes, scale: float = 1.0, yaw: float = 0.0, offset=(0.0
     res = bytes(out)
     igb.load_model(res)
     return res, info
+
+
+# ============================================================ movimento animado (chaves de posição no loop)
+def path_offsets(keys, times, base=(0.0, 0.0, 0.0)) -> np.ndarray:
+    """Deslocamento (x, y, z) em cada tempo, a partir de chaves [(t, (x, y, z)), ...]: entre duas chaves a posição
+    sai devagar de uma e chega devagar na outra (sem tranco); antes da primeira e depois da última fica parada nela.
+    Sem chaves: 'base' o tempo todo. Para um loop sem pulo, a última chave deve ser igual à primeira."""
+    times = np.atleast_1d(np.asarray(times, np.float64))
+    if not keys:
+        return np.repeat(np.asarray(base, np.float64)[None], len(times), 0)
+    ks = sorted((float(t), np.asarray(p, np.float64)) for t, p in keys)
+    kt = np.array([k[0] for k in ks])
+    kp = np.array([k[1] for k in ks])
+    out = np.empty((len(times), 3))
+    for j, t in enumerate(times):
+        if t <= kt[0]:
+            out[j] = kp[0]
+        elif t >= kt[-1]:
+            out[j] = kp[-1]
+        else:
+            i = int(np.searchsorted(kt, t, side="right")) - 1
+            span = max(kt[i + 1] - kt[i], 1e-9)
+            u = (t - kt[i]) / span
+            u = u * u * (3 - 2 * u)
+            out[j] = kp[i] * (1 - u) + kp[i + 1] * u
+    return out

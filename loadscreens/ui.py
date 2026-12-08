@@ -32,7 +32,7 @@ class LoadscreenWindow(tk.Toplevel):
         self.host, self.proj = host, host.proj
         self.title("Loadscreens (telas de loading)")
         self.configure(bg=th.PANEL)
-        extras.fit(self, 1500, 900)
+        extras.fit(self, 1500, 900, key="loadscreens")
         th.dialog_header(self, "Loadscreens  ·  telas de loading do jogo", "film", th.PINK)
         self.screens: list[core.Screen] = []
         self.cur: core.Screen | None = None
@@ -120,7 +120,7 @@ class LoadscreenWindow(tk.Toplevel):
             n = sum(1 for s in self.screens if name in s.sections and not s.missing)
             miss = sum(1 for s in self.screens if name in s.sections and s.missing)
             if n or miss:
-                self.sec.insert("", "end", iid=name, text=name, values=(f"{n}" + (f" +{miss}" if miss else ""),))
+                self.sec.insert("", "end", iid=name, text=name, values=(f"{n}" + (f" (+{miss} sem tela)" if miss else ""),))
         self.sec.selection_set(keep if self.sec.exists(keep) else "*")
         self.fill_grid()
 
@@ -208,10 +208,12 @@ class LoadscreenWindow(tk.Toplevel):
 
     # ================================================================== direita: detalhe
     def _build_right(self, pw):
-        right = tk.Frame(pw, bg=th.PANEL, width=th.px(420))
-        right.pack_propagate(False)
-        pw.add(right, weight=0)
-        self.big = tk.Label(right, bg=th.BG, text="Escolha uma tela.", fg=th.FAINT, font=th.UI)
+        self.pane = th.DetailPane(pw, "picture", "Nenhuma tela escolhida",
+                                  "Clique numa tela da grade para ver os detalhes, trocar a imagem ou usá-la no carregamento de uma zona.")
+        self.pane.configure(width=th.px(420))
+        pw.add(self.pane, weight=0)
+        right = self.pane.body
+        self.big = tk.Label(right, bg=th.BG, text="", fg=th.FAINT, font=th.UI)
         self.big.pack(fill="x", padx=10, pady=(10, 6))
         self.d_title = _lbl(right, "", "strong", th.UI_B, wraplength=th.px(395))
         self.d_title.pack(fill="x", padx=12)
@@ -242,6 +244,7 @@ class LoadscreenWindow(tk.Toplevel):
 
     def pick(self, s: core.Screen):
         self.cur = s
+        self.pane.show(True)
         self._highlight(s.stem)
         self.d_title.configure(text=f"{s.number or s.stem}   ·   {s.title or s.stem}")
         info = list(s.detail)

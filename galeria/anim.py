@@ -152,7 +152,15 @@ def load_animations(data: bytes) -> dict[str, Animation]:
     s = r.shift
     cache: dict[int, dict] = {}
     out: dict[str, Animation] = {}
+    listed: set[int] = set()   # só as que estão numa igAnimationList (cópias soltas, de edições antigas, ficam de fora)
+    for L in r.of_type("igAnimationList"):
+        try:
+            listed.update(x.id for x in r.list_(L))
+        except IgbError:
+            pass
     for a in r.of_type("igAnimation"):
+        if listed and a.id not in listed:
+            continue
         name = r.node_name(a)
         longs = [struct.unpack_from("<q", r.b, r.pos(a, k, 8))[0] for k, f in sorted(a.type.fields.items())
                  if f.kind == "igLongMetaField"]

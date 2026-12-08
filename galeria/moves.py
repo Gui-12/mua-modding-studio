@@ -47,6 +47,7 @@ class MoveLib:
     def __init__(self, proj, powerstyle: Node, templates: list[Node], enums: dict[str, str], durations: dict[str, float]):
         self.proj = proj
         self.ps = powerstyle
+        self.shared = templates  # modelos de data/shared_event_templates (só leitura)
         self.moves = {}
         for m in powerstyle.children:
             if m.name == "FightMove" and m.get("name"):
@@ -55,9 +56,10 @@ class MoveLib:
         for t in templates:
             if t.name.lower() == "event" and t.get("name"):
                 self.templates[t.get("name").lower()] = t
-        for m in powerstyle.children:  # eventos do próprio powerstyle valem mais
-            if m.name.lower() == "event" and m.get("name"):
-                self.templates[m.get("name").lower()] = m
+        # eventos do próprio powerstyle valem mais; alguns ficam DENTRO de um golpe (ex.: optic_dmg do Superman)
+        nested = [m for m in powerstyle.walk() if m.name.lower() == "event" and m.get("name") and m not in powerstyle.children]
+        for m in nested + [m for m in powerstyle.children if m.name.lower() == "event" and m.get("name")]:
+            self.templates[m.get("name").lower()] = m
         # triggers com nome próprio num golpe (ex.: optic_dmg) servem de modelo para outros golpes que só citam o nome
         for mv in self.moves.values():
             for tr in mv.children:
@@ -68,8 +70,11 @@ class MoveLib:
         self.durations = durations  # animação -> duração (s)
 
     @staticmethod
-    def load(proj, character, durations: dict[str, float]):
+    def load(proj, character, durations: dict[str, float], editable: bool = False):
+        """editable=True: trabalha numa CÓPIA do powerstyle (o cache do projeto não muda até gravar)."""
         ps = proj.load(character.powerstyle_path) if character and character.powerstyle_path else Node("PowerStyle")
+        if editable:
+            ps = ps.clone()
         tpl = []
         p = proj.resolve("data/shared_event_templates")
         if p:
@@ -88,6 +93,14 @@ class MoveLib:
             except Exception:
                 pass
         return MoveLib(proj, ps, tpl, enums, durations)
+
+    def with_ps(self, ps: Node) -> "MoveLib":
+        """Mesma biblioteca sobre outro powerstyle (depois de editar triggers, ou para desfazer)."""
+        return MoveLib(self.proj, ps, self.shared, self.enums, self.durations)
+
+    def template_names(self) -> list[str]:
+        """Nomes de eventos que um trigger pode citar (name=...), em ordem alfabética."""
+        return sorted({(t.get("name") or "") for t in self.templates.values()} - {""}, key=str.lower)
 
     # ---- dados ----------------------------------------------------------------
     def anim_of(self, move: Node) -> str:

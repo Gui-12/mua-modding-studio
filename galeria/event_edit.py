@@ -1,0 +1,288 @@
+"""Edição de triggers (eventos) de um FightMove direto pela linha do tempo do Move tester.
+
+  set_time(node, step, t)          muda o 'time' do trigger para o instante t (segundos na sequência)
+  add_trigger(move, attrs)         põe um trigger novo no golpe (depois do último trigger)
+  remove_trigger(move, node)       tira o trigger do golpe
+  EventDialog(parent, lib, step, t, node=None).result -> [[chave, valor], ...] ou None
+
+O 'time' do jogo é uma fração 0..1 da duração do golpe (negativo = no começo).
+"""
+from __future__ import annotations
+
+import tkinter as tk
+from tkinter import ttk
+
+import theme as th
+import extras
+
+from xmlb import Node
+
+from . import moves
+
+# campos mais usados, para o botão "+ campo"
+COMMON_KEYS = ("effect", "sound", "bolt", "life", "damage", "damagetype", "attacktype", "maxrange", "arc", "radius",
+               "knockback", "type", "model", "fxlevel", "tag", "loop_type", "remove_on_node_end", "powerusage")
+
+
+def fmt_time(frac: float) -> str:
+    s = f"{frac:.3f}".rstrip("0").rstrip(".")
+    return s if s not in ("", "-0") else "0"
+
+
+def frac_of(step, t: float) -> float:
+    if step is None or step.duration <= 0:
+        return 0.0
+    return min(max((t - step.start) / step.duration, 0.0), 1.0)
+
+
+def set_time(node: Node, step, t: float) -> str:
+    v = fmt_time(frac_of(step, t))
+    node.set("time", v)
+    return v
+
+
+def _sorted_attrs(attrs) -> list[list[str]]:
+    """Como nos arquivos do jogo: atributos em ordem alfabética."""
+    return sorted(([str(k), str(v)] for k, v in attrs), key=lambda a: a[0].lower())
+
+
+def add_trigger(move: Node, attrs) -> Node:
+    node = Node("trigger", _sorted_attrs(attrs))
+    idx = None
+    for i, c in enumerate(move.children):
+        if c.name == "trigger":
+            idx = i + 1
+    if idx is None:  # sem trigger: antes do primeiro chain
+        idx = next((i for i, c in enumerate(move.children) if c.name == "chain"), len(move.children))
+    move.children.insert(idx, node)
+    return node
+
+
+def remove_trigger(move: Node, node: Node) -> bool:
+    for i, c in enumerate(move.children):
+        if c is node:
+            del move.children[i]
+            return True
+    return False
+
+
+def parse_lines(text: str) -> list[list[str]]:
+    out = []
+    for ln in text.splitlines():
+        ln = ln.strip().rstrip(";").strip()
+        if not ln or ln.startswith("#"):
+            continue
+        k, sep, v = ln.partition("=")
+        if not sep:
+            continue
+        k, v = k.strip(), v.strip()
+        if k:
+            out.append([k, v])
+    return out
+
+
+class EventDialog:
+    """Criar/editar um trigger: evento (name), tempo e campos próprios (que ganham do modelo)."""
+
+    def __init__(self, parent, lib: moves.MoveLib, step, t: float, node: Node | None = None):
+        self.lib, self.step, self.node = lib, step, node
+        self.result = None
+        self.win = w = tk.Toplevel(parent)
+        w.title("Editar evento" if node is not None else "Novo evento")
+        w.configure(bg=th.PANEL)
+        extras.fit(w, 620, 560, key="galeria:evento")
+        w.transient(parent)
+        try:
+            th.dark_titlebar(w)
+        except Exception:  # noqa: BLE001
+            pass
+        pad = dict(padx=12)
+        head = f"Golpe: {step.name}   ({step.start:.2f}s – {step.start + step.duration:.2f}s)"
+        tk.Label(w, text=head, bg=th.PANEL, fg=th.STRONG, font=th.UI_SB, anchor="w").pack(fill="x", pady=(10, 4), **pad)
+        # tempo
+        row = tk.Frame(w, bg=th.PANEL)
+        row.pack(fill="x", pady=4, **pad)
+        tk.Label(row, text="time (0 = começo, 1 = fim do golpe):", bg=th.PANEL, fg=th.FG, font=th.UI_S).pack(side="left")
+        f0 = frac_of(step, t)
+        if node is not None:
+            f0 = min(max(moves._num(node.get("time"), 0.0), 0.0), 1.0)
+        self.time = tk.StringVar(value=fmt_time(f0))
+        sp = ttk.Spinbox(row, from_=0, to=1, increment=0.01, textvariable=self.time, width=8)
+        sp.pack(side="left", padx=8)
+        self.secs = tk.Label(row, text="", bg=th.PANEL, fg=th.DIM, font=th.UI_S)
+        self.secs.pack(side="left")
+        self.time.trace_add("write", lambda *a: self._show_secs())
+        # evento (name)
+        row = tk.Frame(w, bg=th.PANEL)
+        row.pack(fill="x", pady=4, **pad)
+        tk.Label(row, text="Evento (name):", bg=th.PANEL, fg=th.FG, font=th.UI_S).pack(side="left")
+        self.name = ttk.Combobox(row, values=lib.template_names(), width=40)
+        self.name.pack(side="left", padx=8, fill="x", expand=True)
+        self.name.bind("<<ComboboxSelected>>", lambda e: self._show_inherit())
+        self.name.bind("<KeyRelease>", lambda e: self._show_inherit())
+        self.inh = tk.Label(w, text="", bg=th.PANEL, fg=th.DIM, font=th.UI_XS, anchor="w", justify="left", wraplength=th.px(580))
+        self.inh.pack(fill="x", **pad)
+        # campos próprios
+        row = tk.Frame(w, bg=th.PANEL)
+        row.pack(fill="x", pady=(10, 2), **pad)
+        tk.Label(row, text="Campos deste trigger (um por linha: chave = valor; ganham do modelo):",
+                 bg=th.PANEL, fg=th.FG, font=th.UI_S).pack(side="left")
+        self.add_key = ttk.Combobox(row, values=COMMON_KEYS, width=16, state="readonly")
+        self.add_key.set("+ campo")
+        self.add_key.pack(side="right")
+        self.add_key.bind("<<ComboboxSelected>>", lambda e: self._insert_key())
+        self.txt = tk.Text(w, height=10, bg=th.BG, fg=th.FG, insertbackground=th.FG, font=th.MONO_S, borderwidth=0,
+                           highlightthickness=1, highlightbackground=th.LINE, wrap="none")
+        self.txt.pack(fill="both", expand=True, pady=4, **pad)
+        # botões
+        bar = tk.Frame(w, bg=th.PANEL)
+        bar.pack(fill="x", pady=(4, 12), **pad)
+        th.Button(bar, text="Cancelar", command=w.destroy).pack(side="right")
+        th.Button(bar, text="OK", style="Accent.TButton", command=self._ok).pack(side="right", padx=8)
+        if node is not None:
+            self.name.set(node.get("name", ""))
+            extra = [f"{k} = {v}" for k, v in node.attrs if k.lower() not in ("name", "time")]
+            self.txt.insert("1.0", "\n".join(extra))
+        self._show_secs()
+        self._show_inherit()
+        w.bind("<Return>", lambda e: None if e.widget is self.txt else self._ok())
+        w.bind("<Escape>", lambda e: w.destroy())
+        self.name.focus_set()
+        w.grab_set()
+        parent.wait_window(w)
+
+    def _frac(self) -> float | None:
+        try:
+            return float(self.time.get().replace(",", "."))
+        except ValueError:
+            return None
+
+    def _show_secs(self):
+        f = self._frac()
+        if f is None:
+            self.secs.configure(text="(número de 0 a 1)")
+            return
+        f = min(max(f, 0.0), 1.0)
+        st = self.step
+        self.secs.configure(text=f"= {st.start + f * st.duration:.2f}s na sequência ({f * st.duration:.2f}s no golpe)")
+
+    def _show_inherit(self):
+        nm = self.name.get().strip().lower()
+        tpl = self.lib.templates.get(nm)
+        if not nm:
+            self.inh.configure(text="Escolha um evento da lista (shared_event_templates / powerstyle) ou só preencha os campos.")
+            return
+        if tpl is None:
+            self.inh.configure(text="Nome sem modelo: o trigger vale só pelos campos abaixo.")
+            return
+        a = self.lib.resolve(Node("trigger", [["name", self.name.get().strip()]]))
+        a.pop("name", None)
+        kind = self.lib.classify(a)
+        bits = ", ".join(f"{k}={v}" for k, v in a.items() if k not in ("time",))
+        self.inh.configure(text=f"Herda ({kind}): {bits}"[:600])
+
+    def _insert_key(self):
+        k = self.add_key.get()
+        self.add_key.set("+ campo")
+        cur = self.txt.get("1.0", "end").rstrip("\n")
+        self.txt.delete("1.0", "end")
+        self.txt.insert("1.0", (cur + "\n" if cur else "") + f"{k} = ")
+        self.txt.focus_set()
+        self.txt.mark_set("insert", "end-1c")
+
+    def _ok(self):
+        f = self._frac()
+        if f is None:
+            self.time.set("0")
+            return
+        attrs = [["name", self.name.get().strip()]] if self.name.get().strip() else []
+        attrs.append(["time", fmt_time(min(max(f, 0.0), 1.0))])
+        attrs += [a for a in parse_lines(self.txt.get("1.0", "end")) if a[0].lower() not in ("name", "time")]
+        if len(attrs) < 2:  # só o time
+            self.inh.configure(text="Dê um nome de evento ou algum campo.", fg=th.WARN_SOFT)
+            return
+        self.result = _sorted_attrs(attrs)
+        self.win.destroy()
+
+
+class AnimDialog:
+    """Trocar a animação de um golpe (animenum do FightMove) e a velocidade (playspeed).
+
+    O jogo só entende os nomes ea_... da tabela data/shared_anims; a lista mostra cada um com a animação que ele toca
+    e marca as que existem nos conjuntos de animação do personagem (as outras ficam paradas no jogo)."""
+
+    def __init__(self, parent, lib: moves.MoveLib, step, anims: dict, labels: dict | None = None):
+        self.result = None
+        labels = labels or {}
+        cur = (step.move.get("animenum") or "").lower()
+        rows = []
+        for en, an in sorted(lib.enums.items()):
+            ok = an in anims
+            dur = f"{anims[an].duration:.2f}s" if ok else "não está nos conjuntos"
+            lab = labels.get(an, "")
+            rows.append((not ok, en, an, f"{en:30s} {an:26s} {dur}" + (f"   · {lab}" if lab else "")))
+        rows.sort()
+        self.rows = rows
+        self.win = w = tk.Toplevel(parent)
+        w.title("Trocar animação do golpe")
+        w.configure(bg=th.PANEL)
+        extras.fit(w, 760, 600, key="galeria:animgolpe")
+        w.transient(parent)
+        try:
+            th.dark_titlebar(w)
+        except Exception:  # noqa: BLE001
+            pass
+        tk.Label(w, text=f"Golpe: {step.name}    animação atual: {cur or '-'} ({step.anim})", bg=th.PANEL, fg=th.STRONG,
+                 font=th.UI_SB, anchor="w").pack(fill="x", padx=12, pady=(10, 4))
+        row = tk.Frame(w, bg=th.PANEL)
+        row.pack(fill="x", padx=12, pady=4)
+        tk.Label(row, text="Procurar:", bg=th.PANEL, fg=th.FG, font=th.UI_S).pack(side="left")
+        self.q = tk.StringVar()
+        e = ttk.Entry(row, textvariable=self.q)
+        e.pack(side="left", fill="x", expand=True, padx=8)
+        self.only = tk.BooleanVar(value=True)
+        th.Check(row, text="Só as do personagem", variable=self.only, command=self._fill).pack(side="left")
+        self.q.trace_add("write", lambda *a: self._fill())
+        self.lb = tk.Listbox(w, bg=th.BG, fg=th.FG, selectbackground=th.SEL, font=th.MONO_S, borderwidth=0,
+                             highlightthickness=0, exportselection=False)
+        self.lb.pack(fill="both", expand=True, padx=12, pady=4)
+        self.lb.bind("<Double-1>", lambda ev: self._ok())
+        row = tk.Frame(w, bg=th.PANEL)
+        row.pack(fill="x", padx=12, pady=4)
+        tk.Label(row, text="Velocidade (playspeed):", bg=th.PANEL, fg=th.FG, font=th.UI_S).pack(side="left")
+        self.speed = tk.StringVar(value=step.move.get("playspeed") or "1")
+        ttk.Spinbox(row, from_=0.1, to=5, increment=0.1, textvariable=self.speed, width=6).pack(side="left", padx=8)
+        bar = tk.Frame(w, bg=th.PANEL)
+        bar.pack(fill="x", padx=12, pady=(4, 12))
+        th.Button(bar, text="Cancelar", command=w.destroy).pack(side="right")
+        th.Button(bar, text="OK", style="Accent.TButton", command=self._ok).pack(side="right", padx=8)
+        self.cur = cur
+        self._fill()
+        w.bind("<Return>", lambda ev: self._ok())
+        w.bind("<Escape>", lambda ev: w.destroy())
+        e.focus_set()
+        w.grab_set()
+        parent.wait_window(w)
+
+    def _fill(self):
+        q = self.q.get().strip().lower()
+        self.shown = [r for r in self.rows if (not self.only.get() or not r[0]) and (not q or q in r[3].lower())]
+        self.lb.delete(0, "end")
+        for r in self.shown:
+            self.lb.insert("end", r[3])
+            if r[0]:
+                self.lb.itemconfigure("end", foreground=th.DIM)
+        k = next((i for i, r in enumerate(self.shown) if r[1] == self.cur), None)
+        if k is not None:
+            self.lb.selection_set(k)
+            self.lb.see(k)
+
+    def _ok(self):
+        sel = self.lb.curselection()
+        en = self.shown[sel[0]][1] if sel else self.cur
+        try:
+            sp = float(self.speed.get().replace(",", "."))
+        except ValueError:
+            sp = 1.0
+        self.result = (en, fmt_time(max(sp, 0.05)) if abs(sp - 1.0) > 1e-6 else None)
+        self.win.destroy()

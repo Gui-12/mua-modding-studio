@@ -157,3 +157,63 @@ def render(model: Model | Prepared, width: int, height: int, yaw: float = 0.0, p
         zbuf[py[keep], px[keep]] = (w0 * z0[k] + w1 * z1[k] + w2 * z2[k])[keep]
         return Image.fromarray(out), zbuf, cam
     return Image.fromarray(out)
+
+
+def _nice(x: float) -> float:
+    if x <= 0:
+        return 1.0
+    e = 10 ** math.floor(math.log10(x))
+    for k in (1, 2, 5, 10):
+        if x <= k * e:
+            return k * e
+    return 10 * e
+
+
+def stage(img: Image.Image, zbuf: np.ndarray, cam: Camera, radius: float, floor_z: float, shadow_xy=None,
+          accent=(59, 130, 246), bg=None) -> Image.Image:
+    """Chão com grade e sombra redonda por trás do modelo (versão CPU do palco da GPU)."""
+    W_, H_ = img.size
+    c = cam.center
+    step = _nice(radius * 0.35)
+    ext = radius * 4.0
+    cx0, cy0 = math.floor(c[0] / step) * step, math.floor(c[1] / step) * step
+    n = int(ext / step)
+    segs = 12
+    ts = np.linspace(-ext, ext, segs + 1)
+    lay = Image.new("RGBA", (W_, H_), (0, 0, 0, 0))
+    dr = ImageDraw.Draw(lay)
+    if shadow_xy is not None:  # sombra: elipse escura e suave no chão
+        ang = np.linspace(0, 2 * np.pi, 33)
+        for k, a in ((1.0, 40), (0.7, 45), (0.45, 50)):
+            r = radius * 0.32 * k
+            pts = np.stack([shadow_xy[0] + np.cos(ang) * r, shadow_xy[1] + np.sin(ang) * r * 0.8, np.full_like(ang, floor_z)], 1)
+            sx, sy, _ = cam.project(pts)
+            dr.polygon(list(zip(sx.tolist(), sy.tolist())), fill=(0, 0, 0, a))
+    col = tuple(int(v) for v in accent[:3])
+    for k in range(-n, n + 1):
+        for axis in (0, 1):
+            if axis == 0:
+                pts = np.stack([np.full_like(ts, cx0 + k * step), cy0 + ts, np.full_like(ts, floor_z)], 1)
+            else:
+                pts = np.stack([cx0 + ts, np.full_like(ts, cy0 + k * step), np.full_like(ts, floor_z)], 1)
+            sx, sy, _ = cam.project(pts)
+            dist = np.hypot(pts[:, 0] - c[0], pts[:, 1] - c[1]) / ext
+            for j in range(segs):
+                a = int(150 * max(0.0, 1 - (dist[j] + dist[j + 1]) / 2) ** 1.5)
+                if a > 2:
+                    dr.line((sx[j], sy[j], sx[j + 1], sy[j + 1]), fill=col + (a,), width=1)
+    if bg is not None:  # fundo em degradê (como na GPU)
+        b = np.array(bg[:3], np.float64)
+        top, bot = b * 0.65, b * 0.85 + np.array(accent[:3], np.float64) * 0.16
+        f = np.linspace(0, 1, H_)[:, None]
+        row = top[None, :] * (1 - f) + bot[None, :] * f
+        base = Image.fromarray(np.repeat(row[:, None, :], W_, 1).clip(0, 255).astype(np.uint8)).convert("RGBA")
+    else:
+        base = img.convert("RGBA")
+    out = Image.alpha_composite(base, lay).convert("RGB")
+    if zbuf is not None:  # o chão fica atrás: só onde não há personagem
+        mask = Image.fromarray(((zbuf == -np.inf) * 255).astype(np.uint8), "L")
+        img = img.copy()
+        img.paste(out, (0, 0), mask)
+        return img
+    return out

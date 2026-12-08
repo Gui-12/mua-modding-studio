@@ -634,3 +634,37 @@ def rgb_to_color(r: int, g: int, b: int, a: int = 0) -> int:
 def color_hex(value: int) -> str:
     r, g, b, _ = color_to_rgb(value)
     return f"#{r:02x}{g:02x}{b:02x}"
+
+
+# ----------------------------------------------------------- reserva do herostat
+RESERVE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "herostat_guardados")
+
+
+def reserve_stats(stats: Node, reason: str = "guardado", store: str | None = None) -> str:
+    """Guarda o bloco do herostat fora do jogo sem nunca apagar nada.
+    O mais recente fica em herostat_guardados/<nome>.txt (o banco e o 'Adicionar' do herostat leem dali);
+    se já havia um guardado diferente, ele vai antes para herostat_guardados/historico/<nome>_<data>_<motivo>.txt.
+    Devolve o caminho gravado."""
+    store = store or RESERVE_DIR
+    name = (stats.get("name") or "sem_nome").lower()
+    text = xmlb.format_text(stats).replace("XMLB stats {", "   stats {", 1)
+    os.makedirs(store, exist_ok=True)
+    path = os.path.join(store, f"{name}.txt")
+    if os.path.isfile(path):
+        try:
+            old = xmlb.read_text_file(path)
+        except Exception:
+            old = None
+        if old is not None and old.replace("\r\n", "\n").strip() == text.replace("\r\n", "\n").strip():
+            return path  # já está guardado igualzinho
+        hist = os.path.join(store, "historico")
+        os.makedirs(hist, exist_ok=True)
+        stamp = time.strftime("%Y-%m-%d_%H%M%S", time.localtime(os.path.getmtime(path)))
+        dst = os.path.join(hist, f"{name}_{stamp}.txt")  # data em que aquela versão foi guardada
+        n = 2
+        while os.path.exists(dst):
+            dst = os.path.join(hist, f"{name}_{stamp}_{n}.txt")
+            n += 1
+        shutil.copy2(path, dst)
+    xmlb.write_text_file(path, text)
+    return path

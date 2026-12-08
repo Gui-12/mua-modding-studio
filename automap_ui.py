@@ -6,6 +6,8 @@ Uso:
     m.set_markers([{"key": "35", "x": 7645.6, "y": 4619.2, "kind": "boss", "text": "35", "label": "Scorpion",
                     "tip": "slot 35: Scorpion"}, ...])
 kind: boss | enemy | neutral | off | empty | start | npc. Roda = zoom, arrastar = mover, duplo clique no fundo = enquadrar.
+Marcador com "drag": True pode ser arrastado se houver on_drop(marcador, x_mundo, y_mundo).
+to_world(x_tela, y_tela) dá a coordenada do mundo de um clique (para criar pontos novos).
 """
 from __future__ import annotations
 
@@ -24,8 +26,9 @@ def _colors():
 
 
 class MapCanvas(tk.Frame):
-    def __init__(self, parent, on_click=None, on_menu=None, on_double=None):
+    def __init__(self, parent, on_click=None, on_menu=None, on_double=None, on_drop=None):
         super().__init__(parent, bg=th.BG)
+        self.on_drop = on_drop
         self.cv = tk.Canvas(self, bg=th.BG, highlightthickness=0, borderwidth=0, cursor="fleur")
         self.cv.pack(fill="both", expand=True)
         self.on_click, self.on_menu, self.on_double = on_click, on_menu, on_double
@@ -96,6 +99,9 @@ class MapCanvas(tk.Frame):
 
     def to_screen(self, x, y):
         return self.ox + x * self.scale, self.oy - y * self.scale
+
+    def to_world(self, sx, sy):
+        return (sx - self.ox) / self.scale, (self.oy - sy) / self.scale
 
     # ---- desenho -----------------------------------------------------------------------------------
     def _on_resize(self):
@@ -173,21 +179,35 @@ class MapCanvas(tk.Frame):
         self.redraw()
 
     def _press(self, ev):
-        self._drag = (ev.x, ev.y, self.ox, self.oy, False)
+        m = self._marker_at(ev) if self.on_drop else None
+        self._drag = (ev.x, ev.y, self.ox, self.oy, False, m if m and m.get("drag") else None)
 
     def _move(self, ev):
         if not self._drag:
             return
-        x, y, ox, oy, _ = self._drag
+        x, y, ox, oy, _, m = self._drag
         if abs(ev.x - x) + abs(ev.y - y) > 3:
-            self._drag = (x, y, ox, oy, True)
+            self._drag = (x, y, ox, oy, True, m)
+            if m is not None:  # arrastando um ponto: mostra onde vai cair
+                self.cv.delete("ghost")
+                r = th.px(10)
+                self.cv.create_oval(ev.x - r, ev.y - r, ev.x + r, ev.y + r, outline=_colors()["sel"], width=2,
+                                    dash=(3, 2), tags="ghost")
+                self.cv.create_line(x, y, ev.x, ev.y, fill=_colors()["sel"], dash=(2, 3), tags="ghost")
+                self.cv.configure(cursor="crosshair")
+                return
             self.ox, self.oy = ox + ev.x - x, oy + ev.y - y
             self.redraw()
 
     def _release(self, ev):
-        moved = self._drag and self._drag[4]
+        d = self._drag
         self._drag = None
-        if moved:
+        self.cv.configure(cursor="fleur")
+        if d and d[4]:
+            if d[5] is not None:
+                self.cv.delete("ghost")
+                wx, wy = self.to_world(ev.x, ev.y)
+                self.on_drop(d[5], wx, wy)
             return
         m = self._marker_at(ev)
         if self.on_click:

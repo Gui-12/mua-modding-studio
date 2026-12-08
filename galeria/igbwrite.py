@@ -122,6 +122,49 @@ class Appender:
         self.patch_int(lst, 3 + s, len(ids))
         self.patch_int(lst, 4 + s, mem)
 
+    # ---- objetos vindos de outro arquivo (tipos enxertados com graft_types) ------------------
+    def type_index(self, name: str) -> int:
+        for i, t in enumerate(self.r.types):
+            if t.name == name:
+                return i
+        raise IgbError(f"O esquema deste arquivo não tem o tipo {name}.")
+
+    def mf_index(self, name: str) -> int:
+        need(name in self.r.mf_names, f"O esquema deste arquivo não tem o campo {name}.")
+        return self.r.mf_names.index(name)
+
+    def add_foreign_bytes(self, src: Reader, template, body: bytes) -> int:
+        """Objeto de outro IGB (mesma versão) com o tipo trocado pelo índice deste arquivo. Referências dentro de
+        'body' já precisam apontar para registros DESTE arquivo."""
+        ti = self.type_index(template.type.name)
+        for f in template.type.fields.values():
+            need(f.kind != "igStringMetaField", "Objeto com nome não pode vir de outro arquivo.")
+        b = bytearray(body)
+        b[0:4] = struct.pack("<i", ti)
+        like = next(x for x in self.r.records if x.type is not None)
+        e = bytearray(self.entries[self.r.entry_of[like.id]])
+        e[12:16] = struct.pack("<i", ti)
+        return self._push("obj", self._entry_for(bytes(e)), bytes(b))
+
+    def add_mem_like(self, src: Reader, src_mem_id: int, payload: bytes) -> int:
+        """Bloco de memória com o mesmo tipo de elemento de um bloco de outro IGB (o índice do tipo de campo muda
+        de arquivo para arquivo na v4)."""
+        se = src_entries(src)[src.entry_of[src_mem_id]]
+        kind = src.mf_names[struct.unpack_from("<i", se, 16)[0]]
+        mine = self.mf_index(kind)
+        like = None
+        for rec in self.r.records:   # um bloco de lista daqui serve de modelo (mesmo pool de memória)
+            if rec.type is not None and self.r.is_(rec, "igDataList"):
+                m = self.r.f(rec, 4 + self.r.shift)
+                if m >= 0:
+                    like = m
+                    break
+        need(like is not None, "Sem bloco de memória para servir de modelo.")
+        e = bytearray(self.entries[self.r.entry_of[like]])
+        e[12:16] = struct.pack("<i", len(payload))
+        e[16:20] = struct.pack("<i", mine)
+        return self._push("mem", self._entry_for(bytes(e)), payload)
+
     # ---- montar -----------------------------------------------------------------------
     def build(self) -> bytes:
         r = self.r
@@ -162,6 +205,96 @@ class Appender:
                + bytes(old[self.obj_end:self.mem_end]) + mems + bytes(old[self.mem_end:]))
         Reader(out)  # confere que continua lendo
         return out
+
+
+def src_entries(r: Reader) -> list[bytes]:
+    out, p = [], r.dir_start
+    while p < r.dir_end:
+        n = struct.unpack_from("<i", r.b, p + 4)[0]
+        out.append(r.b[p:p + n])
+        p += n
+    return out
+
+
+def _schema(r: Reader):
+    """Posições do esquema: (início dos campos, fim, início dos tipos, fim) e os pedaços de cada tipo/campo."""
+    b = r.b
+    h = struct.unpack_from("<12i", b, 0)
+    p = 48 + (struct.unpack_from("<i", b, 48)[0] if r.version == 8 else 0)
+    mf_end = p + h[8]
+    mo = mf_end + struct.unpack_from("<i", b, mf_end)[0]
+    mo_end = mo + h[2]
+    mfn, mfd, at = h[9], [], p + h[9] * 12
+    mf_names = []
+    for i in range(mfn):
+        n = struct.unpack_from("<i", b, p + i * 12)[0]
+        mfd.append((b[p + i * 12:p + i * 12 + 12], b[at:at + n]))
+        at += n
+    mon, mod, at = h[3], [], mo + h[3] * 24
+    for i in range(mon):
+        d = b[mo + i * 24:mo + i * 24 + 24]
+        n, f = struct.unpack_from("<i", d, 0)[0], struct.unpack_from("<i", d, 12)[0]
+        mod.append((d, b[at:at + n], b[at + n:at + n + f * 6]))
+        at += n + f * 6
+    need(at == mo_end, "Esquema de tipos inesperado.")
+    return (p, mf_end, mo, mo_end), mfd, mod
+
+
+def graft_types(data: bytes, donor: bytes, names: list[str], fields: list[str] = ()) -> bytes:
+    """Copia para 'data' os tipos 'names' (e os pais deles) do esquema de 'donor' (mesma versão do IGB). Tipos e
+    campos novos entram no FIM das tabelas: tudo o que já existe mantém o índice."""
+    r, d = Reader(data), Reader(donor)
+    need(r.version == d.version, "O modelo de tipos precisa ser da mesma versão do IGB.")
+    (mf0, mf1, mo0, mo1), mfd, mod = _schema(r)
+    _, dmfd, dmod = _schema(d)
+    have = [t.name for t in r.types]
+    dnames = [t.name for t in d.types]
+    mf_names = list(r.mf_names)
+    add_mf, add_mo = [], []
+
+    def want(name):
+        if name in have:
+            return have.index(name)
+        need(name in dnames, f"O modelo também não tem o tipo {name}.")
+        k = dnames.index(name)
+        par = d.types[k].parent
+        pi = want(dnames[par]) if par >= 0 else -1
+        desc, nm, table = dmod[k]
+        tb = bytearray(table)
+        for j in range(len(tb) // 6):
+            kind = struct.unpack_from("<H", tb, j * 6)[0]
+            kname = d.mf_names[kind]
+            if kname not in mf_names:
+                mf_names.append(kname)
+                add_mf.append(dmfd[kind])
+            struct.pack_into("<H", tb, j * 6, mf_names.index(kname))
+        dd = bytearray(desc)
+        struct.pack_into("<i", dd, 16, pi)
+        have.append(name)
+        add_mo.append((bytes(dd), nm, bytes(tb)))
+        return len(have) - 1
+    for n in names:
+        want(n)
+    for kname in fields:   # tipos de campo usados só nos blocos de memória (elementos das listas)
+        if kname not in mf_names:
+            need(kname in d.mf_names, f"O modelo também não tem o campo {kname}.")
+            mf_names.append(kname)
+            add_mf.append(dmfd[d.mf_names.index(kname)])
+    if not add_mo and not add_mf:
+        return bytes(data)
+    b = r.b
+    h = list(struct.unpack_from("<12i", b, 0))
+    mf = (b"".join(x[0] for x in mfd) + b"".join(x[0] for x in add_mf)
+          + b"".join(x[1] for x in mfd) + b"".join(x[1] for x in add_mf))
+    mo = (b"".join(x[0] for x in mod) + b"".join(x[0] for x in add_mo)
+          + b"".join(x[1] + x[2] for x in mod) + b"".join(x[1] + x[2] for x in add_mo))
+    h[8], h[9] = len(mf), len(mfd) + len(add_mf)
+    h[2], h[3] = len(mo), len(mod) + len(add_mo)
+    out = struct.pack("<12i", *h) + b[48:mf0] + mf + b[mf1:mo0] + mo + b[mo1:]
+    got = Reader(out)
+    need([t.name for t in got.types] == have and got.mf_names == mf_names and len(got.records) == len(r.records),
+         "O enxerto de tipos não conferiu.")
+    return out
 
 
 def _rename(app: Appender, rec, body: bytes, name: str) -> bytes:

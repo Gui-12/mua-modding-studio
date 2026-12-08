@@ -148,9 +148,12 @@ class AnimTools:
             raise AnimError("animationProducer falhou: " + (bad[0] if bad else f"código {r.returncode}"))
 
     # ---- planejamento --------------------------------------------------------------
-    def plan(self, src: Character, dst: Character, enums_used: list[str], remaining: set[str], removed: set[str]) -> AnimPlan:
+    def plan(self, src: Character, dst: Character, enums_used: list[str], remaining: set[str], removed: set[str],
+             prefer: dict[str, str] | None = None) -> AnimPlan:
         """enums_used: animenums dos moves copiados. remaining: animenums que os outros moves do
-        destino continuam usando. removed: animenums dos moves que estão sendo substituídos."""
+        destino continuam usando. removed: animenums dos moves que estão sendo substituídos.
+        prefer: enum da origem -> enum do destino que ela deve ocupar (ex.: a animação do grab smash da
+        origem entra no lugar da do grab smash que está sendo substituído), se esse enum ficar livre."""
         ap = AnimPlan()
         ap.proj = dst.proj
         table = self.enums(dst.proj)
@@ -195,7 +198,13 @@ class AnimTools:
             if not src_set:
                 ap.warnings.append(f"{enum} ({name}) não está em nenhum set de {src.display}; o destino usa a dele")
                 continue
-            if name not in used and name not in taken_names and e not in remaining and table.get(e) == name:
+            pe = (prefer or {}).get(e)
+            pname = table.get(pe) if pe else None
+            if pe and pe != e and pname and pe in removed and pe not in remaining and pe not in taken_enums \
+                    and pname not in taken_names and (pname in dst_names[ap.target] or pname not in used):
+                item = AnimItem(e, name, src_set, pe, pname, "substitui" if pname in dst_names[ap.target] else "novo")
+                ap.enum_map[e] = pe
+            elif name not in used and name not in taken_names and e not in remaining and table.get(e) == name:
                 item = AnimItem(e, name, src_set, e, name, "novo")
             elif name in dst_names[ap.target] and e in removed and e not in remaining and name not in taken_names \
                     and table.get(e) == name:

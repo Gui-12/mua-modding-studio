@@ -17,13 +17,58 @@ import theme as th  # noqa: E402
 from theme import BG, PANEL, FG, DIM, SEL, WARN, ERR, ERR_SOFT, SYN_KEY, SYN_NUM  # noqa: E402  cores do tema (theme.py)
 
 
-def fit(win, w: int, h: int):
-    """Abre a janela no tamanho pedido, mas nunca maior que a tela (com folga para a barra de tarefas)."""
+def fit(win, w: int, h: int, key: str | None = None, esc: bool = True):
+    """Abre a janela no tamanho pedido, mas nunca maior que a tela (com folga para a barra de tarefas).
+
+    Com `key` (janelas de módulo): lembra tamanho e posição entre aberturas (settings.json › windows), define um
+    tamanho mínimo e Esc fecha a janela (respeitando o aviso de 'alterações não salvas' do próprio módulo)."""
     import theme  # escala da tela (com DPI 125% o mesmo conteúdo ocupa 25% mais pixels)
     sw, sh = win.winfo_screenwidth(), win.winfo_screenheight()
     w, h = int(w * theme.SCALE), int(h * theme.SCALE)
     w, h = min(w, sw - theme.px(60)), min(h, sh - theme.px(110))
-    win.geometry(f"{w}x{h}+{max((sw - w) // 2, 0)}+{max((sh - h) // 2 - 30, 0)}")
+    geo = f"{w}x{h}+{max((sw - w) // 2, 0)}+{max((sh - h) // 2 - 30, 0)}"
+    if key:
+        saved = (theme.read_settings().get("windows") or {}).get(key)
+        if isinstance(saved, str):
+            try:
+                size, _, pos = saved.partition("+")
+                sw_, sh_ = (int(v) for v in size.split("x"))
+                x, y = (int(v) for v in pos.split("+"))
+                if 400 <= sw_ <= sw and 300 <= sh_ <= sh and -50 <= x < sw - 100 and -50 <= y < sh - 100:
+                    geo = f"{sw_}x{sh_}+{max(x, 0)}+{max(y, 0)}"
+            except ValueError:
+                pass
+    win.geometry(geo)
+    if key:
+        win.minsize(min(theme.px(900), w), min(theme.px(560), h))
+        state = {"job": None}
+
+        def save():
+            state["job"] = None
+            try:
+                if win.state() != "normal":
+                    return
+                cur = theme.read_settings().get("windows") or {}
+                cur[key] = f"{win.winfo_width()}x{win.winfo_height()}+{win.winfo_x()}+{win.winfo_y()}"
+                theme.set_setting("windows", cur)
+            except Exception:  # noqa: BLE001  guardar o tamanho nunca pode atrapalhar o módulo
+                pass
+
+        def moved(e):
+            if e.widget is win:
+                if state["job"]:
+                    win.after_cancel(state["job"])
+                state["job"] = win.after(800, save)
+        win.bind("<Configure>", moved, add="+")
+        if esc:
+            def close(_e=None):
+                try:
+                    name = win.wm_protocol("WM_DELETE_WINDOW")
+                    win.tk.call(name) if name else win.destroy()
+                except tk.TclError:
+                    pass
+                return "break"
+            win.bind("<Escape>", close, add="+")
 
 
 class SearchCombo(ttk.Combobox):
@@ -429,6 +474,7 @@ class CompileDialog(tk.Toplevel):
         self.changed: set[str] = set()
         self.changed_why = ""
         self.off_dirs: set[str] = {d.lower() for d in self.rec.get("off_dirs", [])}
+        self.off_files: set[str] = {f.lower() for f in self.rec.get("off_files", [])}  # arquivos desmarcados um a um
 
         top = ttk.Frame(self, padding=(14, 10, 14, 4))
         top.pack(fill="x")
@@ -454,7 +500,8 @@ class CompileDialog(tk.Toplevel):
         left = tk.Frame(body, bg=PANEL)
         hl = tk.Frame(left, bg=PANEL)
         hl.pack(fill="x")
-        tk.Label(hl, text="Pastas a compilar (clique para marcar/desmarcar)", font=th.UI_SB, bg=PANEL, fg=DIM).pack(side="left")
+        tk.Label(hl, text="Pastas e arquivos a compilar (clique em uma pasta ou em um arquivo)", font=th.UI_SB, bg=PANEL,
+                 fg=DIM).pack(side="left")
         th.Button(hl, text="Nenhuma", command=lambda: self.set_all(False)).pack(side="right")
         th.Button(hl, text="Todas", command=lambda: self.set_all(True)).pack(side="right", padx=6)
         tf = tk.Frame(left, bg=PANEL)
@@ -544,13 +591,15 @@ class CompileDialog(tk.Toplevel):
             self.configure(cursor="")
         self.refresh()
 
+    def _file_on(self, f: str) -> bool:
+        return self._dir(f).lower() not in self.off_dirs and f.lower() not in self.off_files
+
     def selected(self) -> list[str]:
         only_changed = self.mode.get() == "changed"
-        return [f for f in self.files if self._dir(f).lower() not in self.off_dirs
-                and (not only_changed or f.lower() in self.changed)]
+        return [f for f in self.files if self._file_on(f) and (not only_changed or f.lower() in self.changed)]
 
     def stat_selected(self) -> bool:
-        return bool(self.stat_var.get()) and self.ROOT.lower() not in self.off_dirs and (
+        return bool(self.stat_var.get()) and self._file_on(self.stat_rel) and (
             self.mode.get() != "changed" or self.stat_rel.lower() in self.changed)
 
     def refresh(self):
@@ -567,14 +616,17 @@ class CompileDialog(tk.Toplevel):
             ch = sum(1 for f in fs if f.lower() in self.changed)
             off = d.lower() in self.off_dirs
             empty = only_changed and not ch
-            mark = self.OFF if off or empty else self.ON
+            n_on = sum(1 for f in fs if self._file_on(f))
+            mark = self.OFF if off or empty or not n_on else self.PART if n_on < len(fs) else self.ON
             iid = "d:" + d
-            tv.insert("", "end", iid=iid, text=f"{mark}  {d}", values=(len(fs), ch or "-"), open=iid in open_,
-                      tags=("off",) if off or empty else ("changed",) if ch else ())
+            tv.insert("", "end", iid=iid, text=f"{mark}  {d}", values=(f"{n_on}/{len(fs)}" if n_on < len(fs) else len(fs), ch or "-"),
+                      open=iid in open_, tags=("off",) if off or empty or not n_on else ("changed",) if ch else ())
             for f in fs:
                 is_ch = f.lower() in self.changed
-                tv.insert(iid, "end", iid="f:" + f, text=f.rsplit("/", 1)[-1], values=("", "alterado" if is_ch else ""),
-                          tags=("off",) if off or (only_changed and not is_ch) else ("changed",) if is_ch else ())
+                f_on = self._file_on(f)
+                fm = self.ON if f_on and (not only_changed or is_ch) else self.OFF
+                tv.insert(iid, "end", iid="f:" + f, text=f"{fm}  {f.rsplit('/', 1)[-1]}", values=("", "alterado" if is_ch else ""),
+                          tags=("off",) if not f_on or (only_changed and not is_ch) else ("changed",) if is_ch else ())
         n = len(self.selected()) + (1 if self.stat_selected() else 0)
         why = f"Alterados: {len(self.changed)} de {len(self.files) + 1} — {self.changed_why}."
         if self.missing:
@@ -590,7 +642,7 @@ class CompileDialog(tk.Toplevel):
     # ------------------------------------------------------------ marcar pastas
     def _click(self, e):
         iid = self.tv.identify_row(e.y)
-        if not iid or not iid.startswith("d:"):
+        if not iid:
             return
         if self.tv.identify_element(e.x, e.y) in ("Treeitem.indicator", "indicator"):
             return  # setinha: só abre/fecha
@@ -600,13 +652,25 @@ class CompileDialog(tk.Toplevel):
     def toggle(self, iid: str):
         if not iid:
             return
-        if iid.startswith("f:"):
-            iid = self.tv.parent(iid)
-        d = iid[2:].lower()
-        if d in self.off_dirs:
-            self.off_dirs.discard(d)
-        else:
-            self.off_dirs.add(d)
+        if iid.startswith("f:"):  # um arquivo só
+            f = iid[2:]
+            d = self._dir(f).lower()
+            if d in self.off_dirs:  # pasta toda desmarcada: liga a pasta e deixa só este arquivo marcado
+                self.off_dirs.discard(d)
+                self.off_files |= {x.lower() for x in self.files + [self.stat_rel] if self._dir(x).lower() == d}
+                self.off_files.discard(f.lower())
+            elif f.lower() in self.off_files:
+                self.off_files.discard(f.lower())
+            else:
+                self.off_files.add(f.lower())
+        else:  # pasta: marca/desmarca tudo dentro dela
+            d = iid[2:].lower()
+            inside = {x.lower() for x in self.files + [self.stat_rel] if self._dir(x).lower() == d}
+            if d in self.off_dirs or inside & self.off_files:
+                self.off_dirs.discard(d)
+                self.off_files -= inside
+            else:
+                self.off_dirs.add(d)
         self.refresh()
         if self.tv.exists(iid):
             self.tv.focus(iid)
@@ -615,6 +679,7 @@ class CompileDialog(tk.Toplevel):
     def set_all(self, on: bool):
         if on:
             self.off_dirs.clear()
+            self.off_files.clear()
         else:
             self.off_dirs = {self._dir(f).lower() for f in self.files} | {self.ROOT.lower()}
         self.refresh()
@@ -657,7 +722,8 @@ class CompileDialog(tk.Toplevel):
                                                   file_list=bool(self.list_on.get()), stat=stat)
             self.rec = ops.record_compile(self.char, files, stat, out, extra={
                 "readme": text, "readme_on": bool(self.readme_on.get()), "readme_name": self.readme_name.get().strip(),
-                "file_list": bool(self.list_on.get()), "mode": self.mode.get(), "off_dirs": sorted(self.off_dirs)})
+                "file_list": bool(self.list_on.get()), "mode": self.mode.get(), "off_dirs": sorted(self.off_dirs),
+                "off_files": sorted(self.off_files)})
         except Exception as e:  # noqa: BLE001
             return messagebox.showerror("Compilar personagem", str(e), parent=self)
         finally:
@@ -689,7 +755,8 @@ class HerostatTab(ttk.Frame):
         self.save_btn.pack(side="right")  # empacotado primeiro: nunca fica escondido numa janela estreita
         for text, cmd in (("Trocar os 2 selecionados", self.swap), ("Mudar posição...", self.set_pos),
                           ("Substituir por...", self.replace), ("Adicionar...", self.add),
-                          ("Tirar", self.remove), ("Abrir como texto", self.open_text)):
+                          ("Tirar", self.remove), ("Abrir como texto", self.open_text),
+                          ("Reserva (blocos guardados)...", self.open_reserve)):
             flow = getattr(self, "_flow", None) or th.Flow(top)
             if not hasattr(self, "_flow"):
                 self._flow = flow
@@ -799,12 +866,15 @@ class HerostatTab(ttk.Frame):
     def candidates(self) -> list[tuple[str, xmlb.Node]]:
         have = {h.get("name").lower() for h in self.heroes()}
         out = []
+        self._cand_char = {}  # rótulo -> personagem de origem (para trazer os arquivos junto)
         for p in self.app.all_projects():
             if p is self.proj:
                 continue
             for c in p.characters:
                 if c.name.lower() not in have:
-                    out.append((f"{c.display}   ({c.name})      [{p.label}]", c.stats))
+                    label = f"{c.display}   ({c.name})      [{p.label}]"
+                    self._cand_char[label] = c
+                    out.append((label, c.stats))
         if os.path.isdir(self.store):
             for f in sorted(os.listdir(self.store)):
                 for s in pj.read_herostat_snippet(os.path.join(self.store, f)):
@@ -830,8 +900,8 @@ class HerostatTab(ttk.Frame):
         lb.selection_set(0)
         res = {}
         ttk.Label(d, style="Dim.TLabel", wraplength=590, justify="left", padding=(12, 0), text=(
-            "Isto só escreve o personagem no herostat. Os arquivos dele (actors, data, packages...) precisam estar na pasta do jogo: "
-            "os da aba Criados já estão; os de Avulsos e Outro jogo, instale com 'Compilar personagem'.")).pack(anchor="w")
+            "Personagens de Outro jogo e Avulsos vêm com todos os arquivos (skins, pacotes, poderes, sons, efeitos): você vê a "
+            "lista e confirma antes. Os da aba Criados já estão na pasta do jogo.")).pack(anchor="w")
         b = ttk.Frame(d, padding=12)
         b.pack(fill="x")
         th.Button(b, text="Cancelar", command=d.destroy).pack(side="right")
@@ -840,11 +910,51 @@ class HerostatTab(ttk.Frame):
         lb.bind("<Double-1>", lambda e: (res.update(i=lb.curselection()), d.destroy()))
         d.grab_set()
         self.wait_window(d)
-        return cands[res["i"][0]][1].clone() if res.get("i") else None
+        if not res.get("i"):
+            return None
+        label, stats = cands[res["i"][0]]
+        self.picked_char = getattr(self, "_cand_char", {}).get(label)
+        return stats.clone()
+
+    def _bring(self, char) -> bool:
+        """Personagem de outra pasta (outro jogo / avulso): copia os arquivos dele para o jogo. False = cancelado."""
+        if char is None or getattr(char.proj, "kind", "") == "criado" or \
+                os.path.normcase(char.proj.root) == os.path.normcase(self.proj.root):
+            return True
+        try:
+            plan = ops.bring_files_plan(char, self.proj)
+        except Exception as e:
+            return messagebox.askyesno("Trazer arquivos", f"Não consegui listar os arquivos de {char.display}: {e}\n\n"
+                                       "Pôr só no herostat mesmo assim?", parent=self)
+        text = plan.describe()
+        if plan.owned_diff:
+            r = messagebox.askyesnocancel(
+                "Trazer arquivos", text + "\n\nSIM: substituir esses arquivos (os atuais vão para os backups)\n"
+                "NÃO: copiar só os que faltam e manter os atuais\nCANCELAR: não fazer nada", icon="warning", default="cancel",
+                parent=self)
+            if r is None:
+                return False
+            overwrite = r
+        elif plan.new:
+            if not messagebox.askokcancel("Trazer arquivos", text + "\n\nCopiar para a pasta do jogo?", parent=self):
+                return False
+            overwrite = False
+        else:
+            return True
+        try:
+            done = ops.bring_files(plan, overwrite=overwrite)
+        except Exception as e:
+            messagebox.showerror("Trazer arquivos", f"A cópia parou: {e}", parent=self)
+            return False
+        self.app.status(f"{char.display}: {len(done)} arquivo(s) copiado(s) para o jogo (backup do que foi substituído)")
+        return True
 
     def add(self, stats: xmlb.Node | None = None, position: int | None = None):
+        self.picked_char = None
         s = stats or self.pick("Adicionar personagem ao herostat")
         if s is None:
+            return
+        if self.node(s.get("name")) is None and not self._bring(self.picked_char):
             return
         if self.node(s.get("name")) is not None:
             return self.app.status(f"{s.get('name')} já está no herostat")
@@ -854,9 +964,12 @@ class HerostatTab(ttk.Frame):
         self.changed([s.get("name")])
 
     def _stash(self, s: xmlb.Node):
+        """Guarda o bloco fora do jogo (herostat_guardados); versões anteriores vão para o histórico, nada é apagado."""
+        pj.reserve_stats(s, store=self.store)
+
+    def open_reserve(self):
         os.makedirs(self.store, exist_ok=True)
-        xmlb.write_text_file(os.path.join(self.store, f"{s.get('name').lower()}.txt"),
-                             xmlb.format_text(s).replace("XMLB stats {", "   stats {", 1))
+        os.startfile(self.store)
 
     def remove(self, name: str | None = None):
         sel = [self.node(name)] if name else self.selected()
@@ -872,8 +985,9 @@ class HerostatTab(ttk.Frame):
         old = self.node(name) if name else (self.selected(1) or [None])[0]
         if old is None:
             return
+        self.picked_char = None
         new = stats or self.pick(f"Quem entra no lugar de {old.get('charactername', old.get('name'))}?")
-        if new is None:
+        if new is None or not self._bring(self.picked_char):
             return
         new.set("menulocation", old.get("menulocation", "0"))
         self._stash(old)
@@ -906,13 +1020,51 @@ class HerostatTab(ttk.Frame):
 
 
 # ================================================================ mixer de animações
+class _AnimList:
+    """Tabela (Treeview) com a mesma cara de uma Listbox: clear(), add(), curselection()."""
+
+    def __init__(self, parent):
+        self.frame = ttk.Frame(parent)
+        self.tv = ttk.Treeview(self.frame, columns=("en", "use"), show="headings", selectmode="extended")
+        for c, h, w, st in (("#0", "", 0, False), ("en", "Nome no jogo", 150, False), ("use", "Usado por", 200, True)):
+            if c == "#0":
+                continue
+            self.tv.heading(c, text=h)
+            self.tv.column(c, width=theme_px(w), stretch=st)
+        self.tv["displaycolumns"] = ("en", "use")
+        self.tv["show"] = "tree headings"
+        self.tv.heading("#0", text="Animação")
+        self.tv.column("#0", width=theme_px(150), stretch=False)
+        sc = ttk.Scrollbar(self.frame, orient="vertical", command=self.tv.yview)
+        self.tv.configure(yscrollcommand=sc.set)
+        sc.pack(side="right", fill="y")
+        self.tv.pack(fill="both", expand=True)
+        th.tree_tooltips(self.tv)
+        th.fit_columns(self.tv)
+        self.tv.tag_configure("bad", foreground=th.WARN_SOFT)
+
+    def clear(self):
+        self.tv.delete(*self.tv.get_children())
+
+    def add(self, name, en, used, bad=False):
+        self.tv.insert("", "end", text=name, values=(en, used), tags=("bad",) if bad else ())
+
+    def curselection(self):
+        kids = self.tv.get_children()
+        return [kids.index(i) for i in self.tv.selection()]
+
+
+def theme_px(n):
+    return th.px(n)
+
+
 class AnimMixer(tk.Toplevel):
     def __init__(self, app, left_char=None, right_char=None):
         super().__init__(app)
         self.app, self.tools = app, app.anim_tools
         self.title("Mixer de animações")
         self.configure(bg=PANEL)
-        fit(self, 1180, 760)
+        fit(self, 1180, 760, key="mixer")
         th.dialog_header(self, "Mixer de animações", "film", th.OK)
         self.transient(app)
         self.chars = app.all_characters() + app.proj.npcs()
@@ -931,22 +1083,21 @@ class AnimMixer(tk.Toplevel):
             cb.pack(fill="x")
             sb_ = ttk.Combobox(f, state="readonly")
             sb_.pack(fill="x", pady=6)
-            lf = ttk.Frame(f)
-            lf.pack(fill="both", expand=True)
-            lb = tk.Listbox(lf, bg=BG, fg=FG, selectbackground=SEL, font=("Consolas", 10), selectmode="extended", borderwidth=0,
-                            highlightthickness=0, activestyle="none", exportselection=False)
-            sc = ttk.Scrollbar(lf, orient="vertical", command=lb.yview)
-            lb.configure(yscrollcommand=sc.set)
-            sc.pack(side="right", fill="y")
-            lb.pack(fill="both", expand=True)
-            bf = ttk.Frame(f)
-            bf.pack(fill="x", pady=(6, 0))
-            th.Button(bf, text="Renomear...", command=lambda k=key: self.rename(k)).pack(side="left")
-            th.Button(bf, text="Remover", command=lambda k=key: self.delete(k)).pack(side="left", padx=6)
-            th.Button(bf, text="Extrair para pasta...", command=lambda k=key: self.extract(k)).pack(side="left")
-            th.Button(bf, text="Visualizar", style="Accent.TButton", command=lambda k=key: self.preview(k)).pack(side="left", padx=6)
-            lb.bind("<Double-1>", lambda e, k=key: self.preview(k))
-            self.side[key] = {"char": cb, "set": sb_, "list": lb, "sets": [], "names": []}
+            pane = th.DetailPane(f, "film", "Nenhum set aberto", "Escolha um personagem acima para ver as animações do set dele.",
+                                 bg=th.PANEL)
+            pane.pack(fill="both", expand=True)
+            lb = _AnimList(pane.body)
+            lb.frame.pack(fill="both", expand=True)
+            bar = th.ActionBar(pane.body)
+            bar.pack(fill="x", pady=(6, 0))
+            bar.secondary("Visualizar", lambda k=key: self.preview(k), tip="Toca a animação escolhida (ou duplo clique)")
+            bar.secondary("Renomear...", lambda k=key: self.rename(k))
+            bar.more([("Extrair para pasta...", lambda k=key: self.extract(k)),
+                      ("Remover do set", lambda k=key: self.delete(k), True)])
+            bar.set_enabled(False)
+            lb.tv.bind("<<TreeviewSelect>>", lambda e, b=bar, l=lb: b.set_enabled(bool(l.curselection())), add="+")
+            lb.tv.bind("<Double-1>", lambda e, k=key: self.preview(k))
+            self.side[key] = {"char": cb, "set": sb_, "list": lb, "sets": [], "names": [], "pane": pane}
             cb.bind("<<ComboboxSelected>>", lambda e, k=key: self.char_changed(k))
             sb_.bind("<<ComboboxSelected>>", lambda e, k=key: self.fill(k))
         mid = ttk.Frame(body, padding=10)
@@ -989,8 +1140,9 @@ class AnimMixer(tk.Toplevel):
 
     def fill(self, key):
         s, c, sp = self.side[key], self._char(key), self._set(key)
-        s["list"].delete(0, "end")
+        s["list"].clear()
         s["names"] = []
+        s["pane"].show(bool(sp))
         if not sp:
             return
         self.busy(True)
@@ -1028,7 +1180,7 @@ class AnimMixer(tk.Toplevel):
         s["names"] = names
         for n in names:
             en = ", ".join(by_name.get(n, [])) or "fora da shared_anims!"
-            s["list"].insert("end", f"{n:<24} {en:<26} " + (("usado por " + ", ".join(who(m) for m in used[n][:4])) if n in used else ""))
+            s["list"].add(n, en, ", ".join(who(m) for m in used[n][:4]) if n in used else "", bad=n not in by_name)
 
     def picked(self, key) -> list[str]:
         s = self.side[key]

@@ -11,7 +11,8 @@ import zsnd
 import transfer
 from xmlb import Node
 from project import effect_assets as pj_effect_assets
-from project import (Project, Character, EFFECT_KEYS, SOUND_KEYS, MOVE_REF_KEYS, VAR_RE, norm, strip_ext)
+from project import (Project, Character, EFFECT_KEYS, SOUND_KEYS, MOVE_REF_KEYS, VAR_RE, norm, strip_ext,
+                     reserve_stats)
 
 IMG_EXTS = (".igb", ".png", ".tga", ".dds")
 
@@ -179,11 +180,13 @@ def character_files(char: Character, with_assets: bool = True) -> tuple[list[str
     for skin, _ in char.skins:
         add_any([f"actors/{skin}.igb"], f"actors/{skin}.igb")
         add(f"hud/hud_head_{skin}.igb")
-        for d in ("ui/models/mannequin", "textures/loading", "ui/hud/characters", "ui/models/characters"):
+        for d in ("ui/hud/characters", "ui/models/characters"):
             add(f"{d}/{skin}.igb")
-    if char.skins:  # manequim costuma usar o número do personagem + 01
+    if char.skins:  # mannequin (<n>01) e telas de loading (<n>01..03) são do número do personagem, não do traje
         pre = char.skins[0][0][:-2]
         add(f"ui/models/mannequin/{pre}01.igb")
+        for k in ("01", "02", "03"):
+            add(f"textures/loading/{pre}{k}.igb")
     return sorted(found.values(), key=str.lower), missing
 
 
@@ -625,13 +628,16 @@ def clone_plan(src: Character, dst_proj: Project, new_name: str, display: str, n
     for v, nv in set_map.items():
         plan.animsets.append((os.path.join(sproj.root, "actors", v + ".igb"), out(f"actors/{nv}.igb"), nv))
     for s, ns in skin_map.items():
-        for rel in (f"actors/{s}.igb", f"hud/hud_head_{s}.igb", f"ui/models/mannequin/{s}.igb", f"textures/loading/{s}.igb"):
+        for rel in (f"actors/{s}.igb", f"hud/hud_head_{s}.igb"):
             sp = os.path.join(sproj.root, *rel.split("/"))
             if os.path.isfile(sp):
                 plan.copies.append((sp, out(rel.replace(s, ns))))
-    mq = os.path.join(sproj.root, "ui", "models", "mannequin", f"{old_num}01.igb")
-    if os.path.isfile(mq) and f"{old_num}01" not in skin_map:
-        plan.copies.append((mq, out(f"ui/models/mannequin/{new_num}01.igb")))
+    # mannequin (<n>01) e telas de loading (<n>01..03) são do número do personagem, não do traje
+    for rel_o, rel_n in [(f"ui/models/mannequin/{old_num}01.igb", f"ui/models/mannequin/{new_num}01.igb")] + \
+            [(f"textures/loading/{old_num}{k}.igb", f"textures/loading/{new_num}{k}.igb") for k in ("01", "02", "03")]:
+        sp = os.path.join(sproj.root, *rel_o.split("/"))
+        if os.path.isfile(sp):
+            plan.copies.append((sp, out(rel_n)))
     for ob, nb in icon_map.items():
         for e in IMG_EXTS:
             sp = os.path.join(sproj.root, *(ob + e).split("/"))
@@ -831,7 +837,10 @@ def created_files(char: Character) -> tuple[list[str], list[str]]:
         cand = [proj.rel(p) for p in char.packages + [char.talents_path, char.powerstyle_path] if p]
         cand += [proj.rel(p) for p in char.entity_paths if name in os.path.basename(p).lower()]
         for s, _ in char.skins:
-            cand += [f"actors/{s}.igb", f"hud/hud_head_{s}.igb", f"ui/models/mannequin/{s}.igb", f"textures/loading/{s}.igb"]
+            cand += [f"actors/{s}.igb", f"hud/hud_head_{s}.igb"]
+        if char.skins:
+            n = char.skins[0][0][:-2]
+            cand += [f"ui/models/mannequin/{n}01.igb"] + [f"textures/loading/{n}{k}.igb" for k in ("01", "02", "03")]
         for d, pat in (("actors", name), ("textures/ui", name + "_icons")):
             full = os.path.join(root, *d.split("/"))
             if os.path.isdir(full):
@@ -934,6 +943,7 @@ def delete_created(char: Character, remove_files: bool) -> dict:
             hit = [s for s in root.children if s.name == "stats" and s.get("name", "").lower() == char.name.lower()]
             if hit:
                 for s in hit:
+                    reserve_stats(s)  # o bloco fica guardado fora do jogo
                     root.children.remove(s)
                 proj.save(hs, root)
                 out["herostat"] = True
@@ -1682,10 +1692,18 @@ def renumber_plan(char: Character, new_num: str, overwrite: bool = False) -> Ren
         targets.append(dp)
 
     for s, ns in skin_map.items():
-        for d in ("actors/{}.igb", "hud/hud_head_{}.igb", "ui/models/mannequin/{}.igb", "textures/loading/{}.igb"):
+        for d in ("actors/{}.igb", "hud/hud_head_{}.igb"):
             plan_move(d.format(s), d.format(ns))
-    if f"{old_num}01" not in skin_map:
-        plan_move(f"ui/models/mannequin/{old_num}01.igb", f"ui/models/mannequin/{new_num}01.igb")
+    # mannequin e telas de loading são do número: se outro personagem divide o número antigo, ficam com ele
+    sharing = [o.display for o in others if o.skins and o.skins[0][0][:-2] == old_num]
+    by_number = [(f"ui/models/mannequin/{old_num}01.igb", f"ui/models/mannequin/{new_num}01.igb")] + \
+        [(f"textures/loading/{old_num}{k}.igb", f"textures/loading/{new_num}{k}.igb") for k in ("01", "02", "03")]
+    if sharing:
+        plan.warnings.append(f"o número {old_num} também é de {', '.join(sharing)}: mannequin e telas de loading "
+                             f"{old_num}01-03 ficam com ele; copie/crie as do número {new_num} em Skins e HUDs")
+    else:
+        for a, b in by_number:
+            plan_move(a, b)
     set_map: dict[str, str] = {}
     for v in [char.anims] + char.package_entries("actoranimdb"):
         if v and re.match(rf"^{re.escape(old_num)}_", v) and v.lower() not in set_map:
@@ -1984,3 +2002,125 @@ def powers_readme(char: Character) -> str:
             lines.append(f" - {name}" + (f"  (x{n})" if n > 1 else ""))
             lines += ["      " + l for l in textwrap.wrap(d, 86)]
     return "\n".join(lines) + "\n"
+
+
+# ============================================================ trazer os arquivos de um personagem de outra pasta
+# Arquivos comuns do jogo (texturas e modelos gerais, efeitos fora de effects/char): se já existem no destino,
+# nunca são substituídos, porque outros personagens também usam.
+_SHARED = ("textures/", "models/", "effects/")
+_OWNED_INSIDE = ("textures/loading/", "textures/ui/", "effects/char/")
+
+
+def _is_shared(rel: str) -> bool:
+    low = rel.lower()
+    return low.startswith(_SHARED) and not low.startswith(_OWNED_INSIDE)
+
+
+class BringPlan:
+    def __init__(self, char: Character, dst: Project):
+        self.char, self.dst = char, dst
+        self.new: list[str] = []            # não existem no destino: são copiados
+        self.same: list[str] = []           # já existem iguais
+        self.owned_diff: list[tuple[str, str]] = []   # do personagem, existem diferentes: (arquivo, de quem é)
+        self.shared_diff: list[str] = []    # comuns que existem diferentes: ficam como estão
+        self.missing: list[str] = []        # citados pelo personagem mas ausentes na origem
+
+    def describe(self) -> str:
+        L = [f"{self.char.display} ({self.char.name}) vem de {self.char.proj.label}:",
+             f"  {len(self.new)} arquivo(s) novo(s) para copiar", f"  {len(self.same)} já existem iguais (pulados)"]
+        if self.shared_diff:
+            L.append(f"  {len(self.shared_diff)} comum(ns) do jogo já existem diferentes e ficam como estão "
+                     f"(ex.: {', '.join(self.shared_diff[:3])})")
+        if self.owned_diff:
+            L.append(f"\n{len(self.owned_diff)} arquivo(s) do personagem JÁ EXISTEM DIFERENTES no seu jogo:")
+            L += [f"  {r}" + (f"   <- usado por {w}" if w else "") for r, w in self.owned_diff[:12]]
+            if len(self.owned_diff) > 12:
+                L.append(f"  ... e mais {len(self.owned_diff) - 12}")
+        if self.missing:
+            L.append(f"\nCitados pelo personagem mas ausentes na origem ({len(self.missing)}): {', '.join(self.missing[:5])}"
+                     + (" ..." if len(self.missing) > 5 else ""))
+        return "\n".join(L)
+
+
+def _same_file(a: str, b: str) -> bool:
+    if os.path.getsize(a) != os.path.getsize(b):
+        return False
+    with open(a, "rb") as fa, open(b, "rb") as fb:
+        while True:
+            x, y = fa.read(1 << 20), fb.read(1 << 20)
+            if x != y:
+                return False
+            if not x:
+                return True
+
+
+def bring_files_plan(char: Character, dst: Project) -> BringPlan:
+    """O que copiar para pôr no jogo 'dst' um personagem de outra pasta (outro jogo ou avulso)."""
+    plan = BringPlan(char, dst)
+    files, plan.missing = character_files(char, with_assets=True)
+    skin_owner: dict[str, list[str]] = {}
+    for c in dst.characters:
+        if c.name.lower() != char.name.lower():
+            for s, _ in c.skins:
+                skin_owner.setdefault(s, []).append(c.display)
+    # nomes e números que marcam um arquivo "comum" (textures/, models/...) como sendo deste personagem
+    tokens = {char.name.lower(), re.sub(r"^ps_", "", char.powerstyle or "", flags=re.I).lower(),
+              re.sub(r"^\d+_", "", char.anims or "").lower(), re.sub(r"_[mv]$", "", (char.sounddir or "").lower())}
+    if char.talents_path:
+        tokens.add(os.path.basename(strip_ext(char.talents_path)).lower())
+    tokens = {t for t in tokens if len(t) >= 3}
+    nums = {s for s, _ in char.skins}
+
+    def mine(rel: str) -> bool:
+        tail = rel.lower().split("/", 1)[-1]
+        return any(t in tail for t in tokens) or any(re.search(rf"(?<!\d){n}(?!\d)", tail) for n in nums)
+
+    status: dict[str, str] = {}
+    for rel in sorted(files, key=lambda r: r.lower().endswith(".txt")):  # .txt de anotação por último
+        src = os.path.join(char.proj.root, *rel.split("/"))
+        d = os.path.join(dst.root, *rel.split("/"))
+        if not os.path.isfile(src):
+            continue
+        if not os.path.isfile(d):
+            plan.new.append(rel)
+        elif _same_file(src, d):
+            plan.same.append(rel)
+        elif rel.lower().endswith(".txt") and status.get(rel[:-4].lower()) not in ("diff", "new"):
+            plan.same.append(rel)  # só a anotação difere; o binário que o jogo lê é igual: fica como está
+            continue
+        elif _is_shared(rel) and not mine(rel):
+            plan.shared_diff.append(rel)
+        else:
+            m = re.match(r"^(?:actors/|hud/hud_head_)(\d+)\.igb$", rel, re.I)
+            who = ", ".join(skin_owner.get(m.group(1), [])) if m else ""
+            plan.owned_diff.append((rel, who))
+            status[rel.lower()] = "diff"
+            continue
+        status[rel.lower()] = "new" if rel in plan.new else "same"
+    # 'ausentes' só o que continua faltando depois de copiar (o resto o jogo de destino já tem)
+    exts = ("", ".igb", ".xmlb", ".engb", ".pkgb")
+    still = []
+    for m in plan.missing:
+        ref = m.split("  (")[0].strip()
+        base = strip_ext(ref) if ref.lower().endswith((".png", ".tga", ".dds", ".igb")) else ref
+        cands = [base + e for e in exts] + [p + base + ".igb" for p in ("models/", "textures/")]
+        if not ref.endswith("/") and not any(os.path.exists(os.path.join(dst.root, *c.split("/"))) for c in cands):
+            still.append(m)
+    plan.missing = still
+    return plan
+
+
+def bring_files(plan: BringPlan, overwrite: bool = False) -> list[str]:
+    """Copia os novos (e, com overwrite, os do personagem que existem diferentes). Backup do que for substituído."""
+    dst, written = plan.dst, []
+    todo = list(plan.new) + ([r for r, _ in plan.owned_diff] if overwrite else [])
+    for rel in todo:
+        src = os.path.join(plan.char.proj.root, *rel.split("/"))
+        d = os.path.join(dst.root, *rel.split("/"))
+        os.makedirs(os.path.dirname(d), exist_ok=True)
+        dst.backup(d)
+        shutil.copy2(src, d + ".tmp~")
+        os.replace(d + ".tmp~", d)
+        written.append(d)
+    dst._cache.clear()
+    return written

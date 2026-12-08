@@ -80,6 +80,7 @@ def _tree(parent, cols, heads, widths, show="tree headings", stretch=()):
     sb.pack(side="right", fill="y")
     t.pack(fill="both", expand=True)
     th.tree_tooltips(t)
+    th.fit_columns(t)
     return f, t
 
 
@@ -90,7 +91,7 @@ class SpawnerWindow(tk.Toplevel):
         self.proj = host.proj
         self.title("Trocar NPC do mapa (montar lutas)")
         self.configure(bg=th.PANEL)
-        extras.fit(self, 1320, 860)
+        extras.fit(self, 1320, 860, key="spawner", esc=False)
         th.dialog_header(self, "Trocar NPC do mapa  ·  montar lutas e cenários", "swap", th.ACCENT)
         self.ref: core.MapRef | None = None
         self.md: core.MapData | None = None
@@ -155,9 +156,11 @@ class SpawnerWindow(tk.Toplevel):
         self.mt.bind("<<TreeviewSelect>>", lambda e: self._map_picked())
         pw.add(left, weight=1)
 
-        right = tk.Frame(pw, bg=th.PANEL)
-        pw.add(right, weight=4)
-        self.map_info = _lbl(right, "Escolha um mapa à esquerda.", "dim", th.UI_S)
+        self.pane = th.DetailPane(pw, "swap", "Nenhum mapa escolhido",
+                                  "Escolha um mapa na lista para ver os spawners dele e trocar os NPCs que aparecem na luta.")
+        pw.add(self.pane, weight=4)
+        right = self.pane.body
+        self.map_info = _lbl(right, "", "dim", th.UI_S)
         self.map_info.pack(fill="x", padx=12, pady=(8, 4))
         nav = tk.Frame(right, bg=th.PANEL)  # embaixo de tudo, empacotado antes para nunca sumir
         nav.pack(side="bottom", fill="x", padx=8, pady=8)
@@ -189,21 +192,22 @@ class SpawnerWindow(tk.Toplevel):
         self.all_var = tk.BooleanVar(value=False)
         th.Check(act, text="mostrar NPCs que não lutam", variable=self.all_var, command=self._refill_npcs).pack(side="left", padx=6)
         self._refill_npcs()
-        fl = th.Flow(top)
-        fl.pack(fill="x", pady=(4, 2))
-        fl.add(th.Button(fl, text="Usar nos selecionados", style="Accent.TButton", command=self.use_npc))
-        fl.add(th.Button(fl, text="Voltar ao original", command=self.clear_sel))
-        fl.add(th.Button(fl, text="Limpar todas as trocas", command=self.clear_all))
-        self.npcstat_btn = fl.add(th.Button(fl, text="Editar no NPCStat", command=self.edit_npc))
-        fl.add(th.Button(fl, text="Onde está o som", command=self.find_sound))
-        fl.add(th.Button(fl, text="Onde mais aparece", command=self.where_selected))
-        fl.add(th.Button(fl, text="Atualizar pacote do mapa", command=self.refresh_map))
+        bar = th.ActionBar(top)
+        bar.pack(fill="x", pady=(4, 2))
+        bar.primary("Usar nos selecionados", self.use_npc, needs_selection=False,
+                    tip="Aplica o NPC novo aos spawners selecionados (ainda não grava: confira a prévia)")
+        bar.secondary("Voltar ao original", self.clear_sel, needs_selection=False)
+        self.npcstat_btn = bar.secondary("Editar no NPCStat", self.edit_npc, needs_selection=False)
+        bar.more([("Onde está o som", self.find_sound), ("Onde mais aparece", self.where_selected),
+                  ("Atualizar pacote do mapa", self.refresh_map),
+                  ("Limpar todas as trocas", self.clear_all, True)])
         qty = tk.Frame(top, bg=th.PANEL)
         qty.pack(fill="x", pady=(4, 0))
-        _lbl(qty, "Quantidade de pontos (experimental):", "dim", th.UI_S).pack(side="left")
+        _lbl(qty, "Quantidade de pontos:", "dim", th.UI_S).pack(side="left")
         self.qty = tk.StringVar(value="1")
         ttk.Spinbox(qty, from_=1, to=12, textvariable=self.qty, width=4).pack(side="left", padx=6)
         th.Button(qty, text="Definir nos selecionados", command=self.set_count).pack(side="left")
+        th.chip(qty, "experimental", "warn", bg=th.PANEL).pack(side="left", padx=8)
         self.cmp_lbl = _lbl(top, "Selecione um grupo (linha em negrito) ou spawners na tabela.", "dim", th.UI_S,
                             wraplength=th.px(900))
         self.cmp_lbl.pack(fill="x", pady=(4, 6))
@@ -217,6 +221,8 @@ class SpawnerWindow(tk.Toplevel):
         self.apply_btn = th.Button(nav, text="Aplicar no mapa", style="Accent.TButton", command=self.apply)
         self.apply_btn.pack(side="right")
         th.Button(nav, text="Guardar no cenário...", command=self.add_to_scenario).pack(side="right", padx=8)
+        self.pend_lbl = _lbl(nav, "", "warn", th.UI_SB)
+        self.pend_lbl.pack(side="right", padx=8)
         self.state_lbl = _lbl(nav, "", "dim", th.UI_S)
         self.state_lbl.pack(side="left", fill="x", expand=True)
         self.apply_btn.explain_with(self.preview)
@@ -274,6 +280,7 @@ class SpawnerWindow(tk.Toplevel):
             self.md = None
             return messagebox.showerror("Abrir mapa", f"Não consegui ler {ref.main}: {e}", parent=self)
         self.ref = ref
+        self.pane.show(True)
         self.assign, self.counts = {}, {}
         files = ", ".join(os.path.basename(p) for p in ref.files())
         self.map_info.configure(text=f"maps/{ref.rel}    ·    som do mapa: {self.md.soundfile or '?'}    ·    "
@@ -420,6 +427,8 @@ class SpawnerWindow(tk.Toplevel):
                    "não têm ponto no mapa.")
         extras.show_plan(self.preview, txt)
         self.apply_btn.state(["!disabled"] if self.plan and self.plan.ok else ["disabled"])
+        n = len(set(self.assign) | set(self.counts))
+        self.pend_lbl.configure(text=f"{n} spawner(s) alterado(s), ainda não gravado(s)" if n else "")
 
     def apply(self):
         if not self.plan or not self.plan.ok:
@@ -595,6 +604,9 @@ class SpawnerWindow(tk.Toplevel):
             _lbl(top, txt, "dim", th.UI_S).pack(side="left")
         _lbl(top, "   cores dos NPCs na legenda de baixo · anel = selecionado · duplo clique numa saída = abre o mapa vizinho",
              "dim", th.UI_XS).pack(side="left")
+        lk = tk.Label(top, text="Texturas do mapa...", fg=th.ACCENT, bg=th.PANEL, font=th.UI_S, cursor="hand2")
+        lk.pack(side="right")
+        lk.bind("<Button-1>", lambda e: self.md and __import__("maptex").open_map_textures(self.host, self.ref.rel, self))
         self.viewc = automap_ui.MapCanvas(f, on_click=self._view_click, on_double=self._view_double)
         self.viewc.pack(fill="both", expand=True, padx=12, pady=4)
         self.view_legend = th.Flow(f)

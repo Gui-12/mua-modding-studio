@@ -152,7 +152,7 @@ class AudioEditor(tk.Toplevel):
         self.app = app
         self.title("Editor de áudio")
         self.configure(bg=PANEL)
-        fit(self, 1320, 800)
+        fit(self, 1320, 800, key="audio", esc=False)
         th.dialog_header(self, "Editor de áudio", "list", th.PINK)
         self.transient(app)
         self.protocol("WM_DELETE_WINDOW", self.close)
@@ -180,6 +180,8 @@ class AudioEditor(tk.Toplevel):
         th.Button(mid, text="<<  Copiar", command=lambda: self.copy("B", "A")).pack(pady=6)
         th.Button(mid, text="Mover  >>", command=lambda: self.copy("A", "B", move=True)).pack(pady=(18, 6))
         th.Button(mid, text="<<  Mover", command=lambda: self.copy("B", "A", move=True)).pack(pady=6)
+        self.rename_copy = tk.BooleanVar(value=False)
+        th.Check(mid, text="Renomear\nao copiar", variable=self.rename_copy).pack(pady=(6, 0))
         th.Button(mid, text="Parar som", command=self.stop).pack(pady=(24, 6))
         if winsound is None:
             self._msg_text = "Reprodução indisponível neste sistema; o resto funciona."
@@ -209,13 +211,18 @@ class AudioEditor(tk.Toplevel):
         w["save"].pack(side="left")
         w["info"] = ttk.Label(f, style="Dim.TLabel", wraplength=600, justify="left")
         w["info"].pack(anchor="w")
-        lf = ttk.Frame(f)
-        lf.pack(fill="both", expand=True, pady=(4, 0))
+        pane = th.DetailPane(f, "list", "Nenhum banco aberto",
+                             "Escolha um personagem acima (ou abra um .zsm/.zss) para ver os sons do banco.", bg=PANEL)
+        pane.pack(fill="both", expand=True, pady=(4, 0))
+        w["pane"] = pane
+        lf = ttk.Frame(pane.body)
+        lf.pack(fill="both", expand=True)
         cols = ("nome", "wav", "dur", "kb")
         tv = ttk.Treeview(lf, columns=cols, show="headings", selectmode="extended")
-        for c, title, wd in zip(cols, ("Nome no banco", "Arquivo", "Duração", "KB"), (290, 150, 60, 50)):
+        for c, title, wd in zip(cols, ("Nome no banco", "Arquivo", "Duração", "KB"), (290, 150, 80, 60)):
             tv.heading(c, text=title)
             tv.column(c, width=wd, stretch=c == "nome", anchor="e" if c in ("dur", "kb") else "w")
+        th.fit_columns(tv)
         tv.tag_configure("used", foreground=SYN_NUM)
         tv.tag_configure("unknown", foreground=DIM)
         sb = ttk.Scrollbar(lf, orient="vertical", command=tv.yview)
@@ -225,24 +232,29 @@ class AudioEditor(tk.Toplevel):
         tv.bind("<Double-1>", lambda e: (self._only(key, e), self.play(key)))
         tv.bind("<space>", lambda e: (self.play(key), "break")[1])
         tv.bind("<Delete>", lambda e: self.remove(key))
-        # clique simples marca/desmarca (vários sem precisar de Ctrl); Shift+clique marca o intervalo; Ctrl+A marca tudo
+        # como no Windows: clique escolhe UM som; Ctrl+clique soma/tira; Shift+clique marca o intervalo; Ctrl+A tudo
+        # (o clique simples que marcava vários causava cópias e remoções por engano)
         tv.bind("<Button-1>", lambda e: self._click(key, e))
+        tv.bind("<Control-Button-1>", lambda e: self._click(key, e, add=True))
         tv.bind("<Shift-Button-1>", lambda e: self._click(key, e, rng=True))
         tv.bind("<Control-a>", lambda e: (self.select_all(key, True), "break")[1])
         tv.bind("<<TreeviewSelect>>", lambda e: self._count(key))
         w["tv"] = tv
-        sel_row = ttk.Frame(f)
+        sel_row = ttk.Frame(pane.body)
         sel_row.pack(fill="x", pady=(4, 0))
-        w["count"] = ttk.Label(sel_row, style="Dim.TLabel", text="clique marca/desmarca · Shift+clique: intervalo · Ctrl+A: todos")
+        w["count"] = ttk.Label(sel_row, style="Dim.TLabel", text="clique: um som · Ctrl+clique: soma vários · Shift+clique: intervalo · Ctrl+A: todos")
         w["count"].pack(side="left")
-        th.Button(sel_row, text="Desmarcar", command=lambda: self.select_all(key, False)).pack(side="right")
-        th.Button(sel_row, text="Marcar todos", command=lambda: self.select_all(key, True)).pack(side="right", padx=6)
-        bf = th.Flow(f)  # quebra em duas linhas quando a janela é estreita (nenhum botão fica cortado)
-        bf.pack(fill="x", pady=(6, 0))
-        for text, fn in (("Tocar", self.play), ("Renomear...", self.rename), ("Remover", self.remove),
-                         ("Importar .wav...", self.import_wav), ("Exportar .wav...", self.export_wav),
-                         ("Copiar referência", self.copy_ref), ("Corrigir nomes", self.fix_foreign)):
-            bf.add(th.Button(bf, text=text, command=lambda k=key, fn=fn: fn(k)))
+        bar = th.ActionBar(pane.body)
+        bar.pack(fill="x", pady=(6, 0))
+        bar.primary("Tocar", lambda k=key: self.play(k), tip="Toca o som marcado (ou duplo clique / Espaço)")
+        bar.secondary("Renomear...", lambda k=key: self.rename(k))
+        bar.secondary("Importar .wav...", lambda k=key: self.import_wav(k), needs_selection=False)
+        bar.more([("Exportar .wav...", lambda k=key: self.export_wav(k)),
+                  ("Copiar referência", lambda k=key: self.copy_ref(k)),
+                  ("Corrigir nomes", lambda k=key: self.fix_foreign(k)), None,
+                  ("Marcar todos", lambda k=key: self.select_all(k, True)),
+                  ("Desmarcar", lambda k=key: self.select_all(k, False)),
+                  ("Remover", lambda k=key: self.remove(k), True)])
         self.w[key] = w
 
     # ---- nomes ------------------------------------------------------------------------
@@ -437,6 +449,7 @@ class AudioEditor(tk.Toplevel):
         tv = w["tv"]
         tv.delete(*tv.get_children())
         b = side.bank
+        w["pane"].show(b is not None)
         if b is None:
             w["info"].configure(text="")
             return
@@ -477,7 +490,7 @@ class AudioEditor(tk.Toplevel):
         w["info"].configure(text=txt, foreground=WARN if side.dirty else DIM)
         w["save"].configure(text="Salvar banco *" if side.dirty else "Salvar banco")
 
-    def _click(self, key, e, rng=False):
+    def _click(self, key, e, rng=False, add=False):
         tv = self.w[key]["tv"]
         if tv.identify_region(e.x, e.y) == "heading":
             return
@@ -489,8 +502,10 @@ class AudioEditor(tk.Toplevel):
             kids = list(tv.get_children())
             a, b = sorted((kids.index(anchor), kids.index(iid)))
             tv.selection_add(kids[a:b + 1])
-        else:
+        elif add:
             tv.selection_toggle(iid)
+        else:
+            tv.selection_set(iid)
         self.__dict__.setdefault("_anchor", {})[key] = iid
         tv.focus(iid)
         tv.focus_set()
@@ -578,8 +593,9 @@ class AudioEditor(tk.Toplevel):
         if src.path == dst.path:
             return self.msg.configure(text="Os dois lados estão no mesmo banco.")
         plan = []
+        renaming = bool(getattr(self, "rename_copy", None) and self.rename_copy.get())
         unknown = [i for i in sel if not src.names.get(src.bank.sounds[i][0])]
-        auto = len(unknown) > 1 and messagebox.askyesno(
+        auto = renaming or len(unknown) > 1 and messagebox.askyesno(
             "Sons sem nome", f"{len(unknown)} dos sons marcados não têm nome conhecido.\n\n"
             "Usar o nome do .wav de cada um (sim) ou perguntar um por um (não)?", parent=self)
         used_auto: set[str] = set()
@@ -606,6 +622,10 @@ class AudioEditor(tk.Toplevel):
                 if not new:
                     continue
                 plan.append((i, zsnd.pjw_hash(new), new))
+        if renaming and plan:
+            plan = self._rename_plan(dst, plan)
+            if plan is None:
+                return
         codes = {c for _, c, _ in plan}
         if len(codes) != len(plan):
             return messagebox.showerror("Copiar", "Dois sons iriam para o mesmo nome no destino; renomeie antes.", parent=self)
@@ -626,6 +646,53 @@ class AudioEditor(tk.Toplevel):
                            + (" (salve os dois bancos)" if move else "") + ": "
                            + ", ".join(lab for _, _, lab in plan[:6]) + (" ..." if len(plan) > 6 else "")
                            + "   (use 'Copiar referência' para colar o nome no powerstyle)")
+
+    def _rename_plan(self, dst: Side, plan: list) -> list | None:
+        """Lista para dar o nome de cada som no banco de destino antes de copiar. Versões sorteadas de um mesmo som
+        são renomeadas juntas (continuam versões). Devolve o plano com os códigos novos, ou None se cancelar."""
+        groups: dict[str, list] = {}
+        for i, code, lab in plan:
+            base, var, n, plus = split_label(lab)
+            groups.setdefault(base, []).append((i, var, n, plus))
+        d = tk.Toplevel(self)
+        d.title("Renomear ao copiar")
+        d.configure(bg=PANEL)
+        fit(d, 760, 520)
+        d.transient(self)
+        ttk.Label(d, padding=(12, 10, 12, 4), wraplength=720, justify="left",
+                  text=f"Nome de cada som no banco {dst.bank_name}. Só o nome vira char/{dst.bank_name}/<nome>; "
+                       "versões sorteadas de um mesmo som mudam juntas.").pack(anchor="w")
+        sf = th.ScrollFrame(d, bg=PANEL)
+        sf.pack(fill="both", expand=True, padx=12)
+        vars_ = {}
+        for r, (base, items) in enumerate(groups.items()):
+            ttk.Label(sf.inner, text=base + (f"   ({len(items)} versões)" if len(items) > 1 else ""),
+                      style="Dim.TLabel").grid(row=r, column=0, sticky="w", pady=3)
+            v = tk.StringVar(value=base.split("/")[-1])
+            ttk.Entry(sf.inner, textvariable=v, width=36).grid(row=r, column=1, sticky="w", padx=8)
+            vars_[base] = v
+        res = {}
+        b = ttk.Frame(d, padding=12)
+        b.pack(fill="x")
+        th.Button(b, text="Cancelar", command=d.destroy).pack(side="right")
+        th.Button(b, text="Copiar com estes nomes", style="Accent.TButton",
+                  command=lambda: (res.update(ok=True), d.destroy())).pack(side="right", padx=8)
+        d.grab_set()
+        self.wait_window(d)
+        if not res.get("ok"):
+            return None
+        out = []
+        for base, items in groups.items():
+            new = self.norm_name(dst, vars_[base].get() or base)
+            if not re.fullmatch(r"[a-z0-9_./ ()-]+", new):
+                messagebox.showerror("Renomear ao copiar", f"Nome inválido: {new} (use letras, números, _ e /).", parent=self)
+                return None
+            for i, var, n, plus in items:
+                if var is not None:
+                    out.append((i, zsnd.variant_hash(new, var), var_label(new, var, n)))
+                else:
+                    out.append((i, zsnd.pjw_hash(new) + plus, new + (f"  +{plus}" if plus else "")))
+        return out
 
     def rename(self, key):
         side, sel = self.s[key], self.picked(key)

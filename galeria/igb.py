@@ -95,6 +95,7 @@ class Reader:
             need(0 < n <= 2048 and names <= mf_end - n, "Nome de campo inválido.")
             field_names.append(self.cname(names, n))
             names += n
+        self.mf_names = field_names
         p = self.end(mf_end)
         end = self.rng(p, self.word(8))
         count = self.word(12)
@@ -415,6 +416,9 @@ def decode_pixels(data: bytes, w: int, h: int, fmt: int, order: int = 0, palette
 
 
 # ==================================================================== modelo 3D
+MAX_PREVIEW = 400000  # limite de vértices/triângulos de load_model (maptex aumenta para achar superfícies de mapas)
+
+
 class Mesh:
     __slots__ = ("pos", "uv", "tris", "tex", "color", "part", "src", "weights", "bidx", "palette", "loc", "bone")
 
@@ -566,7 +570,7 @@ class _ModelReader(Reader):
                     m.meshes.append(mesh)
                     m.vertices += len(mesh.pos)
                     m.triangles += len(mesh.tris)
-                    need(m.vertices <= 400000 and m.triangles <= 400000, "Modelo grande demais para a pré-visualização.")
+                    need(m.vertices <= MAX_PREVIEW and m.triangles <= MAX_PREVIEW, "Modelo grande demais para a pré-visualização.")
         for c in list(self.children(node)):
             self.walk(c, texture, color, m, anc, depth + 1, part, palette)
         if boned:
@@ -726,13 +730,17 @@ class _ModelReader(Reader):
         pm = self.mem(self.f(lst, 4 + s))
         pos = self._floats(pm, n, 12, 0, 3)
         nloc = None
-        for c in comps:
-            if self.is_(c, "igVertexData") and self.f(c, 4 + s) == 2:
+        for c in comps:  # normais: tipo 2 ou 3 conforme o exportador (as de comprimento 1)
+            if self.is_(c, "igVertexData") and self.f(c, 4 + s) in (2, 3):
                 nl = self.ref(self.f(c, 3 + s))
                 if self.is_(nl, "igVec3fList") and self.f(nl, 2 + s) == n:
-                    nloc = (self.mem(self.f(nl, 4 + s)).start, 12)
-                break
+                    st = self.mem(self.f(nl, 4 + s)).start
+                    smp = np.frombuffer(self.b, "<f4", min(n, 256) * 3, st).reshape(-1, 3)
+                    if abs(float(np.linalg.norm(smp, axis=1).mean()) - 1.0) < 0.05:
+                        nloc = (st, 12)
+                        break
         self._loc = {"pos": (pm.start, 12), "nrm": nloc}
+        self._skin = self._skin2(comps, n)
         if uvr is not None:
             lst = self.ref(self.f(uvr, 3 + s))
             need(self.is_(lst, "igVec2fList") and self.f(lst, 2 + s) == n, "Formato de UV não suportado.")
@@ -741,6 +749,37 @@ class _ModelReader(Reader):
             self.warns.append("Algumas partes não têm coordenadas de textura.")
             uv = np.zeros((n, 2), np.float32)
         return pos, uv
+
+    def _skin2(self, comps, n):
+        """Pesos e índices de osso no formato novo (igVertexArray2): cada um num igVertexData próprio,
+        tipo 5 = pesos (igFloatList) e tipo 6 = índices (igUnsignedCharList), 'k' valores por vértice."""
+        s = self.shift
+        got = {}
+        for c in comps:
+            if not self.is_(c, "igVertexData"):
+                continue
+            kind = self.f(c, 4 + s)
+            if kind not in (5, 6) or kind in got:
+                continue
+            try:
+                lst = self.ref(self.f(c, 3 + s))
+                if lst is None:
+                    continue
+                total = self.f(lst, 2 + s)
+                k = self.opt(c, 6 + s, 0) or (total // n if n else 0)
+                if not (1 <= k <= 8) or total != n * k:
+                    continue
+                m = self.mem(self.f(lst, 4 + s))
+                if kind == 5 and self.is_(lst, "igFloatList") and m.end - m.start >= total * 4:
+                    got[5] = np.frombuffer(self.b, "<f4", total, m.start).reshape(n, k).astype(np.float64)
+                elif kind == 6 and m.end - m.start >= total:
+                    got[6] = np.frombuffer(self.b, np.uint8, total, m.start).reshape(n, k).astype(np.int64)
+            except IgbError:
+                continue
+        if 5 in got and 6 in got:
+            k = min(got[5].shape[1], got[6].shape[1])
+            return got[5][:, :k], got[6][:, :k]
+        return None, None
 
     def texture(self, tex):
         need(self.is_(tex, "igTextureAttr"), "Ligação de textura não suportada.")
@@ -1222,6 +1261,43 @@ def stored_upside_down(data: bytes, path: str = "") -> bool:
     return not any(t.type is not None and t.type.name.startswith("igGeometryAttr") for t in r.records)
 
 
+def image_file(r: Reader, img) -> str:
+    """Arquivo de origem da imagem (campo texto do igImage, ex.: u:/art/final_textures/.../bi_floor_1.png); '' se não tiver."""
+    for slot, fd in img.type.fields.items():
+        if fd.kind == STRING_KIND and slot > 2 + r.shift:
+            p = r.pos(img, slot)
+            n = r.word(p)
+            if r.version == 8:
+                return r.pool[n] if 0 <= n < len(r.pool) else ""
+            if 0 < n <= img.end - p - 4:
+                return r.b[p + 4:p + 4 + n].split(bytes(1))[0].decode("utf-8", "replace")
+    return ""
+
+
+def texture_names(data: bytes) -> list[dict]:
+    """Só os nomes e tamanhos das texturas (mesma ordem/índices de skin_textures), sem decodificar pixels."""
+    r = Reader(data)
+    out, seen = [], set()
+    for t in r.of_type("igTextureAttr"):
+        try:
+            img = r.ref(r.f(t, 12))
+        except IgbError:
+            continue
+        if not r.is_(img, "igImage") or img.id in seen:
+            continue
+        seen.add(img.id)
+        info = r.image_info(img)
+        name = ""
+        try:
+            name = r.node_name(img) or image_file(r, img)
+        except IgbError:
+            pass
+        name = name.replace(chr(92), "/")
+        out.append({"n": len(out), "w": info["w"], "h": info["h"], "fmt": info["fmt"], "file": name,
+                    "label": name.split("/")[-1] if name else f"textura {len(out)}"})
+    return out
+
+
 def skin_textures(data: bytes, flip: bool = False) -> list[dict]:
     """Texturas difusas de uma skin/modelo/acessório: [{n, w, h, fmt, label, rgba}] na mesma ordem de replace_skin_texture.
     A imagem sai como o modelo usa (flip=True vira as imagens soltas para a orientação de ver), pronta para editar."""
@@ -1245,10 +1321,11 @@ def skin_textures(data: bytes, flip: bool = False) -> list[dict]:
             rgba, info["erro"] = None, str(e)
         name = ""
         try:
-            name = r.node_name(img)
+            name = r.node_name(img) or image_file(r, img)
         except IgbError:
             pass
-        out.append({"n": len(out), "w": info["w"], "h": info["h"], "fmt": info["fmt"], "rgba": rgba,
+        name = name.replace(chr(92), "/")
+        out.append({"n": len(out), "w": info["w"], "h": info["h"], "fmt": info["fmt"], "rgba": rgba, "file": name,
                     "label": (name.split("/")[-1] if name else f"textura {len(out)}"), "err": info.get("erro", "")})
     return out
 

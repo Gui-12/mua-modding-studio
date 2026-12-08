@@ -71,10 +71,11 @@ class MannequinMaker:
         sf = th.ScrollFrame(outer, bg=th.PANEL)  # painel rola quando a tela é baixa
         sf.pack(fill="both", expand=True)
         side = sf.inner
-        self.view = ModelView(body)
+        self.view = ModelView(body, allow_gpu=True)
         self.view.pack(side="left", fill="both", expand=True)
         self.view.post_fn = self._adjust
         self.view.overlay_fn = self._grid
+        self.view.overlay_gpu = self._grid_gpu
         self.view.drag_hook = self
         self._gdrag = None
         self.view.canvas.bind("<Motion>", self._hover, add="+")
@@ -87,6 +88,7 @@ class MannequinMaker:
         brow.pack(fill="x", padx=10, pady=(6, 0))
         th.Button(brow, text="Mais animações...", command=self.add_set).pack(side="left")
         th.Button(brow, text="Boltons (armas)...", command=self.pick_boltons).pack(side="left", padx=6)
+        th.Button(brow, text="Editar animação...", command=self.edit_anim).pack(side="left")
         self.bolt_lbl = _lbl(side, "Boltons: nenhum", "dim", th.UI_S, wraplength=th.px(300))
         self.bolt_lbl.pack(fill="x", padx=10, pady=(2, 0))
         self.bolt_all: list[dict] | None = None   # boltons do powerstyle/herostat
@@ -100,6 +102,13 @@ class MannequinMaker:
                  command=self.view.redraw).pack(anchor="w", padx=10, pady=(4, 0))
         th.Check(side, text="Espelhar a pose (o braço direito vira o esquerdo)", variable=self.view.mirror,
                  command=self.view.redraw).pack(anchor="w", padx=10, pady=(4, 0))
+        self.animated = tk.BooleanVar(value=False)
+        th.Check(side, text="Gravar animado (a animação inteira toca em loop no menu)", variable=self.animated,
+                 command=self.view.redraw).pack(
+            anchor="w", padx=10, pady=(8, 0))
+        _lbl(side, "Animado: grava a skin com a animação escolhida embaixo (com espelho, giro, tamanho e posição "
+                   "daqui). Boltons não entram; para cortar ou fazer o loop, use 'Editar animação...'.",
+             "dim", th.UI_XS, wraplength=th.px(300)).pack(fill="x", padx=10)
         # ---- lado: giro
         _lbl(side, "VIRAR O PERSONAGEM", "accent", th.UI_SB).pack(fill="x", padx=10, pady=(14, 2))
         _lbl(side, "Positivo = vira para a esquerda dele. A frente do jogo é +X (botão Frente da prévia).",
@@ -146,6 +155,27 @@ class MannequinMaker:
             sb.bind("<FocusOut>", lambda e: self.view.redraw())
         self.height_lbl = _lbl(side, "", "dim", th.UI_S, wraplength=th.px(300))
         self.height_lbl.pack(fill="x", padx=10, pady=(2, 0))
+        # ---- movimento no loop (só no mannequin animado)
+        _lbl(side, "MOVIMENTO NO LOOP (animado)", "accent", th.UI_SB).pack(fill="x", padx=10, pady=(14, 2))
+        _lbl(side, "Ex.: subir e descer. Pause num quadro, ajuste o Mover e clique 'Pôr chave'; repita em outros "
+                   "quadros. Entre as chaves a posição vai e volta suave.", "dim", th.UI_XS,
+             wraplength=th.px(300)).pack(fill="x", padx=10)
+        self.path_keys: list[tuple[float, tuple]] = []
+        self.key_tv = ttk.Treeview(side, columns=("t", "x", "y", "z"), show="headings", height=4, selectmode="browse")
+        for c, txt, w in (("t", "Tempo (s)", 70), ("x", "X", 50), ("y", "Y", 50), ("z", "Z", 50)):
+            self.key_tv.heading(c, text=txt)
+            self.key_tv.column(c, width=th.px(w), anchor="center")
+        self.key_tv.pack(fill="x", padx=10, pady=(4, 0))
+        self.key_tv.bind("<<TreeviewSelect>>", lambda e: self._key_picked())
+        kf = tk.Frame(side, bg=th.PANEL)
+        kf.pack(fill="x", padx=10, pady=(4, 0))
+        th.Button(kf, text="Pôr chave aqui", style="Accent.TButton", command=self.add_key).pack(side="left")
+        th.Button(kf, text="Fechar o loop", command=self._key_loop).pack(side="left", padx=4)
+        th.Button(kf, text="Tirar", command=self._del_key).pack(side="left")
+        th.Button(kf, text="Limpar", command=self._clear_keys).pack(side="left", padx=4)
+        self.key_lbl = _lbl(side, "Sem chaves: o mannequin fica na posição do Mover.", "dim", th.UI_XS,
+                            wraplength=th.px(300))
+        self.key_lbl.pack(fill="x", padx=10, pady=(2, 0))
         row3 = tk.Frame(side, bg=th.PANEL)
         row3.pack(fill="x", padx=10, pady=(8, 0))
         _lbl(row3, "Comparar com:", bg=th.PANEL).pack(side="left")
@@ -257,10 +287,15 @@ class MannequinMaker:
             self.view.set_model(self.model)
             sets = self._sets() + [p for p in self.extra_sets]
             labels = core.anim_labels(self.book, self.name) if self.book is not None else {}
-            self.view.set_animations(self.data, list(dict.fromkeys(sets)), labels)
+            self._set_paths = list(dict.fromkeys(sets))
+            self.view.set_animations(self.data, self._set_paths, labels)
             names = getattr(self.view, "_anim_names", [])
             pick = next((n for n in ("menu_idle", "idle") if n in names), None)
-            if body == self.imported and "/ui/models/mannequin/" in body.replace("\\", "/").lower():
+            own = [n for n in names if n and getattr(self.view.anims.get(n), "source", "") == "no próprio arquivo"]
+            if own:
+                pick = own[0]   # manequim animado: começa tocando a animação dele
+                self.animated.set(True)
+            elif body == self.imported and "/ui/models/mannequin/" in body.replace("\\", "/").lower():
                 pick = None  # mannequin pronto: começa como está (pose de repouso = a pose gravada nele)
             if pick:
                 self.view.anim_cb.current(names.index(pick))
@@ -284,6 +319,12 @@ class MannequinMaker:
         v = self.view
         if not self.front.get() or v.skel is None:
             return 0.0
+        if self._animating():   # animado: um giro só (o do 1º quadro), igual ao do arquivo
+            key = (id(v.cur), v.mirror.get(), v.lock.get())
+            if getattr(self, "_turn_key", None) != key:
+                self._turn_val = MQ.front_turn(v.skel, v.cur, 0.0, v.lock.get(), mirror=v.mirror.get())
+                self._turn_key = key
+            return self._turn_val
         return MQ.front_turn(v.skel, v.cur, v.t, v.lock.get(), mirror=v.mirror.get())
 
     def _scale(self) -> float:
@@ -293,7 +334,8 @@ class MannequinMaker:
             return 1.0
         return v if 0.05 <= v <= 20 else 1.0
 
-    def _offset(self):
+    def _mover(self):
+        """O que está nos campos Mover X/Y/Z."""
         out = []
         for v in self.move:
             try:
@@ -302,8 +344,103 @@ class MannequinMaker:
                 out.append(0.0)
         return tuple(out)
 
+    def _keys_on(self) -> bool:
+        return bool(self.path_keys) and self.animated.get() and not self.static_model
+
+    def _offset(self):
+        """Posição agora: com chaves de movimento (mannequin animado), a do caminho no tempo da prévia."""
+        if self._keys_on():
+            return tuple(MQ.path_offsets(self.path_keys, [self.view.t], self._mover())[0])
+        return self._mover()
+
+    # ---- movimento animado (chaves) --------------------------------------------------
+    def add_key(self):
+        v = self.view
+        if v.cur is None or self.static_model:
+            return messagebox.showinfo("Mannequin", "Escolha embaixo da prévia a animação do mannequin, pause no "
+                                       "quadro e ajuste o Mover antes de pôr a chave.", parent=self.win)
+        t = round(v.t * 30) / 30
+        self.path_keys = [k for k in self.path_keys if abs(k[0] - t) > 1e-3] + [(t, self._mover())]
+        self.path_keys.sort(key=lambda k: k[0])
+        self.animated.set(True)
+        self._fill_keys(t)
+        v.redraw()
+
+    def _key_loop(self):
+        """Fecha o loop: chave no fim igual à primeira (e uma no começo, se faltar)."""
+        v = self.view
+        if v.cur is None or not self.path_keys:
+            return
+        first = self.path_keys[0]
+        keys = [k for k in self.path_keys if abs(k[0] - v.cur.duration) > 1e-3]
+        if first[0] > 1e-3:
+            keys = [(0.0, first[1])] + keys
+        self.path_keys = keys + [(round(v.cur.duration, 4), first[1])]
+        self._fill_keys()
+        v.redraw()
+
+    def _fill_keys(self, sel_t=None):
+        tv = self.key_tv
+        tv.delete(*tv.get_children())
+        for i, (t, p) in enumerate(self.path_keys):
+            tv.insert("", "end", iid=str(i), values=(f"{t:.2f}", f"{p[0]:g}", f"{p[1]:g}", f"{p[2]:g}"))
+            if sel_t is not None and abs(t - sel_t) < 1e-3:
+                tv.selection_set(str(i))
+        self.key_lbl.configure(text=(f"{len(self.path_keys)} chave(s): a prévia e o mannequin animado seguem o caminho; "
+                                     "o Mover vale para a próxima chave." if self.path_keys else
+                                     "Sem chaves: o mannequin fica na posição do Mover."))
+
+    def _key_picked(self):
+        s = self.key_tv.selection()
+        if not s:
+            return
+        t, p = self.path_keys[int(s[0])]
+        v = self.view
+        v.stop()
+        v.t = t
+        v.time_var.set(t)
+        v._show_time()
+        for var, x in zip(self.move, p):
+            var.set(f"{x:g}")
+        v.redraw()
+
+    def _del_key(self):
+        s = self.key_tv.selection()
+        if s:
+            del self.path_keys[int(s[0])]
+            self._fill_keys()
+            self.view.redraw()
+
+    def _clear_keys(self):
+        self.path_keys = []
+        self._fill_keys()
+        self.view.redraw()
+
+    def _animating(self) -> bool:
+        v = self.view
+        return self.animated.get() and not self.static_model and v.cur is not None and hasattr(v.cur, "tracks")
+
+    def _anim_floor(self) -> float:
+        """Mannequin animado: um chão só para a animação inteira (o do 1º quadro), igual ao que vai no arquivo;
+        pôr os pés no chão a cada quadro faria a prévia diferente do jogo."""
+        v = self.view
+        key = (id(v.cur), v.mirror.get(), v.lock.get(), id(self.model))
+        if getattr(self, "_floor_key", None) != key:
+            posed = anim.posed_model(self.model, v.skel, anim.pose(v.skel, v.cur, 0.0, lock_root=v.lock.get(),
+                                                                   mirror=v.mirror.get()))
+            self._floor_val = MQ._floor_shift(self.model, posed)
+            self._floor_key = key
+        return self._floor_val
+
     def _adjust(self, posed):
-        out = MQ.adjust(self.model, posed, self.yaw.get() + self._turn_now(), self.floor.get(), self._scale(), self._offset())
+        if self._animating():
+            off = list(self._offset())
+            if self.floor.get():
+                off[2] += self._anim_floor() * self._scale()
+            out = MQ.adjust(self.model, posed, self.yaw.get() + self._turn_now(), False, self._scale(), off)
+        else:
+            out = MQ.adjust(self.model, posed, self.yaw.get() + self._turn_now(), self.floor.get(), self._scale(),
+                            self._offset())
         if self.bolt_models:
             v = self.view
             dz = MQ._floor_shift(self.model, posed) if self.floor.get() else 0.0
@@ -318,7 +455,12 @@ class MannequinMaker:
         txt = f"Altura: {h1:.0f}  (um humano do jogo original tem ≈ 71)"
         if self.compare is not None:
             nm, other = self.compare
-            out, h2 = MQ.side_by_side(out, other)
+            out, h2 = MQ.side_by_side(out, other, offset=self._offset())
+            # câmera fixa também na comparação: o chão não anda quando o personagem é movido ou anima
+            cmp = [m.pos for m in out.meshes if getattr(m, "part", None) == "comparação"]
+            cy = float(np.concatenate(cmp)[:, 1].mean()) if cmp else 0.0
+            R = self._base_radius
+            out.view_frame = (np.array([0.0, cy / 2, R * 0.8]), R * 1.25 + abs(cy) / 2)
             txt = f"Altura: {h1:.0f}  ·  {nm}: {h2:.0f}  (à direita, na vista Frente)"
         try:
             self.height_lbl.configure(text=txt)
@@ -337,31 +479,16 @@ class MannequinMaker:
         return r
 
     # ---- grade e régua ------------------------------------------------------------
-    def _grid(self, img, zbuf, cam):
-        """Chão em grade de 10 em 10 (a origem é onde o jogo põe o mannequin), eixos e régua de altura."""
-        if not self.show_grid.get():
-            return img
-        from PIL import ImageDraw
-        arr = np.array(img)
-        H, W = zbuf.shape
-        labels = []
+    def _grid_items(self):
+        """Chão em grade de 10 em 10 (a origem é onde o jogo põe o mannequin), eixos e régua de altura.
+        Devolve (segmentos [(a, b, cor, pontos)], rótulos [(ponto, texto, cor)])."""
+        segs, labels = [], []
 
         def seg(a, b, color, n=None):
-            a, b = np.asarray(a, float), np.asarray(b, float)
-            n = n or int(max(60, np.linalg.norm(b - a) * 6))
-            t = np.linspace(0.0, 1.0, n)[:, None]
-            sx, sy, d = cam.project(a + (b - a) * t)
-            xi, yi = np.round(sx).astype(int), np.round(sy).astype(int)
-            ok = (xi >= 0) & (xi < W) & (yi >= 0) & (yi < H)
-            xi, yi, d = xi[ok], yi[ok], d[ok]
-            vis = d >= zbuf[yi, xi] - 0.3          # o que está na frente do boneco aparece; atrás, não
-            arr[yi[vis], xi[vis]] = color
+            segs.append((np.asarray(a, float), np.asarray(b, float), color, n))
 
         def label(p, text, color):
-            sx, sy, d = cam.project(np.asarray([p], float))
-            x, y = int(sx[0]), int(sy[0])
-            if 0 <= x < W and 0 <= y < H:
-                labels.append((x, y, text, color))
+            labels.append((np.asarray(p, float), text, color))
         E = int(np.ceil(self._base_radius * 1.1 / 10.0) * 10)
         dim, mid = (48, 58, 74), (70, 84, 104)
         for v in range(-E, E + 1, 10):
@@ -384,12 +511,45 @@ class MannequinMaker:
                 label((rx, ry - 3, z), str(z), (200, 190, 120))
         seg((rx - 6, ry, 71), (rx + 6, ry, 71), (255, 210, 90), 30)
         label((rx, ry - 3, 71), "71 humano", (255, 210, 90))
-        out = Image.fromarray(arr)
+        return segs, labels
+
+    def _labels_and_gizmo(self, out, cam, labels):
+        from PIL import ImageDraw
+        W, H = out.size
         d = ImageDraw.Draw(out)
-        for x, y, text, color in labels:
-            d.text((x + 3, y - 6), text, fill=color)
+        for p, text, color in labels:
+            sx, sy, _ = cam.project(p[None])
+            x, y = int(sx[0]), int(sy[0])
+            if 0 <= x < W and 0 <= y < H:
+                d.text((x + 3, y - 6), text, fill=color)
         self._draw_gizmo(d, cam)
         return out
+
+    def _grid(self, img, zbuf, cam):
+        """CPU: rasteriza a grade ponto a ponto, escondendo o que está atrás do boneco (zbuf)."""
+        if not self.show_grid.get():
+            return img
+        arr = np.array(img)
+        H, W = zbuf.shape
+        segs, labels = self._grid_items()
+        for a, b, color, n in segs:
+            n = n or int(max(60, np.linalg.norm(b - a) * 6))
+            t = np.linspace(0.0, 1.0, n)[:, None]
+            sx, sy, d = cam.project(a + (b - a) * t)
+            xi, yi = np.round(sx).astype(int), np.round(sy).astype(int)
+            ok = (xi >= 0) & (xi < W) & (yi >= 0) & (yi < H)
+            xi, yi, d = xi[ok], yi[ok], d[ok]
+            vis = d >= zbuf[yi, xi] - 0.3          # o que está na frente do boneco aparece; atrás, não
+            arr[yi[vis], xi[vis]] = color
+        return self._labels_and_gizmo(Image.fromarray(arr), cam, labels)
+
+    def _grid_gpu(self):
+        """GPU: a grade vai como linhas 3D (a placa esconde o que fica atrás); rótulos e alças por cima."""
+        if not self.show_grid.get():
+            return [], None, None
+        segs, labels = self._grid_items()
+        lines = [(a, b, c) for a, b, c, _ in segs]
+        return [], lambda img, cam: self._labels_and_gizmo(img, cam, labels), lines
 
     # ---- alças: arrastar na tela para mover e girar ------------------------------------
     GIZ_COLORS = {"x": (235, 90, 90), "y": (90, 200, 120), "z": (90, 150, 255), "xy": (255, 210, 90), "turn": (200, 140, 255)}
@@ -473,7 +633,7 @@ class MannequinMaker:
         if k is None:
             return False
         P = self._giz_origin()
-        st = {"kind": k, "x0": e.x, "y0": e.y, "off0": list(self._offset()), "yaw0": self.yaw.get(), "cam": cam}
+        st = {"kind": k, "x0": e.x, "y0": e.y, "off0": list(self._mover()), "yaw0": self.yaw.get(), "cam": cam}
         p0 = np.array([c[0] for c in cam.project(P[None])[:2]])
         st["p0"] = p0
         unit = {}
@@ -709,14 +869,33 @@ class MannequinMaker:
             messagebox.showinfo("Mannequin", "Este personagem ainda não tem mannequin.", parent=self.win)
 
     # ---- gravar ---------------------------------------------------------------
+    def _dropped(self) -> list[str]:
+        """Peças desmarcadas na barra 'Partes' da prévia: ficam fora do mannequin gravado."""
+        return sorted(self.view.hidden)
+
+    def _without_hidden(self, out: bytes) -> bytes:
+        drop = self._dropped()
+        if not drop:
+            return out
+        have = {m.part.lower() for m in igb.load_model(out).meshes}
+        drop = [p for p in drop if p.lower() in have]
+        if not drop:
+            return out
+        if len(drop) >= len(have):
+            raise ValueError("Deixe pelo menos uma peça marcada.")
+        return igb.remove_parts(out, drop)
+
     def build(self) -> bytes | None:
         if self.data is None:
             messagebox.showinfo("Mannequin", "Escolha um traje com skin animável.", parent=self.win)
             return None
         v = self.view
+        if self.animated.get() and not self.static_model:
+            return self._build_animated()
         if self.static_model:
             try:
                 out, info = MQ.transform_igb(self.data, self._scale(), self.yaw.get(), self._offset(), static=True)
+                out = self._without_hidden(out)
             except Exception as e:  # noqa: BLE001
                 messagebox.showerror("Mannequin", f"Não consegui gravar: {e}", parent=self.win)
                 return None
@@ -727,6 +906,7 @@ class MannequinMaker:
         try:
             out, info = MQ.bake(self.data, v.cur, v.t, self.yaw.get(), v.lock.get(), self.floor.get(), self.front.get(),
                                 self._scale(), v.mirror.get(), self.bolt_models, self._offset())
+            out = self._without_hidden(out)
         except Exception as e:  # noqa: BLE001
             messagebox.showerror("Mannequin", f"Não consegui gravar a pose: {e}", parent=self.win)
             return None
@@ -735,11 +915,69 @@ class MannequinMaker:
         self._info = info
         return out
 
+    # ---- mannequin animado --------------------------------------------------------------
+    def _set_of(self, a) -> str | None:
+        src = getattr(a, "source", None)
+        return next((p for p in getattr(self, "_set_paths", []) if os.path.splitext(os.path.basename(p))[0] == src), None)
+
+    def edit_anim(self):
+        """Editor de animação (cortar, loop, espelhar, girar) com a animação escolhida embaixo da prévia."""
+        v = self.view
+        if self.static_model or v.skel is None:
+            return messagebox.showinfo("Mannequin", "Escolha um traje com skin animável.", parent=self.win)
+        if v.cur is None or self._set_of(v.cur) is None:
+            return messagebox.showinfo("Mannequin", "Escolha embaixo da prévia a animação que quer editar.", parent=self.win)
+        from . import animedit_ui
+        v.stop()
+        ed = animedit_ui.AnimEditor(self.host, self._set_of(v.cur), v.cur.name, skin=self.data,
+                                    skin_label=os.path.basename(self._body_path()))
+        ed.on_saved = lambda: self.load()   # a animação gravada aparece na lista daqui
+
+    def _build_animated(self) -> bytes | None:
+        from . import animedit
+        v = self.view
+        if v.cur is None or not hasattr(v.cur, "tracks"):
+            messagebox.showinfo("Mannequin", "Escolha embaixo da prévia a animação que o mannequin vai tocar.", parent=self.win)
+            return None
+        self.win.configure(cursor="watch")
+        self.win.update_idletasks()
+        try:
+            lock = v.lock.get()
+            edit = animedit.Edit(mirror=v.mirror.get(), yaw=self.yaw.get() + self._turn_now(), lock_root=lock)
+            baked = animedit.bake(v.skel, v.cur, edit)
+            off = MQ.path_offsets(self.path_keys, baked.times, self._mover())   # (n, 3): uma posição por quadro
+            if self.floor.get():   # o mesmo chão da prévia (o do 1º quadro da animação)
+                off[:, 2] += self._anim_floor() * self._scale()
+            data = self.data
+            if abs(self._scale() - 1.0) > 1e-6:
+                data = MQ.transform_igb(data, self._scale())[0]
+            setp = self._set_of(v.cur)
+            first = core.read(setp) if setp else None
+            roots = [self.proj.root] + [getattr(p, "root", "") for p in getattr(self.host, "projects", [])]
+            donor = animedit.find_donor([x for x in roots if x], igb.Reader(data).version, first)
+            out = animedit.write_mannequin(data, donor, baked, v.skel, self._scale(), off)
+            out = self._without_hidden(out)
+        except Exception as e:  # noqa: BLE001
+            messagebox.showerror("Mannequin", f"Não consegui gravar o mannequin animado: {e}", parent=self.win)
+            return None
+        finally:
+            self.win.configure(cursor="")
+        self._info = {"vertices": sum(len(m.pos) for m in self.model.meshes), "anim": baked.duration}
+        return out
+
     def _pose_text(self) -> str:
         v = self.view
+        if self.animated.get() and not self.static_model and v.cur is not None:
+            txt = (f"animação '{v.cur.name}' inteira ({v.cur.duration:.2f} s, em loop)"
+                   + (" espelhada" if v.mirror.get() else ""))
+            drop = self._dropped()
+            return txt + (f", sem: {', '.join(drop)}" if drop else "")
         if self.static_model:
-            return "pose que já está no arquivo"
-        return (f"'{v.cur.name}' em {v.t:.2f} s" + (" (espelhada)" if v.mirror.get() else "")) if v.cur is not None else "pose de repouso"
+            txt = "pose que já está no arquivo"
+        else:
+            txt = (f"'{v.cur.name}' em {v.t:.2f} s" + (" (espelhada)" if v.mirror.get() else "")) if v.cur is not None else "pose de repouso"
+        drop = self._dropped()
+        return txt + (f", sem: {', '.join(drop)}" if drop else "")
 
     def save(self):
         if not self.dest:

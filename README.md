@@ -2,7 +2,7 @@
 
 ### The All-in-One Modding IDE for Marvel: Ultimate Alliance (2006)
 
-**Version 2.1** · **Versão 2.1**
+**Version 2.2** · **Versão 2.2**
 
 An integrated modding environment designed to simplify, accelerate, and centralize the creation of mods and boosters for **Marvel: Ultimate Alliance (2006)**.
 
@@ -23,6 +23,33 @@ The goal is to bring together all the essential tools needed for game modificati
 With MUA Modding Studio, you can transfer powers between characters, assign abilities to NPCs, copy fightmoves, edit character configurations, manage animations, and experiment with new gameplay possibilities.
 
 Instead of switching between multiple utilities and manually editing different game files, you can perform many of these tasks directly within one environment.
+
+## 🆕 What's New in Version 2.2
+
+### GPU viewer
+- The 3D viewer (Gallery, Move tester, mannequins, stage) can now **render on the graphics card** (Windows' own OpenGL, nothing to install): perspective, real depth buffer, per-pixel lighting and anti-aliasing — sharper and much smoother. If the PC has no OpenGL it falls back to the CPU renderer automatically.
+
+### Animation
+- **Animation editor**: trim, change speed, fix the loop seam, mirror and rotate the whole skeleton; writes back into the set (`actors/<set>.igb`).
+- **Move tester timeline**: ruler in seconds, tracks for moves, damage, effects and sounds; zoom, scrub, and **edit triggers** (move, add, remove) right on the timeline.
+
+### Sound and powers
+- Sound mixer: choose each sound's name in the destination bank before copying, better variant handling and selection.
+- **Remove effects** from a power's moves without touching code.
+- Power copy and animation import improvements (grab moves, animation planning).
+
+### Export
+- **Bring a character from another folder** (other game / standalone) into the game: copies only what is missing, with backup of anything replaced.
+- Compile/export improvements; saved herostat blocks keep a history (nothing is deleted).
+
+### New modules
+- **Music** (`Run Musicas.bat`): listen, export and replace the game's music.
+- **Videos** (`Run Videos.bat`): browse `movies/*.sfd`, subtitles and conversion.
+- **Map textures**: view, export, edit and replace the textures embedded in map `.igb` files, including scrolling textures.
+- **Simulations**: create new arenas from any map with a minimap, place spawn points, and edit mission objectives.
+
+### Visual
+- Many interface refinements across modules (window sizes remembered, Esc closes dialogs, tables, spacing, English mode).
 
 ## 🆕 What's New in Version 2.1
 
@@ -310,6 +337,33 @@ A proposta é reunir todas as ferramentas essenciais para modificação do jogo 
 Com o MUA Modding Studio, você pode transferir poderes entre personagens, atribuir habilidades a NPCs, copiar fightmoves, editar configurações de personagens, gerenciar animações e experimentar novas possibilidades de gameplay.
 
 Em vez de alternar entre diversos utilitários e editar manualmente diferentes arquivos do jogo, você pode realizar várias dessas tarefas diretamente em um único ambiente.
+
+## 🆕 Novidades da Versão 2.2
+
+### Visualizador com GPU
+- O visualizador 3D (Galeria, Move tester, mannequins, palco) agora pode **desenhar pela placa de vídeo** (OpenGL do próprio Windows, nada para instalar): perspectiva, profundidade de verdade, luz por pixel e antisserrilhado — mais bonito e bem mais fluido. Sem OpenGL, volta sozinho para o desenho por CPU.
+
+### Animação
+- **Editor de animação**: cortar, mudar a velocidade, emendar o loop, espelhar e girar o esqueleto; grava no set (`actors/<set>.igb`).
+- **Linha do tempo no Move tester**: régua em segundos, trilhas de golpes, dano, efeitos e sons; zoom, arrastar e **editar os triggers** (mover, adicionar, remover) direto na linha do tempo.
+
+### Som e poderes
+- Mixer de som: escolher o nome de cada som no banco de destino antes de copiar, variações e seleção melhores.
+- **Remover efeitos** dos golpes de um poder sem mexer em código.
+- Melhorias na cópia de poder e na importação de animações (golpes de agarrar, planejamento das animações).
+
+### Exportação
+- **Trazer personagem de outra pasta** (outro jogo / avulso) para o jogo: copia só o que falta, com backup do que for substituído.
+- Melhorias no compilar/exportar; blocos guardados do herostat mantêm histórico (nada é apagado).
+
+### Módulos novos
+- **Músicas** (`Run Musicas.bat`): ouvir, exportar e trocar as músicas do jogo.
+- **Vídeos** (`Run Videos.bat`): galeria de `movies/*.sfd`, legendas e conversão.
+- **Texturas de mapa**: ver, exportar, editar e trocar as texturas dentro do `.igb` dos mapas, inclusive texturas que se movem.
+- **Simulations**: criar arenas novas a partir de qualquer mapa com minimapa, pôr pontos e editar os objetivos.
+
+### Visual
+- Vários ajustes de interface nos módulos (tamanho das janelas lembrado, Esc fecha diálogos, tabelas, espaçamento, modo inglês).
 
 ## 🆕 Novidades da Versão 2.1
 

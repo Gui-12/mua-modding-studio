@@ -518,7 +518,8 @@ class ImageEditor(tk.Toplevel):
                 ("Mostrar prévia como no jogo", self.show_preview, self._toggle_preview), None,
                 ("Usar como HUD de um personagem...", lambda: self.send_to_game("hud")),
                 ("Usar como tela de loading...", lambda: self.send_to_game("loading")),
-                ("Ícones dos poderes (Galeria)...", lambda: self.send_to_game("icons"))])),
+                ("Ícones dos poderes (Galeria)...", lambda: self.send_to_game("icons")), None,
+                ("Usar numa textura de mapa (também em movimento)...", lambda: self.send_to_game("maptex"))])),
             ("Ver", self._menu([
                 ("Aproximar", lambda: self.zoom_by(1.25), "Ctrl++"), ("Afastar", lambda: self.zoom_by(0.8), "Ctrl+-"),
                 ("Ajustar à janela", self.zoom_fit, "Ctrl+0"), ("100%", lambda: self.set_zoom(1.0), "Ctrl+1"), None,

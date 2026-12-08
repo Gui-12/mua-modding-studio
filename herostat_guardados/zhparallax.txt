@@ -1,0 +1,51 @@
+   stats {
+ailevel = 1 ;
+autospend = support ;
+body = 6 ;
+characteranims = 255_zhparallax ;
+charactername = Hal Jordan (Parallax) ;
+level = 1 ;
+menulocation = 54 ;
+mind = 12 ;
+moveset1 = moveset_flying ;
+name = zhparallax ;
+playable = true ;
+powerstyle = ps_zhparallax ;
+scriptlevel = 3 ;
+skin = 25501 ;
+skin_01_name = Zero Hour ;
+skin_02 = 02 ;
+skin_02_name = Parallax ;
+skin_03 = 03 ;
+skin_03_name = Emerald Twilight ;
+skin_04 = 04 ;
+skin_04_name = Blackest Night ;
+sounddir = zhp_m ;
+strength = 7 ;
+team = hero ;
+   talent {
+   level = 1 ;
+   name = zhp_p1 ;
+   }
+
+   talent {
+   level = 1 ;
+   name = melee_moves ;
+   }
+
+   talent {
+   level = 1 ;
+   name = zhp_trail ;
+   }
+
+   talent {
+   level = 1 ;
+   name = flight ;
+   }
+
+   talent {
+   level = 1 ;
+   name = fightstyle_default ;
+   }
+
+}

@@ -29,7 +29,7 @@ class PlacesWindow(tk.Toplevel):
         self.host, self.proj = host, host.proj
         self.title("Lugares (zonas, pontos de extração)")
         self.configure(bg=th.PANEL)
-        extras.fit(self, 1500, 900)
+        extras.fit(self, 1500, 900, key="lugares")
         th.dialog_header(self, "Lugares  ·  nome e imagem de cada zona do jogo", "folder", th.OK)
         self.cur = None
         self.refs: list[core.Ref] = []
@@ -97,8 +97,10 @@ class PlacesWindow(tk.Toplevel):
 
     # ================================================================== principal
     def _build_main(self, pw):
-        main = tk.Frame(pw, bg=th.PANEL)
-        pw.add(main, weight=1)
+        self.pane = th.DetailPane(pw, "folder", "Nenhum lugar escolhido",
+                                  "Escolha uma zona na lista para mudar o nome, a imagem do ponto de extração e ver o mapa.")
+        pw.add(self.pane, weight=1)
+        main = self.pane.body
         self.head = _lbl(main, "Escolha um lugar à esquerda.", "strong", th.UI_B)
         self.head.pack(fill="x", padx=12, pady=(8, 0))
         self.sub = _lbl(main, "", "dim", th.UI_S)
@@ -144,6 +146,7 @@ class PlacesWindow(tk.Toplevel):
         lb.pack(fill="x")
         lb.add(th.Button(lb, text="Abrir em Loadscreens", command=self.open_loadscreens))
         lb.add(th.Button(lb, text="Abrir no Trocar NPC do mapa", command=self.open_spawner))
+        lb.add(th.Button(lb, text="Texturas do mapa...", command=self.open_textures))
 
         _lbl(main, "ONDE O NOME APARECE  (clique para marcar/desmarcar; só o marcado muda)", "dim", th.H2).pack(
             fill="x", padx=12, pady=(10, 2))
@@ -172,6 +175,7 @@ class PlacesWindow(tk.Toplevel):
         if z is None:
             return
         self.cur = z
+        self.pane.show(True)
         sn = z.get("savename") or ""
         flags = []
         if z.get("extraction") == "true":
@@ -355,6 +359,12 @@ class PlacesWindow(tk.Toplevel):
             spawner.open_spawner(self.host, map_rel=self.cur.get("name"))
         except Exception as e:
             messagebox.showerror("Lugares", f"Não consegui abrir o Trocar NPC do mapa: {e}", parent=self)
+
+    def open_textures(self):
+        if self.cur is None:
+            return
+        import maptex
+        maptex.open_map_textures(self.host, self.cur.get("name"), self)
 
     # ---- referências e renome ---------------------------------------------------------------------
     def _fill_refs(self):

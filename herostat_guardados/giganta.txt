@@ -1,0 +1,55 @@
+   stats {
+ailevel = 1 ;
+autospend = bruiser ;
+body = 7 ;
+canthrowally = true ;
+characteranims = 211_giganta ;
+characteranimsclass = humanoid_large ;
+charactername = Giganta ;
+ignoreboundsscaling = true ;
+level = 1 ;
+menulocation = 55 ;
+mind = 4 ;
+name = giganta ;
+playable = true ;
+powerstyle = ps_giganta ;
+scale_factor = 1.4 ;
+scriptlevel = 3 ;
+skin = 21101 ;
+skin_01_name = DC Legends ;
+skin_02 = 02 ;
+skin_02_name = Alternate Legendes ;
+skin_03 = 03 ;
+skin_03_name = Modern ;
+skin_04 = 04 ;
+skin_04_name = Ultimate ;
+sounddir = gngt_m ;
+strength = 12 ;
+team = hero ;
+textureicon = 7 ;
+   talent {
+   level = 1 ;
+   name = giganta_smash ;
+   }
+
+   talent {
+   level = 1 ;
+   name = giganta_resist ;
+   }
+
+   talent {
+   level = 1 ;
+   name = might ;
+   }
+
+   talent {
+   level = 1 ;
+   name = fightstyle_default ;
+   }
+
+   talent {
+   level = 1 ;
+   name = melee_moves ;
+   }
+
+}

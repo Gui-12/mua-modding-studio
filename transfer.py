@@ -198,13 +198,22 @@ def effects_folder(dst: Character) -> str:
     return max(count, key=count.get) if count else dst.name.lower()
 
 
+def is_grab_move(m: Node) -> bool:
+    """FightMove que segura o inimigo (grab smash e afins)."""
+    return m.name == "FightMove" and ((m.get("handler") or "").lower().startswith("ch_grab_hold")
+                                      or (m.get("name") or "").lower().endswith("grab_smash"))
+
+
 def build_plan(proj: Project, info: PowerInfo, dst: Character, new_talent: str, new_main: str,
                include: set[str] | None = None, add_effects_to_pkg: bool = True,
                replace: str | None = None, independent: bool = False, anim_tools=None,
-               replace_moves: bool = False, copy_sounds: bool = False, npc: dict | None = None) -> Plan:
+               replace_moves: bool = False, copy_sounds: bool = False, npc: dict | None = None,
+               grab_anim: str = "auto") -> Plan:
     """replace: nome do talento do destino a substituir (o novo herda nome, posição e move).
     independent: copia efeitos e entidades para as pastas/arquivos do destino.
-    anim_tools: anims.AnimTools para importar as animações junto (None = não importar)."""
+    anim_tools: anims.AnimTools para importar as animações junto (None = não importar).
+    grab_anim: grab smash (move com handler ch_grab_hold*) cuja animação NÃO é importada:
+      "auto" = passa a usar a animação do grab smash do destino; "keep" = mantém o animenum da origem."""
     plan = Plan()
     src = info.src
     sproj, proj = info.proj, dst.proj  # origem e destino podem ser pastas diferentes (outro jogo, personagem avulso)
@@ -768,6 +777,17 @@ def build_plan(proj: Project, info: PowerInfo, dst: Character, new_talent: str, 
                                 a[1] = ref_map[a[1].lower()]
                 sound_left = [ref_map.get(s.lower(), s) for s in sounds]
 
+    # ---- grab smash: cada personagem toca o seu em um enum próprio (ea_power10, ea_power9, ea_attack_light2...)
+    # O destino quase nunca tem a mesma animação nesse enum, então o golpe copiado tocaria outra coisa.
+    grab_moves = [m for m in src_moves if is_grab_move(m)]
+    d_grab = None
+    if grab_moves and not same_char:
+        d_grab = next((m for m in proj.load(dst.powerstyle_path).children if m.name == "FightMove"
+                       and (m.get("name") or "").lower() == "grab_smash" and m.get("animenum")), None)
+    d_grab_enum = d_grab.get("animenum").lower() if d_grab is not None else None
+    grab_prefer = ({m.get("animenum").lower(): d_grab_enum for m in grab_moves if m.get("animenum")}
+                   if d_grab_enum and d_grab_enum in removed_enums else {})
+
     # ---- animações ------------------------------------------------------------------
     anims_done = False
     if anim_tools is not None and not same_char and anims:
@@ -775,7 +795,7 @@ def build_plan(proj: Project, info: PowerInfo, dst: Character, new_talent: str, 
             plan.warnings.append("ferramenta de animação não encontrada em tools/ (animationProducer.exe); animações não importadas")
         else:
             try:
-                ap = anim_tools.plan(src, dst, anims, remaining_enums, removed_enums)
+                ap = anim_tools.plan(src, dst, anims, remaining_enums, removed_enums, prefer=grab_prefer)
                 plan.anim, plan.anim_tools = ap, anim_tools
                 plan.warnings += ap.warnings
                 if ap.enum_map:
@@ -784,11 +804,82 @@ def build_plan(proj: Project, info: PowerInfo, dst: Character, new_talent: str, 
                         if e and e.lower() in ap.enum_map:
                             m.set("animenum", ap.enum_map[e.lower()])
                 anims_done = True
+                for it in ap.items:
+                    if grab_prefer.get(it.enum) == it.new_enum:
+                        plan.info.append(f"grab smash: a animação da origem ({it.name}) entra no lugar da do grab smash "
+                                         f"antigo de {dst.display} ({it.new_name}, {it.new_enum})")
                 if ap.items:
                     plan.warnings.append("animações vêm do esqueleto de " + src.display + "; se os esqueletos forem "
                                          "muito diferentes (ossos extras, proporções) o movimento pode sair torto")
             except Exception as e:
                 plan.warnings.append(f"não foi possível planejar as animações ({e}); animações não importadas")
+
+    if grab_moves and not anims_done and not same_char:
+        src_enums = sorted({m.get("animenum") or "?" for m in grab_moves})
+        # animações que o destino tem de verdade (None = não deu para listar: confia no grab_smash dele)
+        have, table = None, {}
+        try:
+            import anims as _anims
+            lister = anim_tools if anim_tools is not None else _anims.AnimTools(proj)
+            if lister.available:
+                table = lister.enums(proj)
+                have = set()
+                for sp_ in lister.char_sets(dst):
+                    have |= set(lister.names(sp_))
+        except Exception:
+            have = None
+        cands = [e for e in (d_grab_enum, "ea_grab_smash") if e]
+        pick = d_grab_enum if have is None else next((e for e in cands if table.get(e) in have), None)
+        if grab_anim != "auto":
+            plan.warnings.append("grab smash mantém o animenum da origem (" + ", ".join(src_enums) +
+                                 f"): no destino toca a animação de mesmo nome de {dst.display}")
+        elif not pick:
+            miss = (f" (nem a do grab_smash atual dele: {d_grab.get('animenum')} = "
+                    f"{table.get(d_grab_enum, '?')})") if d_grab is not None else ""
+            plan.warnings.append(f"{dst.display} não tem animação de grab smash{miss}; o golpe copiado vai tocar "
+                                 + ", ".join(src_enums) + " do destino; marque 'Importar as animações para o set do destino' para trazer a da origem")
+        else:
+            for m in grab_moves:
+                old_e = m.get("animenum") or ""
+                if old_e.lower() == pick:
+                    continue
+                m.set("animenum", d_grab.get("animenum") if d_grab is not None and pick == d_grab_enum else pick)
+                # playspeed pertence à animação: vai junto a do destino
+                m.attrs[:] = [a for a in m.attrs if a[0].lower() != "playspeed"]
+                if d_grab is not None and pick == d_grab_enum and d_grab.get("playspeed"):
+                    m.set("playspeed", d_grab.get("playspeed"))
+                plan.info.append(f"grab smash {m.get('name')}: animação trocada de {old_e} (a da origem) para "
+                                 f"{m.get('animenum')}" + (f" ({table[pick]})" if pick in table else "")
+                                 + f", o grab smash de {dst.display}")
+            anims = []
+            for root in src_moves + new_events + new_ents:
+                for n in root.walk():
+                    if n.name == "FightMove" and n.get("animenum") and n.get("animenum") not in anims:
+                        anims.append(n.get("animenum"))
+    if grab_moves:
+        # quem é agarrado: o nodename precisa existir no arquivo de interação que o destino vai carregar
+        copied_src = {os.path.normcase(d): s for s, d in plan.copies}
+        for m in grab_moves:
+            for n in m.walk():
+                node, inter = n.get("nodename"), n.get("interaction")
+                if not node or not inter:
+                    continue
+                p, pp = proj.resolve(inter), proj
+                if not p:
+                    sp = sproj.resolve(inter)
+                    dp = os.path.join(proj.root, *sproj.rel(sp).split("/")) if sp else None
+                    p, pp = (copied_src.get(os.path.normcase(dp)) if dp else None), sproj
+                if not p:
+                    plan.warnings.append(f"{m.get('name')}: interação {inter} não existe no destino (quem é agarrado "
+                                         "fica parado)")
+                    continue
+                try:
+                    names = {(x.get("name") or "").lower() for x in pp.load(p).children if x.name == "FightMove"}
+                except Exception:
+                    continue
+                if node.lower() not in names:
+                    plan.warnings.append(f"{m.get('name')}: o arquivo {inter} do destino não tem o move '{node}' de quem é "
+                                         "agarrado (a versão do destino é diferente da origem)")
 
     # ---- montar os arquivos de destino ------------------------------------------
     if tal_index is None:
@@ -845,6 +936,14 @@ def build_plan(proj: Project, info: PowerInfo, dst: Character, new_talent: str, 
     for v in actor_sets:
         if _exists(f"actors/{v}.igb"):
             add_want("actoranimdb", v)
+    for v in interactions:
+        # as animações de quem é agarrado (ea_victim1...) ficam em actors/<interação>.igb: sem o actoranimdb
+        # o inimigo agarrado não anima (o pacote da origem às vezes esquece, ex.: Strange usa interact_thor_victim)
+        b = strip_ext(v.replace("\\", "/")).split("/")[-1]
+        if _exists(f"actors/{b}.igb"):
+            add_want("actoranimdb", b)
+        else:
+            plan.warnings.append(f"actors/{b}.igb (animações de quem é agarrado) não existe no destino")
     refs = {norm(strip_ext(x)) for x in effects + sounds + models + interactions}
     refs |= {norm(strip_ext(x)).split("/")[-1] for x in interactions}
     refs |= {"models/" + norm(strip_ext(x)) for x in models} | {norm(strip_ext(x)).removeprefix("models/") for x in models}
@@ -1127,3 +1226,94 @@ def apply_plan(proj: Project, plan: Plan) -> list[str]:
     finally:
         if tools is not None:
             tools.cleanup()
+
+
+# ============================================================ importar um poder como Xtreme
+def _is_xtreme_talent(t: Node) -> bool:
+    return t.name == "talent" and ("xtreme" in (t.get("type") or "").lower() or "xtreme" in (t.get("power") or "").lower())
+
+
+def make_xtreme(plan: "Plan", dst: Character, new_talent: str, new_main: str) -> None:
+    """Transforma, em memória, o plano de cópia de um poder comum em um Xtreme do destino:
+    - o talento novo vira power/type = team_xtreme (descshort Xtreme);
+    - entra o move 'team_xtreme' do jogo (handler ch_team_xtreme, exige a barra de Xtreme, xtreme_start,
+      chain idle -> team_xtreme e special -> o golpe importado);
+    - os moves importados deixam de gastar energia (o Xtreme gasta a barra de Xtreme);
+    - o Xtreme que o destino já tinha sai (só existe um por personagem); o grupo do Xtreme em equipe é mantido."""
+    if plan.errors:
+        return
+    tal_fc = next((c for c in plan.changes if any(t.name == "talent" and (t.get("name") or "").lower() == new_talent.lower()
+                                                  for t in c.root.children)), None)
+    ps_fc = next((c for c in plan.changes if any(m.name == "FightMove" and (m.get("name") or "").lower() == new_main.lower()
+                                                 for m in c.root.children)), None)
+    if tal_fc is None or ps_fc is None:
+        plan.errors.append("Xtreme: não achei o talento ou o move importado no plano (escolha 'Novo poder')")
+        return
+    talents, ps = tal_fc.root, ps_fc.root
+    talent = next(t for t in talents.children if t.name == "talent" and (t.get("name") or "").lower() == new_talent.lower())
+    # moves que o destino já tinha (antes da cópia): o que sobra no plano são os importados
+    before: set[str] = set()
+    if dst.powerstyle_path:
+        try:
+            before = {(m.get("name") or "").lower() for m in dst.proj.load(dst.powerstyle_path).children if m.name == "FightMove"}
+        except Exception:
+            pass
+    group = "2"
+    # 1) tira o Xtreme antigo do destino (talento + moves só dele)
+    for old in [t for t in talents.children if _is_xtreme_talent(t) and t is not talent]:
+        name = old.get("name") or ""
+        own: set[str] = set()
+        try:
+            own = PowerInfo(dst.proj, dst, name).own
+        except Exception:
+            pass
+        own.add("team_xtreme")
+        for m in ps.children:
+            if m.name == "FightMove" and (m.get("name") or "").lower() == "team_xtreme":
+                st = next((n for n in m.walk() if n.name == "trigger" and n.get("name") == "xtreme_start"), None)
+                if st is not None and st.get("team_xtreme"):
+                    group = st.get("team_xtreme")
+        own &= before  # só o que já era do destino; nunca os golpes recém-importados
+        gone = [m.get("name") for m in ps.children if m.name == "FightMove" and (m.get("name") or "").lower() in own]
+        ps.children[:] = [m for m in ps.children if not (m.name == "FightMove" and (m.get("name") or "").lower() in own)]
+        talents.children.remove(old)
+        plan.warnings.append(f"Xtreme anterior do destino removido: {old.get('descname', name)} ({name}); moves: "
+                             + ", ".join(sorted(set(g for g in gone if g))))
+    # 2) talento vira Xtreme
+    talent.set("power", "team_xtreme")
+    talent.set("type", "team_xtreme")
+    talent.set("descshort", "Xtreme")
+    # 3) golpes importados sem custo de energia
+    imported = [m for m in ps.children if m.name == "FightMove" and (m.get("name") or "").lower() not in before]
+    cut = 0
+    for m in imported:
+        for n in list(m.walk()):
+            keep = []
+            for c in n.children:
+                if c.name == "trigger" and (c.get("name") or "").lower() == "powerusage":
+                    cut += 1
+                    continue
+                keep.append(c)
+            n.children[:] = keep
+            if n.name == "trigger" and any(a[0].lower() == "powerusage" for a in n.attrs):
+                n.attrs[:] = [a for a in n.attrs if a[0].lower() != "powerusage"]
+                cut += 1
+    # 4) o move 'team_xtreme' (igual ao do jogo) que liga a barra de Xtreme ao golpe importado
+    ps.children[:] = [m for m in ps.children if not (m.name == "FightMove" and (m.get("name") or "").lower() == "team_xtreme")]
+    wrap = Node("FightMove", [["animenum", "ea_idle1"], ["blendtime", "0"], ["handler", "ch_team_xtreme"],
+                              ["icon", talent.get("icon") or "0"], ["is_power", "true"], ["lockangles", "true"],
+                              ["lockchaining", "false"], ["name", "team_xtreme"], ["playspeed", "10"],
+                              ["priority", "uninterruptable"]],
+                [Node("require", [["cat", "skill"], ["item", talent.get("name")], ["level", "1"]]),
+                 Node("require", [["cat", "xtreme"], ["level", "1"]]),
+                 Node("trigger", [["name", "xtreme_start"], ["only_non_looped", "true"], ["team_xtreme", group], ["time", "0"]]),
+                 Node("chain", [["action", "idle"], ["result", "team_xtreme"]]),
+                 Node("chain", [["action", "special"], ["result", new_main]])])
+    main_i = next(i for i, m in enumerate(ps.children) if m.name == "FightMove" and (m.get("name") or "").lower() == new_main.lower())
+    ps.children.insert(main_i, wrap)
+    tal_fc.notes.append(f"~ {talent.get('name')} agora é o Xtreme (power/type = team_xtreme)")
+    ps_fc.notes.append(f"+ FightMove team_xtreme (barra de Xtreme -> {new_main}, grupo {group})"
+                       + (f"; {cut} custo(s) de energia tirados dos golpes importados" if cut else ""))
+    plan.info.append(f"IMPORTADO COMO XTREME: {talent.get('descname', new_talent)} -> team_xtreme -> {new_main}")
+    plan.warnings.append("o nível de liberação e as melhorias vieram do poder original; use 'Organizar níveis e tiers' "
+                         "para pôr o Xtreme no nível certo (no jogo original, nível 10)")

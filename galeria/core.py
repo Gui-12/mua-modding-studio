@@ -306,12 +306,44 @@ def mannequin_path(proj, stats: Node) -> str:
     return gpath(proj, m + ".igb")
 
 
-def loading_path(proj, skin: str) -> str | None:
+def loading_path(proj, ident: str) -> str | None:
+    """Arquivo da tela de loading textures/loading/<ident> (.igb, ou .png/.jpg em alguns mods)."""
     for ext in (".igb", ".png", ".jpg"):
-        p = gpath(proj, f"textures/loading/{skin}{ext}")
+        p = gpath(proj, f"textures/loading/{ident}{ext}")
         if os.path.isfile(p):
             return p
     return None
+
+
+def char_number(stats: Node) -> str:
+    """Número do personagem (a skin principal sem os 2 últimos dígitos): 25501 -> 255."""
+    sk = stats.get("skin", "")
+    return sk[:-2] if re.match(r"^[0-9]{3,7}$", sk or "") else ""
+
+
+def loading_ids(stats: Node) -> list[str]:
+    """As telas de loading são do NÚMERO do personagem, não do traje: <número>01, 02 e 03
+    (Hal 255 e outro personagem 255 dividem 25501-25503 e o mannequin 25501)."""
+    n = char_number(stats)
+    return [f"{n}{k:02d}" for k in (1, 2, 3)] if n else []
+
+
+def number_sharers(proj, stats: Node) -> list[str]:
+    """Outros personagens (herostat, banco, npcstat) com o mesmo número: dividem mannequin e loadings."""
+    n, me = char_number(stats), (stats.get("name") or "").lower()
+    if not n:
+        return []
+    out = []
+    try:
+        pool = heroes(herostat(proj)) + bench(proj)
+    except GalleryError:
+        pool = [c.stats for c in getattr(proj, "characters", [])]
+    for h in pool:
+        if (h.get("name") or "").lower() != me and char_number(h) == n:
+            label = f"{h.get('charactername', h.get('name'))} ({h.get('name')})"
+            if label not in out:
+                out.append(label)
+    return out
 
 
 def used_skins(proj, except_name: str = "") -> dict[str, list[str]]:
@@ -611,10 +643,6 @@ def renumber_costumes(proj, name: str, mapping: dict[int, str]) -> list[str]:
                 pass
             writes[gpath(proj, f"hud/hud_head_{n}.igb")] = d
             removes.append(hp)
-        lp = loading_path(proj, o)
-        if lp:
-            writes[gpath(proj, f"textures/loading/{n}{os.path.splitext(lp)[1]}")] = read(lp)
-            removes.append(lp)
         for suf in ("", "_nc", "_c"):
             p = package_file(proj, name, o, suf)
             if not p:
@@ -623,7 +651,27 @@ def renumber_costumes(proj, name: str, mapping: dict[int, str]) -> list[str]:
             at = base.lower().rfind(f"_{o}{suf}.pkgb")
             writes[os.path.join(os.path.dirname(p), base[:at] + f"_{n}{suf}.pkgb")] = proj.load(p).clone()
             removes += [p, p + ".txt"]
-    # o conjunto de animações e o mannequin ficam como estão (só skin, HUD, loading e pacotes mudam)
+    # mannequin e telas de loading são do NÚMERO do personagem (<n>01, <n>01-03), não do traje: só mudam se o
+    # número do personagem mudar, e aí são COPIADOS (os antigos ficam: outro personagem pode dividir o número)
+    old_num = char_number(s)
+    new_first = next((n for i, o, n in changed if i == 1), None)
+    if new_first and new_first[:-2] != old_num:
+        nn = new_first[:-2]
+        pairs = [(mannequin_path(proj, s), gpath(proj, f"ui/models/mannequin/{nn}01.igb"))]
+        for k in ("01", "02", "03"):
+            lp = loading_path(proj, old_num + k)
+            if lp:
+                pairs.append((lp, gpath(proj, f"textures/loading/{nn}{k}{os.path.splitext(lp)[1]}")))
+        for src, dst in pairs:
+            if not src or not os.path.isfile(src):
+                continue
+            if os.path.isfile(dst):
+                log.append(f"{proj.rel(dst)} já existe (é de quem tem o número {nn}); o de {old_num} não foi copiado.")
+            else:
+                writes[dst] = read(src)
+                log.append(f"{proj.rel(src)} copiado para {proj.rel(dst)} (o original fica: pode ser de outro personagem {old_num}).")
+        if s.get("mannequin"):
+            log.append("O herostat aponta 'mannequin' para um arquivo próprio; confira se ainda é o certo.")
     # referências (marcadores temporários evitam que A→B e B→A se atropelem)
     pats1, pats2 = [], []
     for k, (i, o, n) in enumerate(changed):
@@ -660,6 +708,25 @@ def renumber_costumes(proj, name: str, mapping: dict[int, str]) -> list[str]:
                     refs += 1
     if refs:
         log.append(f"{refs} pacote(s)/lista(s) de mapa fora do personagem com referência atualizada.")
+    # powerstyle: triggers e eventos que valem só para uma skin (skin_filter / skinfilter / skin = número)
+    try:
+        ch = proj.character(name)
+    except Exception:  # noqa: BLE001
+        ch = None
+    pps = getattr(ch, "powerstyle_path", None)
+    if pps and os.path.isfile(pps) and pps not in writes:
+        swap = {o: n for _, o, n in changed}
+        rx = re.compile(r"(?<![0-9])(" + "|".join(re.escape(o) for o in sorted(swap, key=len, reverse=True)) + r")(?![0-9])")
+        ps = proj.load(pps).clone()
+        hits = 0
+        for node in ps.walk():
+            for a in node.attrs:
+                if a[0].lower() in ("skin_filter", "skinfilter", "skin") and rx.search(a[1]):
+                    a[1] = rx.sub(lambda m: swap[m.group(1)], a[1])
+                    hits += 1
+        if hits:
+            writes[pps] = ps
+            log.append(f"Powerstyle: {hits} skin_filter/skin atualizado(s) em {proj.rel(pps)}.")
     # herostat
     for i, o, n in changed:
         if i == 1:
@@ -786,7 +853,7 @@ def loading_image(path: str):
 
 def _loading_template(proj, stats: Node) -> str | None:
     """Um loading .igb que sirva de molde para criar um novo (do próprio personagem, senão qualquer 2048x1024)."""
-    for _, sid, _ in costumes(stats):
+    for sid in loading_ids(stats):
         p = loading_path(proj, sid)
         if p and p.lower().endswith(".igb"):
             return p
@@ -806,12 +873,13 @@ def _loading_template(proj, stats: Node) -> str | None:
 
 
 def replace_loading(proj, name: str, skin: str, image) -> str:
-    """Troca (ou cria) a tela de loading do traje: textures/loading/<skin>.igb no mesmo formato do arquivo."""
+    """Troca (ou cria) uma tela de loading do personagem: textures/loading/<número>01..03.igb, no formato do arquivo.
+    'skin' é o identificador da tela (ex.: 25502); as telas são do número do personagem, não do traje."""
     book = as_book(proj)
     proj = book.proj
     s = hero(book.root(), name)
     need(s is not None, f"{name} não está no {book.label}.")
-    need(any(c[1] == skin for c in costumes(s)), "Traje inexistente.")
+    need(skin in loading_ids(s), f"Tela de loading inválida: {skin} (as do personagem são {', '.join(loading_ids(s))}).")
     cur = loading_path(proj, skin)
     if cur and not cur.lower().endswith(".igb"):  # o mod usa PNG/JPG: mantém o tipo e o tamanho
         from PIL import Image, ImageOps
@@ -1316,9 +1384,8 @@ def bench(proj) -> list[Node]:
 
 
 def _stash(s: Node):
-    os.makedirs(BENCH_DIR, exist_ok=True)
-    xmlb.write_text_file(os.path.join(BENCH_DIR, f"{s.get('name').lower()}.txt"),
-                         xmlb.format_text(s).replace("XMLB stats {", "   stats {", 1))
+    """Guarda o bloco fora do jogo; a versão anterior guardada vai para herostat_guardados/historico (nada é apagado)."""
+    pj.reserve_stats(s, store=BENCH_DIR)
 
 
 def send_to_bench(proj, name: str, new_starter: str | None = None):
@@ -1454,6 +1521,34 @@ class Source:
         return sorted(out, key=str.lower)
 
 
+class CharSource:
+    """Personagem de outra pasta já carregada (outro jogo / avulso) como origem da instalação.
+
+    Os arquivos vêm de ops.bring_files_plan (segue as referências: skins, HUD, pacotes, powerstyle, talentos, efeitos,
+    models, sons). Arquivos COMUNS do jogo (textures/, models/...) que já existem diferentes no destino ficam de fora:
+    trocar esses mexeria em outros personagens."""
+
+    def __init__(self, char, dst_proj):
+        import ops
+        self.char = char
+        self.loose = char.proj
+        self.root = char.proj.root
+        self.path = char.proj.root
+        bp = ops.bring_files_plan(char, dst_proj)
+        self.list = sorted(set(bp.new) | set(bp.same) | {r for r, _ in bp.owned_diff}, key=str.lower)
+        self.kept_shared = list(bp.shared_diff)
+        self.missing = list(bp.missing)
+
+    def characters(self):
+        return [self.char]
+
+    def files(self, name: str) -> list[str]:
+        return list(self.list) if name.lower() == self.char.name.lower() else []
+
+    def close(self):
+        pass
+
+
 class InstallPlan:
     def __init__(self):
         self.new: list[str] = []
@@ -1535,6 +1630,7 @@ def install(proj, src: Source, char, pad: int, plan: InstallPlan) -> int:
     cur = hero(root, name)
     other = next((h for h in heroes(root) if h.get("menulocation") == str(pad) and h is not cur), None)
     if cur is not None:
+        _stash(cur)  # instalando por cima dele mesmo: a versão que estava no jogo fica guardada
         if other is not None:
             other.set("menulocation", cur.get("menulocation") or "0")
         root.children[root.children.index(cur)] = new

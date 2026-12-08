@@ -974,7 +974,9 @@ class App(th.ctk.CTk):
 
         # direita
         right = tk.Frame(main, bg=PANEL)
-        th.panel_header(right, "Estrutura do arquivo", "XMLB Tree", icon="tree", icon_color=th.SYN_BLOCK)
+        oh = th.panel_header(right, "Estrutura do arquivo", None, icon="tree", icon_color=th.SYN_BLOCK)
+        th.IconButton(oh.row, "close", lambda: self.set_outline_wanted(False), bg=PANEL, tip="Esconder a estrutura").pack(side="right")
+        th.tooltip(oh.row.winfo_children()[-1], "Esconder a estrutura do arquivo (powerstyle, talentos...)")
         self.outline_filter = tk.StringVar()
         th.SearchEntry(right, self.outline_filter, "Filtrar FightMove ou trigger...").pack(fill="x", padx=8, pady=8)
         self.outline_filter.trace_add("write", lambda *a: self.fill_outline())
@@ -990,6 +992,12 @@ class App(th.ctk.CTk):
         self.otree.bind("<Control-c>", lambda e: self._outline_action("copy"))
         main.add(right, weight=0)
         self._main_pw, self._right_pane, self._right_shown = main, right, True
+        self._outline_wanted = bool(th.read_settings().get("outline_open", True))
+        # botão para reabrir a estrutura quando ela está escondida (canto do editor)
+        self.outline_open_btn = tk.Label(self.tabs, text=th.glyph("tree") + "  Estrutura", font=th.UI_S, bg=th.SURFACE, fg=th.DIM,
+                                         padx=8, pady=3, cursor="hand2")
+        self.outline_open_btn.bind("<Button-1>", lambda e: self.set_outline_wanted(True))
+        th.tooltip(self.outline_open_btn, "Mostrar a estrutura do arquivo (lista de FightMoves e triggers)")
 
         def place_sashes(tries=0):
             # espera a janela ter o tamanho de verdade; antes disso os painéis laterais abririam fechados
@@ -998,7 +1006,7 @@ class App(th.ctk.CTk):
                 return self.after(50, lambda: place_sashes(tries + 1))
             main.sashpos(0, th.px(365))
             if len(main.panes()) > 2:
-                main.sashpos(1, max(w // 2, w - th.px(290)))
+                self._place_outline_sash()
             if tries >= 0 and main.sashpos(0) < 100:  # o Tk ainda não aplicou: tenta de novo
                 self.after(100, lambda: place_sashes(-1 if tries > 70 else tries + 1))
 
@@ -1800,18 +1808,48 @@ class App(th.ctk.CTk):
         if hasattr(self, "statusbar"):
             self.statusbar.set_dirty(sum(1 for t in self.editors() if t.modified))
 
-    def _show_outline(self, on: bool):
-        """'Estrutura do arquivo' só faz sentido com um arquivo no editor; na Ficha o espaço vai para o inspetor."""
-        if on == self._right_shown:
+    def set_outline_wanted(self, on: bool):
+        """Escolha do usuário: lembra no settings.json e aplica na hora."""
+        self._outline_wanted = on
+        th.set_setting("outline_open", on)
+        self._show_outline(self.current() is not None, force=True)
+
+    def _show_outline(self, on: bool, force: bool = False):
+        """'Estrutura do arquivo' fica SEMPRE aberta (em qualquer aba; sem arquivo ela mostra um aviso), até o usuário
+        fechar pelo X do cabeçalho. Fechada, o botão 'Estrutura' no canto reabre. A escolha fica no settings.json."""
+        if not force:
+            self.fill_outline()
+        on = self._outline_wanted
+        # botão de reabrir: sempre que a estrutura estiver escondida
+        if not self._outline_wanted:
+            self.outline_open_btn.place(relx=1.0, y=1, anchor="ne", x=-4)
+            self.outline_open_btn.lift()
+        else:
+            self.outline_open_btn.place_forget()
+        if on == self._right_shown and not force:
             return
         self._right_shown = on
         pw = self._main_pw
         if on:
-            pw.add(self._right_pane, weight=0)
-            self.after_idle(lambda: pw.sashpos(1, max(pw.winfo_width() // 2, pw.winfo_width() - th.px(290)))
-                            if len(pw.panes()) > 2 else None)
-        else:
+            if str(self._right_pane) not in [str(p) for p in pw.panes()]:
+                pw.add(self._right_pane, weight=0)
+            self._place_outline_sash()
+        elif str(self._right_pane) in [str(p) for p in pw.panes()]:
             pw.forget(self._right_pane)
+
+    def _place_outline_sash(self, tries=0):
+        """Dá ~300 px à estrutura; repete até o Tk aplicar (antes ela ficava com 3 px, praticamente invisível)."""
+        pw = self._main_pw
+        if not self._right_shown or len(pw.panes()) < 3:
+            return
+        total = pw.winfo_width()
+        want = max(total // 2, total - th.px(300))
+        try:
+            pw.sashpos(1, want)
+        except tk.TclError:
+            pass
+        if tries < 12 and self._right_pane.winfo_width() < th.px(200):
+            self.after(80, lambda: self._place_outline_sash(tries + 1))
 
     def _tab_changed(self):
         tab = self.current()
@@ -1835,7 +1873,7 @@ class App(th.ctk.CTk):
             self.statusbar.ftype.configure(text="")
             self.cursor_lbl.configure(text="")
             self.ptree.delete(*self.ptree.get_children())
-            self.otree.delete(*self.otree.get_children())
+            self.fill_outline()  # sem arquivo: a estrutura continua aberta, com o aviso
             self._prob_counts(0, 0)
             if isinstance(w, SheetTab):
                 w.update_crumb()
@@ -1943,6 +1981,7 @@ class App(th.ctk.CTk):
         o.delete(*o.get_children())
         tab = self.current()
         if not tab:
+            o.insert("", "end", text="Abra um arquivo (powerstyle, talentos, pacote...) para ver a estrutura.", tags=("other",))
             return
         if tab.tree is None:
             o.insert("", "end", text="Sem blocos para listar (arquivo de texto ou com erro de sintaxe).", tags=("other",))
@@ -2244,6 +2283,7 @@ class App(th.ctk.CTk):
         body.bind("<Configure>", lambda e: [lb.configure(wraplength=max(th.px(120), e.width - th.px(8)))
                                             for lb in self.folder_lbls.values()], add="+")
         self._show_default_dirs()
+        self._build_preview_settings(body, section)
         section("Insight (Alchemy)")
         self.insight_lbl = tk.Label(body, text="", font=th.MONO_XS, bg=PANEL, fg=DIM, anchor="w", justify="left")
         self.insight_lbl.pack(fill="x")
@@ -2251,6 +2291,80 @@ class App(th.ctk.CTk):
         th.ToolButton(body, "Escolher insight.exe...", None, self.pick_insight, bg=PANEL).pack(fill="x", pady=(th.px(6), 0))
         self._show_insight()
         return f
+
+    def _build_preview_settings(self, body, section):
+        """Prévia 3D do Move tester: quem desenha (CPU ou placa de vídeo) e a qualidade dos efeitos em cada modo."""
+        from galeria import fx
+        section("Prévia 3D (Move tester)")
+        from galeria import ui as gui
+        self.gpu_pref = tk.BooleanVar(value=gui.gpu_pref())
+        gui.gpu_listen(lambda on: self.gpu_pref.get() != on and self.gpu_pref.set(on))  # janelas abertas -> aqui
+        for val, label in ((False, "Processador (CPU): funciona em qualquer PC"),
+                           (True, "Placa de vídeo (GPU): mais rápido, mais partículas")):
+            th.Radio(body, text=label, variable=self.gpu_pref, value=val,
+                     command=self._pick_gpu_pref).pack(anchor="w", pady=2)
+        tk.Label(body, text="Se a placa de vídeo falhar, a prévia volta sozinha para a CPU. Cada modo guarda as suas "
+                            "opções abaixo; vale na hora, sem reabrir.", font=th.UI_XS, bg=PANEL, fg=DIM, anchor="w",
+                 justify="left").pack(fill="x", pady=(th.px(2), 0))
+        saved = th.read_settings().get("preview_fx") or {}
+        self.preview_fx_vars = {}
+
+        def save(*_):
+            data = {}
+            for mode, vs in self.preview_fx_vars.items():
+                d = {"ribbons": bool(vs["ribbons"].get())}
+                for k in ("max_particles", "max_cycles"):
+                    try:
+                        d[k] = int(float(vs[k].get()))
+                    except (ValueError, tk.TclError):
+                        d[k] = fx.DEFAULTS[mode][k]
+                data[mode] = d
+            th.set_setting("preview_fx", data)
+
+        for mode, title in (("cpu", "Efeitos na CPU"), ("gpu", "Efeitos na placa de vídeo")):
+            cur = fx.config(mode)
+            tk.Label(body, text=title, font=th.UI_S, bg=PANEL, fg=FG, anchor="w").pack(fill="x", pady=(th.px(8), 0))
+            vs = {"ribbons": tk.BooleanVar(value=cur["ribbons"]),
+                  "max_particles": tk.StringVar(value=str(cur["max_particles"])),
+                  "max_cycles": tk.StringVar(value=str(cur["max_cycles"]))}
+            self.preview_fx_vars[mode] = vs
+            th.Check(body, text="Faixas contínuas (rastros, linhas, raios)", variable=vs["ribbons"],
+                     command=save).pack(anchor="w", pady=2)
+            for key, label, hi in (("max_particles", "Máx. partículas por peça", 5000),
+                                   ("max_cycles", "Máx. repetições do efeito", 2000)):
+                row = tk.Frame(body, bg=PANEL)
+                row.pack(fill="x", pady=(th.px(2), 0))
+                tk.Label(row, text=label, font=th.UI_XS, bg=PANEL, fg=DIM, anchor="w").pack(side="left")
+                sb = ttk.Spinbox(row, from_=1, to=hi, increment=16 if key == "max_particles" else 10, width=7,
+                                 textvariable=vs[key], command=save)
+                sb.pack(side="right")
+                sb.bind("<FocusOut>", save, add="+")
+                sb.bind("<Return>", save, add="+")
+            th.ToolButton(body, "Padrão deste modo", None,
+                          lambda m=mode: self._reset_preview_fx(m), bg=PANEL).pack(anchor="w", pady=(th.px(4), 0))
+        self._save_preview_fx = save
+
+    def _pick_gpu_pref(self):
+        """Ajustes -> todas as prévias abertas. Sem placa utilizável, explica e fica na CPU."""
+        from galeria import ui as gui, gpu
+        on = bool(self.gpu_pref.get())
+        if on:
+            gpu.retry()
+            ok, why = gpu.available()
+            if not ok:
+                self.gpu_pref.set(False)
+                gui.set_gpu_pref(False)
+                return messagebox.showinfo("Placa de vídeo", "Não deu para usar a placa de vídeo neste computador, "
+                                           f"então a prévia continua pela CPU.\n\nMotivo: {why}", parent=self)
+        gui.set_gpu_pref(on)
+        self.status("Prévia 3D: " + ("placa de vídeo (GPU)" if on else "processador (CPU)"))
+
+    def _reset_preview_fx(self, mode):
+        from galeria import fx
+        vs = self.preview_fx_vars[mode]
+        for k, v in fx.DEFAULTS[mode].items():
+            vs[k].set(v if k == "ribbons" else str(v))
+        self._save_preview_fx()
 
     def _show_default_dirs(self):
         for kind, lb in self.folder_lbls.items():
@@ -2490,6 +2604,24 @@ class App(th.ctk.CTk):
                 loadscreens.open_loadscreens(self, select=select)
         except Exception as e:
             messagebox.showerror("Loadscreens", f"Não consegui abrir o módulo loadscreens: {e}", parent=self)
+
+    def videos(self, select: str | None = None):
+        """Módulo à parte (pasta videos/): vídeos do jogo, legendas e edição no FilmCraft. Se faltar, o resto segue."""
+        try:
+            with th.loading(self, "Vídeos", "Lendo os vídeos do jogo..."):
+                import videos
+                videos.open_videos(self, select=select)
+        except Exception as e:
+            messagebox.showerror("Vídeos", f"Não consegui abrir o módulo videos: {e}", parent=self)
+
+    def musicas(self):
+        """Módulo à parte (pasta musicas/): músicas das fases e do simulador, SoundCraft. Se faltar, o resto segue."""
+        try:
+            with th.loading(self, "Músicas", "Lendo os bancos de som..."):
+                import musicas
+                musicas.open_musicas(self)
+        except Exception as e:
+            messagebox.showerror("Músicas", f"Não consegui abrir o módulo musicas: {e}", parent=self)
 
     def simulador(self, course: str | None = None):
         """Módulo à parte (pasta simulador/): missões do simulador. Se faltar, o resto segue normal."""
@@ -3458,6 +3590,9 @@ class CopyPowerDialog(tk.Toplevel):
                         variable=self.snd_var, command=self.preview).pack(anchor="w")
         th.Check(of, text="Adicionar os efeitos aos pacotes do destino (quando o pacote lista efeitos)",
                         variable=self.fx_var, command=self.preview).pack(anchor="w")
+        self.xt_var = tk.BooleanVar(value=False)
+        th.Check(of, text="Importar como Xtreme do destino (substitui o Xtreme que ele já tem; use com 'Novo poder')",
+                 variable=self.xt_var, command=self.preview).pack(anchor="w")
 
         mid = ttk.Panedwindow(self, orient="horizontal")
         mid.pack(fill="both", expand=True, padx=12)
@@ -3740,6 +3875,12 @@ class CopyPowerDialog(tk.Toplevel):
                                             anim_tools=self.app.anim_tools if self.anim_var.get() else None,
                                             replace_moves=self._is_move() and self.mode_var.get() == "replace",
                                             copy_sounds=self.snd_var.get())
+            if getattr(self, "xt_var", None) is not None and self.xt_var.get():
+                if rep or self._is_move():
+                    self.plan.errors.append("para importar como Xtreme, escolha 'Novo poder' (o Xtreme antigo do destino "
+                                            "sai sozinho) e um poder com talento, não um FightMove solto")
+                else:
+                    transfer.make_xtreme(self.plan, dst, self.tal_var.get(), self.main_var.get())
         except Exception as e:
             return self._show(f"Erro ao montar o plano: {e}", error=True)
         finally:

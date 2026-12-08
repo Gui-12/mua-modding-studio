@@ -116,6 +116,15 @@ class Picker(tk.Toplevel):
 
 def send(editor, what, image):
     host = editor.host
+    if what == "maptex":  # textura de mapa: só precisa da pasta do jogo
+        proj = getattr(host, "proj", None)
+        if proj is None:
+            return messagebox.showinfo("Editor de Imagem", "Isto só funciona com o editor aberto pelo MUA Studio "
+                                       "(ele precisa da pasta do jogo).", parent=editor)
+        import maptex
+        return maptex.MapPicker(editor, proj, lambda zone: maptex.open_map_textures(
+            host, zone, None, incoming=image, incoming_name=getattr(editor, "title_text", "")),
+            "Usar numa textura de qual mapa?")
     if host is None or not hasattr(host, "all_characters"):
         return messagebox.showinfo("Editor de Imagem", "Isto só funciona com o editor aberto pelo MUA Studio "
                                    "(ele precisa da pasta do jogo e da lista de personagens).", parent=editor)
