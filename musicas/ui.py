@@ -81,7 +81,7 @@ class MusicWindow(tk.Toplevel):
         self.q = tk.StringVar()
         th.SearchEntry(left, self.q, "Fase, lugar, missão ou arquivo...", bg=th.BG).pack(fill="x", padx=8, pady=(8, 4))
         self.q.trace_add("write", lambda *a: self.fill())
-        self.show_amb = tk.BooleanVar(value=True)
+        self.show_amb = tk.BooleanVar(value=False)
         th.Check(left, text="mostrar os sons ambientes", variable=self.show_amb, command=self.fill).pack(anchor="w", padx=8)
         f = ttk.Frame(left)
         f.pack(fill="both", expand=True, padx=8, pady=4)
@@ -121,6 +121,7 @@ class MusicWindow(tk.Toplevel):
                 continue
             aid = self.tree.insert("", "end", iid="a:" + act, text=lab, open=bool(q) or act == "act1")
             groups: dict[str, str] = {}
+            counts: dict[str, int] = {}
             for d in its:
                 key = d["soundfile"]
                 if key not in groups:
@@ -130,11 +131,13 @@ class MusicWindow(tk.Toplevel):
                 self.tree.insert(groups[key], "end", iid=iid, text=f"{core.ROLES[d['role']]}   ·   {d['file']}",
                                  values=(_t(d["seconds"]), "2 camadas" if d["layers"] == 2 else "estéreo"))
                 n += 1
+                counts[key] = counts.get(key, 0) + 1
+            for key, c in counts.items():
+                self.tree.set(groups[key], "kind", f"{c} faixa(s)")
         if sel and self.tree.exists(sel[0]):
             self.tree.selection_set(sel[0])
             self.tree.see(sel[0])
-        self.list_info.configure(text=f"{n} faixa(s)  ·  música de exploração, combate (2 camadas), especial e ambiente "
-                                      "de cada fase e missão do simulador")
+        self.list_info.configure(text=f"{n} faixa(s)  ·  exploração, combate, especial" + ("  e ambiente" if self.show_amb.get() else ""))
 
     # ------------------------------------------------------------ direita
     def _build_right(self, pw):

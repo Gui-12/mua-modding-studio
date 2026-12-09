@@ -41,12 +41,15 @@ class Item:
 
 
 class Timeline(tk.Canvas):
-    MAX_LANES = 3
+    MAX_LANES = 6
+    MIN_H, MAX_H = 120, 700
 
     def __init__(self, parent, on_seek=None, on_pick=None, bg=None, on_move=None, on_menu=None):
         bg = bg or th.PANEL
-        # altura FIXA: trocar de golpe não mexe no layout da janela; se houver muitas linhas, elas ficam mais finas
+        # altura escolhida pelo usuário (puxador em cima); trocar de golpe não mexe no layout da janela.
+        # Muitas trilhas: as linhas encolhem até um mínimo legível e o resto rola (roda do mouse)
         self.fixed_h = th.px(196)
+        self.vofs = 0            # rolagem vertical das trilhas (pixels)
         super().__init__(parent, bg=bg, highlightthickness=0, borderwidth=0, height=self.fixed_h)
         self.bgc = bg
         self.on_seek, self.on_pick = on_seek, on_pick
@@ -70,12 +73,13 @@ class Timeline(tk.Canvas):
         self._row = self.row     # altura de cada linha de barras (encolhe para caber na altura fixa)
         self.font = tkfont.Font(font=th.UI_XS)
         self.font_b = tkfont.Font(font=th.UI_SB)
-        self.bind("<Configure>", lambda e: self.redraw())
+        self.bind("<Configure>", lambda e: (self._fit_rows(), self.redraw()))
         self.bind("<ButtonPress-1>", self._press)
         self.bind("<B1-Motion>", self._motion)
         self.bind("<ButtonRelease-1>", self._release)
         self.bind("<Button-3>", self._menu)
         self.bind("<MouseWheel>", self._wheel)
+        self.bind("<Shift-MouseWheel>", self._hwheel)
         self.bind("<Motion>", self._hover)
         self.bind("<Leave>", lambda e: self._hide_tip())
 
@@ -93,11 +97,32 @@ class Timeline(tk.Canvas):
             self.items += its
         self.sel = None
         self.zoom, self.offset = view if keep_view else (1.0, 0.0)
+        if not keep_view:
+            self.vofs = 0
         self._clamp()
-        lanes = sum(max((i.lane for i in tr[2]), default=0) + 1 for tr in self.tracks)
-        avail = self.fixed_h - self.ruler - th.px(6) - th.px(6) * len(self.tracks)
-        self._row = max(th.px(11), min(self.row, avail / max(lanes, 1)))
+        self._fit_rows()
         self.redraw()
+
+    def _fit_rows(self):
+        lanes = sum(max((i.lane for i in tr[2]), default=0) + 1 for tr in self.tracks)
+        h = max(self.winfo_height(), self.fixed_h) if self.winfo_ismapped() else self.fixed_h
+        avail = h - self.ruler - th.px(10) - th.px(6) * len(self.tracks)
+        self._row = max(th.px(15), min(self.row, avail / max(lanes, 1)))   # nunca fino demais: o resto rola
+
+    def set_height(self, h: int):
+        """Nova altura (puxador): as linhas voltam a crescer até o normal."""
+        self.fixed_h = int(min(max(h, th.px(self.MIN_H)), th.px(self.MAX_H)))
+        self.configure(height=self.fixed_h)
+        self._fit_rows()
+        self._vclamp()
+        self.redraw()
+
+    def content_h(self) -> int:
+        return int(sum(self._track_h(tr) for tr in self.tracks))
+
+    def _vclamp(self):
+        h = max(self.winfo_height(), 40)
+        self.vofs = int(min(max(self.vofs, 0), max(self.content_h() - (h - self.ruler - th.px(6)), 0)))
 
     def _lanes(self, its):
         """Barras que se sobrepõem vão para linhas de baixo; marcadores (instantes) ficam todos na primeira."""
@@ -163,6 +188,30 @@ class Timeline(tk.Canvas):
         self._ids = {}
         w, h = max(self.winfo_width(), 100), max(self.winfo_height(), 40)
         x0, x1 = self._area()
+        self._vclamp()
+        # trilhas (roladas na vertical; a régua e os nomes ficam por cima)
+        y = self.ruler - self.vofs
+        for tr in self.tracks:
+            name, kind, its = tr
+            th_ = self._track_h(tr)
+            if y + th_ >= self.ruler and y <= h:
+                self.create_line(0, y, w, y, fill=th.LINE)
+                if not its:
+                    self.create_text(x0 + th.px(4), y + th_ / 2, text="—", anchor="w", fill=th.LINE, font=self.font)
+                col = _color(kind)
+                for it in its:
+                    self._draw_item(it, y + th.px(3) + it.lane * self._row, col, x0, x1)
+            y += th_
+        self.create_line(0, y, w, y, fill=th.LINE)
+        # cobre o que passou da área (barras cortadas à esquerda ficam sob a calha dos nomes)
+        self.create_rectangle(0, self.ruler + 1, self.gutter, h, fill=self.bgc, outline="")
+        yy = self.ruler - self.vofs
+        for tr in self.tracks:
+            if yy + th.px(4) >= self.ruler - th.px(2) and yy <= h:
+                self.create_text(th.px(8), yy + th.px(4), text=tr[0], anchor="nw",
+                                 fill=th.mix(_color(tr[1]), th.FG, 0.25), font=self.font_b)
+            yy += self._track_h(tr)
+        self.create_line(self.gutter, 0, self.gutter, h, fill=th.LINE)
         # régua
         self.create_rectangle(0, 0, w, self.ruler, fill=th.SURFACE, outline="")
         pps = self.pps()
@@ -178,7 +227,7 @@ class Timeline(tk.Canvas):
             if x > x1 + 1:
                 break
             if x >= x0 - 1 and t <= self.duration + 1e-9:
-                self.create_line(x, self.ruler - th.px(8), x, h, fill=th.LINE)
+                self.tag_lower(self.create_line(x, self.ruler - th.px(8), x, h, fill=th.LINE))
                 lab = f"{t:g}s"
                 self.create_text(x + 3, th.px(4), text=lab, anchor="nw", fill=th.DIM, font=self.font)
             # traço menor no meio
@@ -189,26 +238,13 @@ class Timeline(tk.Canvas):
         xe = self.x_of(self.duration)
         if x0 <= xe <= x1:
             self.create_line(xe, 0, xe, h, fill=th.DIM, dash=(2, 3))
-        # trilhas
-        y = self.ruler
-        for tr in self.tracks:
-            name, kind, its = tr
-            th_ = self._track_h(tr)
-            self.create_line(0, y, w, y, fill=th.LINE)
-            if not its:
-                self.create_text(x0 + th.px(4), y + th_ / 2, text="—", anchor="w", fill=th.LINE, font=self.font)
-            col = _color(kind)
-            for it in its:
-                self._draw_item(it, y + th.px(3) + it.lane * self._row, col, x0, x1)
-            y += th_
-        self.create_line(0, y, w, y, fill=th.LINE)
-        # cobre o que passou da área (barras cortadas à esquerda ficam sob a calha dos nomes)
-        self.create_rectangle(0, self.ruler + 1, self.gutter, h, fill=self.bgc, outline="")
-        yy = self.ruler
-        for tr in self.tracks:
-            self.create_text(th.px(8), yy + th.px(4), text=tr[0], anchor="nw", fill=th.mix(_color(tr[1]), th.FG, 0.25), font=self.font_b)
-            yy += self._track_h(tr)
-        self.create_line(self.gutter, 0, self.gutter, h, fill=th.LINE)
+        # barrinha de rolagem vertical (quando as trilhas não cabem)
+        ch_ = self.content_h()
+        vis = h - self.ruler - th.px(6)
+        if ch_ > vis + 1:
+            a = self.ruler + vis * self.vofs / ch_
+            b = self.ruler + vis * min(self.vofs + vis, ch_) / ch_
+            self.create_rectangle(w - th.px(5), a, w - 1, b, fill=th.SCROLL, outline="")
         # agulha
         self._needle()
         if self.zoom > 1.001:  # barrinha de rolagem
@@ -375,6 +411,16 @@ class Timeline(tk.Canvas):
         if e.state & 0x4:  # Ctrl: zoom no ponto do mouse
             self.zoom_by(1.25 if e.delta > 0 else 1 / 1.25, self.t_of(e.x))
             return
+        if e.state & 0x1:
+            return self._hwheel(e)
+        if self.content_h() > max(self.winfo_height(), 40) - self.ruler - th.px(6) + 1:
+            self.vofs -= int(self._row * 2 * (1 if e.delta > 0 else -1))
+            self._vclamp()
+            self.redraw()
+            return
+        self._hwheel(e)
+
+    def _hwheel(self, e):
         if self.zoom > 1.001:
             self.offset -= (self.duration / self.zoom) * 0.12 * (1 if e.delta > 0 else -1)
             self._clamp()

@@ -149,6 +149,17 @@ FAQ: list[tuple[str, str, str]] = [
      "no máximo e custo de energia. Busque por nome, descrição ou personagem, filtre e use '+ Adicionar ao personagem "
      "novo' (ou duplo clique). Tier: T1 nível 1, T2 nível 5, T3 nível 10, T4 nível 17, T5 nível 20; Boost T1 nível 2, "
      "Boost T2 nível 14; Xtreme nível 10."),
+    ("Poderes", "Como vejo um poder antes de escolher?",
+     "No Catálogo de poderes, clique num poder: à direita aparece o golpe sendo executado (animação, efeitos e a "
+     "sequência de moves), em loop. Na etapa Poderes, a aba Técnica mostra a mesma prévia do poder escolhido. As skins do "
+     "jogo original não animam no visualizador; nesses casos o golpe aparece no corpo do personagem-base (se ele animar) "
+     "ou de um personagem do seu jogo - como vai ficar quando o poder for para o seu personagem. 'Abrir no testador' abre "
+     "o Testar golpe completo (só para personagens do seu jogo e das abas)."),
+    ("HUD e menu", "Não tenho HUD nem mannequin para a skin nova. E agora?",
+     "Na etapa Skins, o ícone de paleta no campo HUD cria o HUD a partir de uma imagem (PNG/JPG): ela vai por cima do HUD "
+     "do personagem-base. Na etapa Menu, 'Criar da skin 1' faz o mannequin com a própria skin na pose do menu, de frente; "
+     "se a skin não aceitar mudar de pose (algumas do jogo original), usa a pose de repouso. Depois de criar o personagem, "
+     "Skins e HUDs > Criar mannequin deixa escolher a pose à mão."),
     ("Poderes", "O personagem novo vai tocar as animações dos poderes que eu escolhi?",
      "Sim: os poderes do personagem-base que saem são removidos primeiro, as animações power_* que só eles usavam "
      "saem do set de combate, e cada técnica nova entra com as animações do herói de origem. Os golpes comuns (combo, "

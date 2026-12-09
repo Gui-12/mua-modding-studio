@@ -1,0 +1,21 @@
+# Criador de Personagem (`creator/`)
+
+Assistente em etapas para criar um personagem novo a partir de um personagem-base. Abre com
+`creator.open_creator(host)`; sozinho: `python -m creator` / `Run Character Creator.bat`. `host` precisa de `proj`, `created`,
+`anim_tools`, `all_characters()` (o `StandaloneHost` de `__main__.py` fornece).
+
+| Arquivo | Papel |
+|---|---|
+| `wizard.py` (1462) | `CreatorWindow`: etapas (identidade, skins e HUD, mannequin, loading, atributos, poderes, revisão), `FileField`, `SkinRow`, visualizador Insight, FAQ. Depende só de `host`. |
+| `builder.py` (365) | Monta o personagem: usa `ops.clone_plan` como esqueleto e aplica as escolhas (`Choices`, `Slot`, `CreatePlan`, `build`, `apply`). Skins com hex-edit (`patch_skin_name`) são preparadas numa pasta temporária. **Não altera `ops.py`**: só ajusta o plano devolvido. |
+| `powers.py` (422) / `powers_ui.py` (493) | Poderes "Poder 1..N" vindos de qualquer personagem, com nome e **ajuste fino por barras** (25%–300% do original; `scale_value`). `apply` usa `transfer.build_plan`, `ops.remove_power_plan`, `ops.organize_plan`; `sync_stats` acerta os talentos iniciais do herostat. |
+| `catalog.py` / `catalog_ui.py` | Catálogo de poderes do jogo base: busca por nome/descrição/tipo/tier/personagem; cache em `creator/cache/*.json` (refeito quando talentos/powerstyles/herostat mudam). |
+| `preview.py` | Prévia 3D de um poder (reusa `ModelView` + `MoveScene` da galeria, importados só na 1ª prévia). |
+| `ux.py` | `HudThumbs` (rostos gerados aos poucos, cache `creator/cache/huds`), `StepHeader`, `CharGallery`, `CharSummary`, `IdentityCard`, `ReviewSummary`. Só tk + `theme.py`. |
+| `viewer.py` | Abre `.igb` no Insight (Alchemy); copia para pasta sem espaços; `patch_skin_name`. |
+| `knowledge.py` | FAQ e dicas por etapa (base: guia "Creating a Character from Scratch", MarvelMods tópico 10705). Textos em pt-BR. |
+
+Fluxo de gravação: `wizard.preview()` → `builder.build()` (plano com `errors/warnings/describe`) → confirmação →
+`builder.apply()` (backup + registro em `criados/<nome>.arquivos.json`). Atenção às colisões de número de skin/HUD/mannequin.
+
+Cuidados: `knowledge.py` e os textos do wizard são traduzidos pelo i18n; mexeu nas etapas, mantenha os números "Etapa N de M".

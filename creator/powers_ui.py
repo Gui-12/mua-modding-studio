@@ -61,10 +61,16 @@ class ScaleRow(tk.Frame):
 class PowersPanel(tk.Frame):
     """owner: personagem dono dos poderes (para saber o que é 'mantido'); chars: de quem dá para aprender."""
 
-    def __init__(self, parent, chars, on_change=None, main_proj=None, on_catalog=None):
+    def __init__(self, parent, chars, on_change=None, main_proj=None, on_catalog=None, host=None, checked=False):
+        """checked=True: 'chars' já vem só com quem tem talentos e powerstyle (não relê os pacotes de novo)."""
         super().__init__(parent, bg=th.PANEL)
         self.main_proj = main_proj
-        self.chars = [c for c in chars if not getattr(c, "is_npc", False) and c.talents_path and c.powerstyle_path]
+        self.host = host
+        self.preview = None   # prévia 3D do golpe (criada na primeira vez que a aba Técnica mostra um poder)
+        self.body_fn = None   # () -> (skin .igb, rótulo): o corpo da prévia (a skin escolhida do personagem atual)
+        self._shown = None
+        self.chars = [c for c in chars if not getattr(c, "is_npc", False)
+                      and (checked or (c.talents_path and c.powerstyle_path))]
         self.on_change = on_change
         self.owner = None
         self.slots: list[P.PowerSlot] = []
@@ -226,14 +232,24 @@ class PowersPanel(tk.Frame):
         self.tal_names: list[str] = []
         self.anim_var = tk.BooleanVar(value=True)
         self.snd_var = tk.BooleanVar(value=True)
-        self.anim_chk = th.Check(f, text="Trazer as animações junto (se o personagem não tiver as mesmas)", variable=self.anim_var,
-                                 command=self._opts)
-        self.anim_chk.pack(anchor="w", pady=(10, 2))
-        self.snd_chk = th.Check(f, text="Copiar os sons para o banco do personagem", variable=self.snd_var, command=self._opts)
+        # embaixo, duas colunas: opções e descrição | prévia 3D (o golpe sendo executado) com a altura toda
+        cols = tk.Frame(f, bg=th.PANEL)
+        cols.pack(fill="both", expand=True, pady=(8, 0))
+        lc = tk.Frame(cols, bg=th.PANEL)
+        lc.pack(side="left", fill="y")
+        self.anim_chk = th.Check(lc, text="Trazer as animações junto", variable=self.anim_var, command=self._opts)
+        self.anim_chk.pack(anchor="w", pady=(2, 2))
+        th.tooltip(self.anim_chk, "Importa as animações do golpe para o set do personagem (se ele não tiver as mesmas)")
+        self.snd_chk = th.Check(lc, text="Copiar os sons", variable=self.snd_var, command=self._opts)
         self.snd_chk.pack(anchor="w")
-        self.tech_info = extras._text(f, height=12)
-        self.tech_info.pack(fill="both", expand=True, pady=(10, 0))
+        th.tooltip(self.snd_chk, "Copia os sons do poder para o banco de som do personagem")
+        self.tech_info = extras._text(lc, height=12, width=34)
+        self.tech_info.pack(fill="both", expand=True, pady=(8, 0))
         self.tech_info.configure(font=th.UI_S)
+        self.prev_box = tk.Frame(cols, bg=th.PANEL)   # prévia 3D: o golpe executado (no corpo do personagem, se animar)
+        self.prev_box.pack(side="left", fill="both", expand=True, padx=(10, 0))
+        self.tech_tab = f
+        self.nb.bind("<<NotebookTabChanged>>", lambda e: self._preview_now(), add="+")
 
     def _tab_name(self):
         f = ttk.Frame(self.nb, padding=12)
@@ -301,6 +317,7 @@ class PowersPanel(tk.Frame):
                          f"Vai ser copiado de {s.src.display} com efeitos, entidades" + (", animações" if s.anims else "")
                          + (" e sons." if s.sounds else ".") + (" Substitui o poder original desta posição." if s.orig >= 0 else ""))
             extras.show_plan(self.tech_info, "\n".join(L))
+            self._preview_now()
             # nome
             self.nv["name"].set(s.name)
             self.nv["short"].set(s.short)
@@ -310,6 +327,28 @@ class PowersPanel(tk.Frame):
             self._fill_fine()
         finally:
             self._busy = False
+
+    def _preview_now(self):
+        """Mostra o golpe do poder escolhido na prévia, só quando a aba Técnica está à vista."""
+        if self.host is None or self.data is None or self.cur is None:
+            return
+        try:
+            if str(self.nb.select()) != str(self.tech_tab) or not self.winfo_viewable():
+                return
+        except tk.TclError:
+            return
+        if self.preview is None:
+            from .preview import PowerPreview
+            self.preview = PowerPreview(self.prev_box, self.host)
+            self.preview.pack(fill="both", expand=True)
+        self.preview.prefer = self.owner   # o golpe aparece no corpo do personagem que está sendo montado, se ele animar
+        d = self.data
+        move = d.info.main or (d.moves[0].get("name") if d.moves else "")
+        body = self.body_fn() if self.body_fn else None
+        want = (self.cur.src, move, body[0] if body else None)
+        if move and want != self._shown:
+            self._shown = want
+            self.preview.show(self.cur.src, move, f"{d.descname}  ·  {self.cur.src.display}", body=body)
 
     def _fill_talents(self, ch):
         pw = ch.powers() if ch is not None else []

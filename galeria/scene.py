@@ -18,7 +18,33 @@ import zsnd
 
 from . import anim, fx, moves
 
-FORWARD = np.array([0.0, -1.0, 0.0])  # frente do personagem no espaço do modelo (rosto para -Y)
+def _bolt_name(model: str) -> str:
+    m = (model or "").strip().replace("\\", "/").lower()
+    return m[:-4] if m.endswith(".igb") else m
+
+
+def _bolt_adjustments(char_name: str) -> dict:
+    """Ajustes de arma salvos no Mannequin (bolton_ajustes.json): {(modelo, osso): [x, y, z, gx, gy, gz, tamanho]}.
+    O jogo põe a arma certa sem isso; a prévia precisa deles para ficar igual."""
+    import json
+    import os
+    p = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bolton_ajustes.json")
+    try:
+        with open(p, encoding="utf-8") as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    out = {}
+    pre = (char_name or "").lower() + "|"
+    for k, v in d.items():
+        if k.lower().startswith(pre) and isinstance(v, list) and len(v) == 7:
+            parts = k.split("|")
+            if len(parts) == 3:
+                out[(_bolt_name(parts[1]), parts[2].lower())] = v
+    return out
+
+
+FORWARD = np.array([1.0, 0.0, 0.0])  # frente do ator no espaço das animações (+X, igual ao mannequin)
 DMG_COLORS = {"dmg_fire": (1.0, 0.45, 0.1), "dmg_cold": (0.5, 0.8, 1.0), "dmg_energy": (0.4, 0.8, 1.0),
               "dmg_electric": (0.7, 0.7, 1.0), "dmg_mental": (0.9, 0.4, 1.0), "dmg_poison": (0.5, 1.0, 0.3),
               "dmg_physical": (1.0, 0.85, 0.5), "dmg_radiation": (0.6, 1.0, 0.2)}
@@ -45,6 +71,7 @@ class MoveScene:
         self.bolton_spans = []   # [(t0, t1, modelo, osso)] boltons que os golpes põem e tiram
         self._memo = None
         self._poses: dict = {}   # tempo (1/60 s) -> matrizes de mundo dos ossos
+        self.bolt_adj = _bolt_adjustments(getattr(character, "name", ""))
 
     # ---- montar --------------------------------------------------------------
     def run(self, move: str, hold: float = 0.0):
@@ -69,7 +96,8 @@ class MoveScene:
                 d = fx.load_effect(self.proj, a["effect"])
                 if d is None:
                     self.missing_fx.add(a["effect"])
-                self.instances.append(fx.Instance(d, e.t, max(end, e.t + life), a.get("bolt", ""), seed, label=a["effect"]))
+                self.instances.append(fx.Instance(d, e.t, max(end, e.t + life), a.get("bolt", ""), seed, label=a["effect"],
+                                                  fxlevel=int(moves._num(a.get("fxlevel"), 0) or 0)))
             if e.kind == "raio":
                 d = fx.load_effect(self.proj, a.get("beameffect", ""))
                 if d is None and a.get("beameffect"):
@@ -124,6 +152,7 @@ class MoveScene:
                 if a.get("model") and str(a.get("removebolton", "")).lower() != "true" and a.get("bolt"):
                     mdl = fx.load_model(self.proj, a["model"])
                     if mdl is not None:
+                        mdl.bolt_src = a["model"]
                         open_slots[slot] = (e.t, mdl, a["bolt"])
                     else:
                         self.missing_fx.add(a["model"])
@@ -201,16 +230,11 @@ class MoveScene:
         return anim.bone_world(self.skel, bone)
 
     def forward(self) -> np.ndarray:
-        """Rumo do ator: a frente da pose de repouso (cada skin olha para um lado; vem dos ossos esquerdo/direito).
-        No jogo raios e projéteis seguem o rumo do ator, que não gira durante o golpe, mesmo quando a animação
-        deixa o corpo (e até o Bip01) de lado na postura de luta."""
-        sk = self.skel
-        if sk is None:
-            return FORWARD.copy()
-        try:
-            return np.asarray(anim.body_axes(sk)[1], np.float64).copy()
-        except Exception:  # noqa: BLE001
-            return FORWARD.copy()
+        """Rumo do ator. As animações do jogo são feitas com o personagem olhando para +X (é o rumo do ator, que
+        não gira durante o golpe, mesmo quando a postura de luta deixa o corpo de lado). A pose de repouso da skin
+        NÃO serve: umas olham para +X, outras para -Y, e aí raios e projéteis saíam 90° para o lado."""
+        return FORWARD.copy()
+
     def _world_at(self, bone, t: float):
         """Matriz de mundo do osso no tempo t (para partículas que nasceram antes e para rastros)."""
         sk = self.skel
@@ -254,16 +278,24 @@ class MoveScene:
         for mdl, bone in self.fixed_boltons:
             W = self._world(bone)
             if W is not None:
-                out += fx.placed_meshes(mdl, W, "bolton")
+                out += fx.placed_meshes(mdl, self._bolt_W(mdl, bone, W), "bolton")
         for t0, t1, mdl, bone in self.bolton_spans:
             if t0 <= t < t1:
                 W = self._world(bone)
                 if W is not None:
-                    out += fx.placed_meshes(mdl, W, "bolton")
+                    out += fx.placed_meshes(mdl, self._bolt_W(mdl, bone, W), "bolton")
         if show_fx:
             self.collect(t, show_hits)
             out += self._memo[2]
         return out
+
+    def _bolt_W(self, mdl, bone, W):
+        """Matriz do osso com o ajuste salvo no Mannequin para esta arma (posição, giro e tamanho no osso)."""
+        adj = self.bolt_adj.get((_bolt_name(getattr(mdl, "bolt_src", "")), (bone or "").lower()))
+        if adj is None:
+            return W
+        from .mannequin import adjust_matrix
+        return adjust_matrix(adj) @ W
 
     def collect(self, t: float, show_hits: bool = True):
         """Partículas, tremor e flash do tempo t (para a CPU compor ou a GPU desenhar)."""

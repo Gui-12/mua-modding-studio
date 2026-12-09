@@ -64,7 +64,7 @@ class DialogWindow(tk.Toplevel):
         self.host, self.proj = host, host.proj
         self.title("Diálogos (roteiro)")
         self.configure(bg=th.PANEL)
-        extras.fit(self, 1400, 880, key="dialogos", esc=False)
+        extras.fit(self, 1400, 880, key="dialogos")
         th.dialog_header(self, "Diálogos  ·  roteiro das conversas", "edit", th.PURPLE)
         self.cid: str | None = None
         self.maps: list[str] = []
@@ -87,8 +87,9 @@ class DialogWindow(tk.Toplevel):
         left = tk.Frame(pw, bg=th.PANEL, width=th.px(260))
         left.pack_propagate(False)
         self.q = tk.StringVar()
-        se = th.SearchEntry(left, self.q, "Filtrar (Enter busca nas falas; @Nome = quem fala)", bg=th.BG)
+        se = th.SearchEntry(left, self.q, "Filtrar conversas ou @Falante", bg=th.BG)
         se.pack(fill="x", padx=8, pady=(8, 4))
+        th.tooltip(se.entry, "Digite para filtrar pelo nome da conversa.\nEnter: busca também dentro das falas.\n@Nome: só as conversas em que esse personagem fala.")
         se.entry.bind("<Return>", lambda e: self.fill_list(deep=True))
         self.q.trace_add("write", lambda *a: self._schedule_fill())
         self.list_info = _lbl(left, "", "dim", th.UI_XS)
@@ -148,25 +149,33 @@ class DialogWindow(tk.Toplevel):
 
     # ================================================================== editor de roteiro
     def _build_editor(self, pw):
-        mid = tk.Frame(pw, bg=th.PANEL)
-        pw.add(mid, weight=4)
-        self.title_lbl = _lbl(mid, "Escolha uma conversa à esquerda.", "strong", th.UI_B)
+        self.edit_pane = th.DetailPane(pw, "edit", "Nenhuma conversa escolhida",
+                                       "Escolha uma conversa na lista para ler e editar como roteiro, ou crie uma nova.",
+                                       action=self.new_conversation, action_label="Nova conversa...")
+        self.edit_pane.configure(width=th.px(620))
+        pw.add(self.edit_pane, weight=4)
+        mid = self.edit_pane.body
+        self.title_lbl = _lbl(mid, "", "strong", th.UI_B)
         self.title_lbl.pack(fill="x", padx=10, pady=(8, 0))
         self.where_lbl = _lbl(mid, "", "dim", th.UI_S)
         self.where_lbl.pack(fill="x", padx=10)
+        bar = self.bar = th.ActionBar(mid)
+        bar.pack(fill="x", padx=10, pady=(6, 2))
+        self.save_btn = bar.primary("Salvar  (Ctrl+S)", self.save)
+        bar.secondary("Recarregar", lambda: self.cid and self.confirm_discard() and self.open(self.cid),
+                      tip="Lê a conversa de novo do arquivo, descartando o que não foi salvo.")
+        bar.more([("Nova conversa...", self.new_conversation, False), ("Como escrever", self.show_help, False)])
         fl = th.Flow(mid)
-        fl.pack(fill="x", padx=10, pady=(6, 4))
-        self.save_btn = fl.add(th.Button(fl, text="Salvar  (Ctrl+S)", style="Accent.TButton", command=self.save))
-        fl.add(th.Button(fl, text="Recarregar", command=lambda: self.cid and self.confirm_discard() and self.open(self.cid)))
+        fl.pack(fill="x", padx=10, pady=(0, 4))
+        fl.add(_lbl(fl, "Inserir:", "dim", th.UI_S))
         fl.add(th.Button(fl, text="+ Fala", command=lambda: self.insert_snippet("NOME\nTexto da fala.")))
         fl.add(th.Button(fl, text="+ Resposta", command=lambda: self.insert_snippet("> PLAYER\nResposta do jogador.")))
         fl.add(th.Button(fl, text="+ Escolhas", command=self.insert_choices))
         fl.add(th.Button(fl, text="+ FIM", command=lambda: self.insert_snippet("FIM")))
-        fl.add(th.Button(fl, text="Nova conversa...", command=self.new_conversation))
-        fl.add(th.Button(fl, text="Como escrever", command=self.show_help))
         self.itab = tk.BooleanVar(value=False)
-        th.Check(mid, text="gravar também no .itab (italiano) - senão o italiano fica com o texto antigo", variable=self.itab
-                 ).pack(anchor="w", padx=10)
+        c = th.Check(mid, text="gravar também no .itab (italiano)", variable=self.itab)
+        c.pack(anchor="w", padx=10)
+        th.tooltip(c, "Sem isto o italiano continua com o texto antigo da conversa.")
         box = tk.Frame(mid, bg=th.BG)
         box.pack(fill="both", expand=True, padx=10, pady=6)
         self.txt = tk.Text(box, bg=th.BG, fg=th.FG, insertbackground=th.FG, font=SCRIPT_FONT, wrap="word", undo=True,
@@ -259,6 +268,8 @@ class DialogWindow(tk.Toplevel):
         except Exception as e:
             return messagebox.showerror("Abrir conversa", f"Não consegui abrir {cid}: {e}", parent=self)
         self.cid, self.root_node = cid, root
+        self.edit_pane.show(True)
+        self.side_pane.show(True)
         self.maps = core.maps_of(self.proj, cid)
         self.title_lbl.configure(text=cid.rsplit("/", 1)[-1])
         self.where_lbl.configure(text=f"conversations/{cid}.engb    ·    mapa: " + (", ".join(self.maps) or "nenhum mapa carrega esta conversa"))
@@ -469,9 +480,13 @@ class DialogWindow(tk.Toplevel):
 
     # ================================================================== painel da direita
     def _build_side(self, pw):
-        right = tk.Frame(pw, bg=th.PANEL, width=th.px(400))
-        right.pack_propagate(False)
-        pw.add(right, weight=2)
+        self.side_pane = th.DetailPane(pw, "people", "Elenco e voz",
+                                       "Quem fala, a voz de cada fala e quem chama a conversa aparecem aqui depois que você abrir uma.")
+        self.side_pane.configure(width=th.px(400))
+        self.side_pane.empty_text.configure(wraplength=th.px(300))
+        self.side_pane.pack_propagate(False)
+        pw.add(self.side_pane, weight=2)
+        right = self.side_pane.body
         nb = ttk.Notebook(right)
         nb.pack(fill="both", expand=True, padx=(0, 4), pady=4)
         self.side_nb = nb

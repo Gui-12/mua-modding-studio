@@ -50,6 +50,11 @@ def _fmt_time(s):
     return f"{int(s // 60)}:{s % 60:04.1f}"
 
 
+def _calls(calls) -> str:
+    names = [os.path.basename(c)[:-3] for c in calls]
+    return ", ".join(names[:1]) + (f"  +{len(names) - 1}" if len(names) > 1 else "")
+
+
 class VideoWindow(tk.Toplevel):
     def __init__(self, host, master=None, select: str | None = None):
         super().__init__(master or (host if isinstance(host, tk.Misc) else tk._get_default_root()))
@@ -74,7 +79,7 @@ class VideoWindow(tk.Toplevel):
 
     # ------------------------------------------------------------ lista
     def _build_list(self, pw):
-        left = tk.Frame(pw, bg=th.PANEL, width=th.px(520))
+        left = tk.Frame(pw, bg=th.PANEL, width=th.px(640))
         left.pack_propagate(False)
         pw.add(left, weight=1)
         self.q = tk.StringVar()
@@ -83,7 +88,7 @@ class VideoWindow(tk.Toplevel):
         f = ttk.Frame(left)
         f.pack(fill="both", expand=True, padx=8, pady=4)
         self.tree = ttk.Treeview(f, columns=("dur", "subs", "calls"), show="tree headings", selectmode="browse")
-        for c, h, w in (("#0", "Vídeo", 150), ("dur", "Duração", 70), ("subs", "Legendas", 70), ("calls", "Quem chama", 160)):
+        for c, h, w in (("#0", "Vídeo", 290), ("dur", "Duração", 70), ("subs", "Legendas", 80), ("calls", "Quem chama", 160)):
             self.tree.heading(c, text=h)
             self.tree.column(c, width=th.px(w), stretch=(c == "calls"))
         sb = ttk.Scrollbar(f, orient="vertical", command=self.tree.yview)
@@ -117,15 +122,14 @@ class VideoWindow(tk.Toplevel):
             for d in items:
                 edited = os.path.isfile(core.project_path(d["name"])) if os.path.isdir(core.WORK) else False
                 self.tree.insert(gid, "end", iid=d["name"], text=d["name"],
-                                 values=(_fmt_time(d["info"].get("seconds")), "sim" if d["subs"] else "-",
-                                         ", ".join(os.path.basename(c)[:-3] for c in d["calls"][:3])),
+                                 values=(_fmt_time(d["info"].get("seconds")), "✓" if d["subs"] else "-",
+                                         _calls(d["calls"])),
                                  tags=("edited",) if edited else ())
         if sel and self.tree.exists(sel):
             self.tree.selection_set(sel)
             self.tree.see(sel)
         tot = sum(d["size"] for d in self.items)
-        self.list_info.configure(text=f"{len(self.items)} vídeos, {tot / 1e9:.2f} GB  ·  azul = tem projeto no FilmCraft  ·  "
-                                      "movies/ntsc/eng/<letra>/<letra>/<nome>.sfd")
+        self.list_info.configure(text=f"{len(self.items)} vídeos  ·  {tot / 1e9:.2f} GB  ·  azul = tem projeto no FilmCraft")
 
     # ------------------------------------------------------------ direita
     def _build_right(self, pw):

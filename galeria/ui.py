@@ -1197,7 +1197,7 @@ class CharacterWindow:
                                         ("Ícones dos poderes...", self.icons)]),
                  ("Mannequin", [("Ver mannequin", self.mannequin), ("Criar mannequin (pose)...", self.make_mannequin)]),
                  ("Guardar no guarda-roupa", self.remove, True)])
-        self.hint = _lbl(left, "", "dim", th.UI_XS, wraplength=th.px(290))
+        self.hint = _lbl(left, "", "dim", th.UI_XS, wraplength=th.px(235))
         self.hint.pack(side="bottom", fill="x", padx=16, pady=(0, 12))
         fl.pack(side="bottom", fill="x", padx=12, pady=8)
         self.tv = _CostumeCards(left, on_select=self.show, on_double=self.rename,
@@ -1229,10 +1229,10 @@ class CharacterWindow:
         section("RECORTE DA CABEÇA")
         self.card = tk.Label(right, bg=th.SURFACE)
         self.card.pack(padx=16, anchor="w")
-        _lbl(right, "Como aparece no cartão do HUD durante a partida.", "dim", th.UI_XS).pack(fill="x", padx=16, pady=(4, 0))
+        _lbl(right, "Como aparece no cartão do HUD durante a partida.", "dim", th.UI_XS, wraplength=th.px(235)).pack(fill="x", padx=16, pady=(4, 0))
         # telas de loading e mannequin: do NÚMERO do personagem (<n>01..03), não do traje
         section("TELAS DE LOADING DO PERSONAGEM", top_line=True)
-        self.share_info = _lbl(right, "", "dim", th.UI_XS, wraplength=th.px(290))
+        self.share_info = _lbl(right, "", "dim", th.UI_XS, wraplength=th.px(235))
         self.share_info.pack(fill="x", padx=16, pady=(0, 6))
         self.load_slot = ""
         self.load_cells = []
@@ -2884,6 +2884,7 @@ class MoveTester:
     """Executa um golpe (FightMove) como o jogo: animação, triggers no tempo certo (efeitos presos aos ossos, sons,
     raios, projéteis, áreas de dano) e os chains para o próximo golpe (segurando ou soltando o botão)."""
 
+    _tl_h = 0   # altura da linha do tempo escolhida no puxador (vale para as próximas janelas)
     KIND_TAG = {"efeito": "fx", "efeito+som": "fx", "rastro": "fx", "raio": "atk", "projétil": "atk", "dano": "atk",
                 "som": "snd", "deslocamento": "mov"}
 
@@ -2911,6 +2912,10 @@ class MoveTester:
         th.tooltip(self.save_btn, "Grava os tempos, eventos e animações editados no powerstyle do personagem (com backup). Ctrl+S")
         self.undo_btn = th.Button(top, text="Desfazer", command=self.undo)
         self.undo_btn.pack(side="right", padx=4)
+        self.bring_btn = th.Button(top, text="Trazer poder ▾", command=self._bring_menu)
+        self.bring_btn.pack(side="right", padx=4)
+        th.tooltip(self.bring_btn, "Copiar um poder (ou FightMove) de outro personagem ou do catálogo de poderes "
+                                   "para este personagem")
         th.tooltip(self.undo_btn, "Desfaz a última mudança (Ctrl+Z)")
         self.skin_cb = ttk.Combobox(top, state="readonly", width=24)
         self.skin_cb.pack(side="right", padx=(4, 12))
@@ -2985,7 +2990,16 @@ class MoveTester:
         # direita: a sequência em cartões
         right = tk.Frame(body, bg=th.PANEL)
         body.add(right, minsize=th.px(280), width=th.px(380))
-        _lbl(right, "SEQUÊNCIA", "dim", th.UI_SB).pack(fill="x", padx=16, pady=(14, 4))
+        sh = tk.Frame(right, bg=th.PANEL)
+        sh.pack(fill="x", padx=16, pady=(14, 4))
+        _lbl(sh, "SEQUÊNCIA", "dim", th.UI_SB).pack(side="left")
+        b = th.Button(sh, text="Código do golpe...", command=lambda: self._code_edit())
+        b.pack(side="right")
+        th.tooltip(b, "Editar o bloco do golpe (FightMove) que está no tempo atual como texto: campos, triggers, "
+                      "chains. Dá para inserir triggers novos.")
+        b = th.Button(sh, text="+ Evento", command=lambda: self._ev_new_here())
+        b.pack(side="right", padx=4)
+        th.tooltip(b, "Novo evento (trigger) no tempo atual")
         self.seq_warn = _lbl(right, "", "warn", th.UI_XS, wraplength=th.px(340))
         self.seq_warn.pack(fill="x", padx=16)
         hd = tk.Frame(right, bg=th.PANEL)
@@ -3083,6 +3097,63 @@ class MoveTester:
         if want:
             self.run(want)
 
+    # ---- trazer poder de outro personagem / do catálogo ------------------------------------
+    def _bring_menu(self):
+        if self.ch is None:
+            return
+        from . import power_picker
+        power_picker.preload(self.host)   # o catálogo já vai carregando enquanto o menu está aberto
+        m = tk.Menu(self.win, tearoff=0)
+        m.add_command(label="Do catálogo de poderes (jogo base e mod)...", command=self._bring_catalog)
+        m.add_command(label="De outro personagem (copiar ou substituir)...", command=lambda: self._bring_copy())
+        b = self.bring_btn
+        try:
+            m.tk_popup(b.winfo_rootx(), b.winfo_rooty() + b.winfo_height())
+        finally:
+            m.grab_release()
+
+    def _bring_ready(self) -> bool:
+        """Copiar grava no powerstyle do personagem: o que foi editado aqui e não salvo precisa ir antes."""
+        if not self.dirty:
+            return True
+        r = messagebox.askyesnocancel("Trazer poder", "Você tem mudanças não salvas neste powerstyle.\n\n"
+                                      "Salvar agora antes de trazer o poder? (Não = descartar as mudanças)", parent=self.win)
+        if r is None:
+            return False
+        if r:
+            return self.save_ps()
+        return True
+
+    def _bring_catalog(self):
+        from .power_picker import CatalogPicker
+        CatalogPicker(self.win, self.host, lambda items: self._bring_copy(items[0][0], items[0][1].talent),
+                      title=f"Catálogo de poderes · trazer para {self.ch.display}")
+
+    def _bring_copy(self, src=None, talent=None):
+        if not self._bring_ready():
+            return
+        copy = getattr(self.host, "copy_power", None)
+        if copy is None:
+            return messagebox.showinfo("Trazer poder", "Abra pelo MUA Studio para copiar poderes.", parent=self.win)
+        self.view.stop()
+        dlg = copy(src, talent, self.ch)
+        try:
+            self.win.wait_window(dlg)
+        except tk.TclError:
+            pass
+        self._reload_ps()
+
+    def _reload_ps(self):
+        """Relê o powerstyle do disco (depois de copiar um poder): lista de poderes, golpes e a sequência."""
+        if self.ch is None:
+            return
+        self.powers = moves.powers(self.ch)
+        self._fill_powers()
+        self.lib_char = None   # cópia editável nova (as mudanças vieram do arquivo)
+        self.dirty = False
+        self._want_move = getattr(self, "last_move", None)
+        self._load_skin()
+
     def _fill_powers(self):
         for w in self.pw_box.winfo_children():
             w.destroy()
@@ -3174,9 +3245,13 @@ class MoveTester:
         sc = self._scene.MoveScene(self.ch.proj, self.ch, self.view.model, self.view.skel, self.view.anims, lib=self.lib)
         try:  # armas fixas do herostat (bloco bolton): aparecem o tempo todo, como no jogo
             from . import fx as _fx
-            fixed = [(_fx.load_model(self.ch.proj, b["model"]), b["bone"]) for b in core.boltons(self.book, self.ch.name)
-                     if "herostat (fixo)" in b.get("where", [])]
-            sc.fixed_boltons = [(m, bone) for m, bone in fixed if m is not None]
+            fixed = [(_fx.load_model(self.ch.proj, b["model"]), b["bone"], b["model"])
+                     for b in core.boltons(self.book, self.ch.name) if "herostat (fixo)" in b.get("where", [])]
+            sc.fixed_boltons = []
+            for m, bone, src in fixed:
+                if m is not None:
+                    m.bolt_src = src   # para achar o ajuste salvo no Mannequin
+                    sc.fixed_boltons.append((m, bone))
         except Exception:  # noqa: BLE001
             sc.fixed_boltons = []
         steps = sc.run(move, hold)
@@ -3198,9 +3273,10 @@ class MoveTester:
         self.rows, self._sel_row = [], None
         for s in steps:
             miss = "" if s.anim in self.view.anims else "  (animação não encontrada!)"
-            self._add_row(s.start, s.name, "golpe", f"animação {s.anim}, {s.duration:.2f}s{miss} · {s.why}", "step", None)
+            self._add_row(s.start, s.name, "golpe", f"animação {s.anim}, {s.duration:.2f}s{miss} · {s.why}", "step", None,
+                          step=s)
             for e in s.events:
-                self._add_row(e.t, s.name, e.kind, e.label or e.get("name"), self.KIND_TAG.get(e.kind, ""), e)
+                self._add_row(e.t, s.name, e.kind, e.label or e.get("name"), self.KIND_TAG.get(e.kind, ""), e, step=s)
         self.seq_sf.top()
         self._anim_step = None
         self.timeline.set_data(sc.duration, sc.timeline_tracks(), keep_view=keep is not None)
@@ -3225,7 +3301,7 @@ class MoveTester:
 
     TAG_COLORS = {"fx": "OK", "atk": "ERR_SOFT", "snd": "SYN_KEY", "mov": "SYN_NUM", "step": "AMBER"}
 
-    def _add_row(self, t, move, kind, detail, tag, ev):
+    def _add_row(self, t, move, kind, detail, tag, ev, step=None):
         """Um cartão da sequência: tempo, golpe e tipo em cima; o detalhe embaixo. Clique = ir até ele."""
         bg = th.SURFACE
         c = tk.Frame(self.seq_sf.inner, bg=bg, highlightthickness=1, highlightbackground=bg, cursor="hand2")
@@ -3244,9 +3320,12 @@ class MoveTester:
         d = tk.Label(c, text=detail or "", bg=bg, fg=th.DIM, font=th.UI_XS, anchor="w", justify="left",
                      wraplength=th.px(300))
         d.pack(fill="x", padx=10, pady=(0, th.px(6)))
-        row = {"t": t, "card": c, "ev": ev, "w": (c, top, a, b, k, d), "past": None, "step": tag == "step"}
+        row = {"t": t, "card": c, "ev": ev, "w": (c, top, a, b, k, d), "past": None, "step": tag == "step",
+               "stepobj": step}
         for w in row["w"]:
             w.bind("<Button-1>", lambda e, r=row: self._jump(r))
+            w.bind("<Double-Button-1>", lambda e, r=row: self._row_edit(r))
+            w.bind("<Button-3>", lambda e, r=row: self._row_menu(r, e))
         self.rows.append(row)
         return row
 
@@ -3281,7 +3360,8 @@ class MoveTester:
     # ---- controles de tempo e linha do tempo -----------------------------------------
     def _build_transport(self, mid):
         box = tk.Frame(mid, bg=th.PANEL, highlightthickness=1, highlightbackground=th.LINE)
-        box.pack(fill="x", side="bottom", padx=14, pady=14)
+        # antes da prévia na ordem do pack: a linha do tempo recebe a altura pedida e a prévia fica com o resto
+        box.pack(fill="x", side="bottom", padx=14, pady=14, before=self.view_card)
         bar = tk.Frame(box, bg=th.PANEL)
         bar.pack(fill="x", padx=12, pady=(10, 6))
         d = th.px(34)
@@ -3309,9 +3389,24 @@ class MoveTester:
             b = th.Button(bar, text=txt, width=th.px(48) if len(txt) > 1 else th.px(32), command=cmd)
             b.pack(side="right", padx=1)
             th.tooltip(b, tip)
+        grip = tk.Frame(box, bg=th.PANEL, height=th.px(7), cursor="sb_v_double_arrow")
+        grip.pack(fill="x", padx=8)
+        tk.Frame(grip, bg=th.LINE, height=2, width=th.px(46)).place(relx=0.5, rely=0.5, anchor="center")
+        th.tooltip(grip, "Arraste para cima/baixo para aumentar ou diminuir a linha do tempo")
         self.timeline = timeline.Timeline(box, on_seek=self._tl_seek, on_pick=self._tl_pick,
                                           on_move=self._tl_move, on_menu=self._tl_menu)
         self.timeline.pack(fill="x", padx=8, pady=(0, 4))
+        if MoveTester._tl_h:
+            self.timeline.set_height(MoveTester._tl_h)
+
+        def g_press(e):
+            grip._y0, grip._h0 = e.y_root, self.timeline.winfo_height()
+
+        def g_drag(e):
+            self.timeline.set_height(grip._h0 - (e.y_root - grip._y0))
+            MoveTester._tl_h = self.timeline.fixed_h
+        grip.bind("<ButtonPress-1>", g_press)
+        grip.bind("<B1-Motion>", g_drag)
         foot = tk.Frame(box, bg=th.PANEL)
         foot.pack(fill="x", padx=12, pady=(0, 8))
         self.dirty_lbl = _lbl(foot, "", "warn", th.UI_XS, bg=th.PANEL)
@@ -3487,6 +3582,7 @@ class MoveTester:
         if step is not None:
             m.add_command(label=f"Novo evento em {t:.2f}s ({step.name})...", command=lambda: self._ev_new(step, t))
             m.add_command(label=f"Trocar animação de '{step.name}'...", command=lambda: self._swap_anim(step))
+            m.add_command(label=f"Editar código de '{step.name}'...", command=lambda: self._code_edit(step, t))
         m.add_command(label="Desfazer", command=self.undo, state="normal" if self._undo else "disabled")
         m.add_command(label="Salvar powerstyle", command=self.save_ps, state="normal" if self.dirty else "disabled")
         try:
@@ -3520,6 +3616,70 @@ class MoveTester:
                 mv.set("playspeed", sp)
             return True
         self._edit(f, f"{step.name}: animação {self.lib.enums.get(en, en)}")
+
+    def _row_edit(self, row):
+        """Duplo clique no cartão: evento abre o editor do evento; golpe abre o código do golpe."""
+        if row["ev"] is not None:
+            self._ev_edit(row["ev"])
+        elif row.get("stepobj") is not None:
+            self._code_edit(row["stepobj"], row["t"])
+        return "break"
+
+    def _row_menu(self, row, e):
+        if self.scene is None:
+            return
+        self._jump(row)
+        ev, step, t = row["ev"], row.get("stepobj"), row["t"]
+        m = tk.Menu(self.win, tearoff=0)
+        if ev is not None:
+            nm = ev.node.get("name") or ev.kind
+            m.add_command(label=f"Editar evento '{nm}'...", command=lambda: self._ev_edit(ev))
+            m.add_command(label="Duplicar evento", command=lambda: self._ev_dup(ev, ev.step, t))
+            m.add_command(label="Apagar evento", command=lambda: self._ev_del(ev))
+            m.add_separator()
+        if step is not None:
+            m.add_command(label=f"Novo evento aqui ({t:.2f}s)...", command=lambda: self._ev_new(step, t))
+            m.add_command(label=f"Editar código de '{step.name}'...", command=lambda: self._code_edit(step, t))
+            m.add_command(label=f"Trocar animação de '{step.name}'...", command=lambda: self._swap_anim(step))
+        try:
+            m.tk_popup(e.x_root, e.y_root)
+        finally:
+            m.grab_release()
+        return "break"
+
+    def _ev_new_here(self):
+        step = self._step_at(self.view.t)
+        if step is None:
+            return th.toast(self.win, "Execute um golpe primeiro.", kind="warn", ms=2500)
+        self._ev_new(step, self.view.t)
+
+    def _code_edit(self, step=None, t=None):
+        """O bloco do golpe (FightMove) como texto: muda campos, triggers e chains; desfazível."""
+        if self.lib is None:
+            return
+        step = step or self._step_at(self.view.t)
+        if step is None:
+            return th.toast(self.win, "Execute um golpe primeiro.", kind="warn", ms=2500)
+        self.view.stop()
+        f = event_edit.frac_of(step, self.view.t if t is None else t)
+        d = event_edit.CodeDialog(self.win, self.lib, step.move, f"Código do golpe '{step.name}'",
+                                  insert_at=min(max(f, 0.0), 1.0))
+        new = d.result
+        if new is None:
+            return
+        mv = step.move
+        old_name = mv.get("name")
+
+        def fn():
+            if new.same_as(mv):
+                return False
+            mv.attrs[:] = new.attrs
+            mv.children[:] = new.children
+            nn = mv.get("name")
+            if old_name and nn and nn != old_name and getattr(self, "last_move", None) == old_name:
+                self.last_move = nn   # renomeou o golpe que está sendo executado
+            return True
+        self._edit(fn, f"Código de '{step.name}' alterado")
 
     def _ev_new(self, step, t):
         self.view.stop()
@@ -3698,6 +3858,7 @@ class RosterWindow:
         lay_row.pack(fill="x", padx=10, pady=(10, 0))
         _lbl(lay_row, "Disposição:", "dim", th.UI_S).pack(side="left")
         lay = ttk.Combobox(lay_row, state="readonly", width=16, textvariable=self.layout_var, values=("Como no menu", "Grade"))
+        self.layout_var.set(self.layout_var.get())  # mostra a tradução (o valor lido continua em português)
         lay.pack(side="left", padx=6)
         lay.bind("<<ComboboxSelected>>", lambda e: (self.photos.clear(), self.draw()))
         _lbl(side, "LUGAR SELECIONADO", "accent", th.UI_SB).pack(fill="x", padx=10, pady=(10, 4))

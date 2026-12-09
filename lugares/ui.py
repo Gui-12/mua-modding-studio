@@ -67,7 +67,11 @@ class PlacesWindow(tk.Toplevel):
         self.lt.pack(fill="both", expand=True)
         th.tree_tooltips(self.lt)
         self.lt.bind("<<TreeviewSelect>>", lambda e: self._picked())
-        _lbl(left, "Verde = tem ponto de extração · azul = base (towncenter)", "dim", th.UI_XS).pack(fill="x", padx=8, pady=(0, 8))
+        leg = tk.Frame(left, bg=th.PANEL)
+        leg.pack(fill="x", padx=8, pady=(0, 8))
+        _lbl(leg, "Legenda:", "dim", th.UI_XS).pack(side="left", padx=(0, 6))
+        th.chip(leg, "✦ ponto de extração", "ok", font=th.UI_XS).pack(side="left", padx=(0, 6))
+        th.chip(leg, "✦ base", "info", font=th.UI_XS).pack(side="left")
 
     def fill_list(self, select=None):
         q = self.q.get().strip().lower()

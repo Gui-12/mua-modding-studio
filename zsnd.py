@@ -249,6 +249,27 @@ class Bank:
         struct.pack_into("<H", srec, 0, len(self.samples) - 1)
         self.sounds.append([new_hash, srec])
 
+    def replace_pcm(self, sound_index: int, samples: list[int], rate: int, filename: str | None = None):
+        """Troca o áudio de um som (PCM 16 bits mono -> ADPCM). Mantém o registro do som e as marcas do sample
+        (loop...). Se o sample ou o arquivo forem usados por outros sons, este som ganha cópias próprias."""
+        smp = self.sample_of(sound_index)
+        if sum(1 for k in range(len(self.sounds)) if self.sample_of(k) == smp) > 1:
+            self.samples.append([self._free(self.samples[smp][0], self.samples), bytearray(self.samples[smp][1])])
+            smp = len(self.samples) - 1
+            if smp > 0xFFFF:
+                raise ZsndError("banco cheio (mais de 65535 samples)")
+            struct.pack_into("<H", self.sounds[sound_index][1], 0, smp)
+        fil = struct.unpack_from("<H", self.samples[smp][1], 0)[0]
+        data = adpcm_encode(samples)
+        name = self.files[fil][2] if filename is None else os.path.basename(filename).encode("latin-1", "replace")[:63]
+        if sum(1 for _, r in self.samples if struct.unpack_from("<H", r, 0)[0] == fil) > 1:
+            self.files.append([self._free(self.files[fil][0], self.files), FMT_ADPCM, name, data, b""])
+            fil = len(self.files) - 1
+            struct.pack_into("<H", self.samples[smp][1], 0, fil)
+        else:
+            self.files[fil][1], self.files[fil][2], self.files[fil][3] = FMT_ADPCM, name, data
+        struct.pack_into("<I", self.samples[smp][1], 4, int(rate))
+
     def rebuilt(self, keep: list[int]) -> "Bank":
         """Banco novo só com os sons em 'keep' (na ordem dada); samples e áudio sem uso saem junto."""
         b = Bank.empty(self.path)

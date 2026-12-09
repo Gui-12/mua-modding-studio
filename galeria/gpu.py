@@ -33,6 +33,7 @@ GL_DEPTH_TEST, GL_BLEND, GL_CULL_FACE, GL_STENCIL_TEST, GL_LINE_SMOOTH = 0x0B71,
 GL_POLYGON_OFFSET_LINE = 0x2A02
 GL_LEQUAL, GL_ALWAYS, GL_EQUAL, GL_KEEP, GL_INCR = 0x0203, 0x0207, 0x0202, 0x1E00, 0x1E02
 GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ZERO = 0x0302, 0x0303, 1, 0
+GL_ONE_MINUS_SRC_COLOR = 0x0301
 GL_PROJECTION, GL_MODELVIEW = 0x1701, 0x1700
 GL_FRONT_AND_BACK, GL_LINE, GL_FILL = 0x0408, 0x1B01, 0x1B02
 GL_PACK_ALIGNMENT, GL_UNPACK_ALIGNMENT = 0x0D05, 0x0CF5
@@ -611,7 +612,7 @@ def draw(prep, w, h, yaw=0.0, pitch=0.0, zoom=1.0, bg=(22, 27, 32), floor_z=None
         batches: dict = {}
         for i in order.tolist():
             p = parts[i]
-            if p.a <= 0.003:
+            if p.a <= 0.003 and p.blend != "additive":  # no aditivo do jogo o alfa não entra
                 continue
             k = (id(p.tex), p.blend, p.quad is not None)
             b = batches.get(k)
@@ -635,15 +636,19 @@ def draw(prep, w, h, yaw=0.0, pitch=0.0, zoom=1.0, bg=(22, 27, 32), floor_z=None
                 cx = corners[None, :, 0] * cs - corners[None, :, 1] * sn
                 cy = corners[None, :, 0] * sn + corners[None, :, 1] * cs
                 vv = cen[:, None, :] + (cx[:, :, None] * right[None, None, :] + cy[:, :, None] * up[None, None, :]) * half[:, None, None]
-            col = np.concatenate([np.clip(rgb, 0, 4), np.clip(al, 0, 1)[:, None]], 1)
+            col = np.concatenate([np.clip(rgb, 0, 1), np.clip(al, 0, 1)[:, None]], 1)
             col = np.repeat(col[:, None, :], 4, 1)
-            sub = blend == "subtractive"
-            if blend in ("additive", "alphaadditive", "subtractive"):
+            sub = False  # fatores do jogo (0x654bf0)
+            if blend == "additive":
+                g.glBlendFunc(GL_ONE, GL_ONE)
+            elif blend == "alphaadditive":
                 g.glBlendFunc(GL_SRC_ALPHA, GL_ONE)
+            elif blend == "subtractive":
+                g.glBlendFunc(GL_ZERO, GL_ONE_MINUS_SRC_COLOR)
+            elif blend == "source":
+                g.glBlendFunc(GL_ONE, GL_ZERO)
             else:
                 g.glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
-            if sub:
-                g.glBlendEquation(GL_FUNC_REVERSE_SUBTRACT)
             if is_quad:
                 g.glBindTexture(GL_TEXTURE_2D, g.texture(tex, repeat=True))
                 uvs = np.ascontiguousarray(uvq)

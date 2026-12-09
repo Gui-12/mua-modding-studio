@@ -248,8 +248,12 @@ class AudioEditor(tk.Toplevel):
         bar.pack(fill="x", pady=(6, 0))
         bar.primary("Tocar", lambda k=key: self.play(k), tip="Toca o som marcado (ou duplo clique / Espaço)")
         bar.secondary("Renomear...", lambda k=key: self.rename(k))
-        bar.secondary("Importar .wav...", lambda k=key: self.import_wav(k), needs_selection=False)
-        bar.more([("Exportar .wav...", lambda k=key: self.export_wav(k)),
+        bar.secondary("Ajustar...", lambda k=key: self.adjust(k),
+                      tip="Cortar, volume, fades e taxa do som marcado (prévia como no jogo, SoundCraft)")
+        bar.secondary("Importar áudio...", lambda k=key: self.import_wav(k), needs_selection=False,
+                      tip="WAV, MP3, OGG, FLAC... Abre o ajuste e converte para o formato do jogo (mono, 22050 Hz, ADPCM)")
+        bar.more([("Importar sem ajustar...", lambda k=key: self.import_wav(k, adjust=False)),
+                  ("Exportar .wav...", lambda k=key: self.export_wav(k)),
                   ("Copiar referência", lambda k=key: self.copy_ref(k)),
                   ("Corrigir nomes", lambda k=key: self.fix_foreign(k)), None,
                   ("Marcar todos", lambda k=key: self.select_all(k, True)),
@@ -822,33 +826,75 @@ class AudioEditor(tk.Toplevel):
         side.bank.path = side.path
         self.changed(key)
 
-    def import_wav(self, key):
+    def import_wav(self, key, adjust: bool = True):
+        """Importa qualquer áudio: abre 'Ajustar som' (cortar/volume/fades/taxa) e grava em ADPCM mono, como o jogo.
+        adjust=False converte direto (mono, 22050 Hz) sem abrir a janela."""
+        import som_ajuste as sa
+        import som_ajuste_ui as sau
         side = self.s[key]
         if side.bank is None:
             return self.msg.configure(text="Escolha um banco primeiro.")
-        files = filedialog.askopenfilenames(parent=self, filetypes=[("Áudio WAV", "*.wav")])
-        added, notes = [], []
+        files = filedialog.askopenfilenames(parent=self, filetypes=sau.AUDIO_TYPES)
+        added = []
         for p in files:
-            stem = re.sub(r"[ ()]", "_", os.path.splitext(os.path.basename(p))[0].lower()).strip("_")
-            name = self.ask_name(side, f"Nome para {os.path.basename(p)}", stem)
-            if not name:
-                continue
+            base = os.path.basename(p)
+            stem = re.sub(r"[^a-z0-9_+-]+", "_", os.path.splitext(base)[0].lower()).strip("_") or "som"
             try:
-                samples, rate, note = zsnd.read_wav(p)
+                x, rate = sa.load_file(p)
             except Exception as e:
-                messagebox.showerror("Importar", f"{os.path.basename(p)}: {e}", parent=self)
+                messagebox.showerror("Importar", f"{base}: {e}", parent=self)
+                continue
+            if adjust:
+                r = sau.ajustar(self, f"Importar {base}", x, rate, f"{side.bank_name}_{stem}", ok_text="Importar",
+                                note=f"Arquivo: {p}")
+                if r is None:
+                    continue
+                pcm, out_rate = r
+            else:
+                out_rate = sa.DEFAULT_RATE
+                pcm = sa.Ajuste(rate=out_rate).render(x, rate)
+            name = self.ask_name(side, f"Nome para {base}", stem)
+            if not name:
                 continue
             code = zsnd.pjw_hash(name)
             if not self._make_room(side, {code}, "Importar"):
                 continue
-            side.bank.add_pcm(code, samples, rate, os.path.basename(p))
+            side.bank.add_pcm(code, pcm.tolist(), out_rate, stem + ".wav")
             side.names[code] = name
             added.append(len(side.bank.sounds) - 1)
-            if note:
-                notes.append(f"{os.path.basename(p)}: {note}")
         if added:
             self.changed(key, added)
-            self.msg.configure(text=f"{len(added)} som(ns) importados (convertidos para o ADPCM do jogo)" + ("; " + "; ".join(notes) if notes else ""))
+            self.msg.configure(text=f"{len(added)} som(ns) importados (mono, convertidos para o ADPCM do jogo). "
+                                    "Falta 'Salvar banco'.")
+
+    def adjust(self, key):
+        """Ajusta o som marcado (cortar, volume, fades, velocidade, taxa) e troca o áudio no banco."""
+        import som_ajuste as sa
+        import som_ajuste_ui as sau
+        side, sel = self.s[key], self.picked(key)
+        if not sel or side.bank is None:
+            return self.msg.configure(text="Marque um som para ajustar.")
+        i = sel[0]
+        lab = self.label(side, side.bank.sounds[i][0])
+        try:
+            x, rate = sa.from_bank(side.bank, i)
+        except Exception as e:
+            return messagebox.showinfo("Ajustar", str(e), parent=self)
+        others = sum(1 for k in range(len(side.bank.sounds)) if side.bank.sample_of(k) == side.bank.sample_of(i)) - 1
+        note = f"Som do banco: {lab}   ({side.bank.file_name(i)})"
+        if sa.flags(side.bank, i) & sa.FLAG_LOOP:
+            note += "   ·   som em loop (a marca de loop é mantida)"
+        if others:
+            note += f"   ·   o áudio é dividido com {others} outro(s) som(ns): só este muda"
+        stem = re.sub(r"[^a-z0-9_+-]+", "_", lab.split("/")[-1].lower()).strip("_") if not lab.startswith("#") else             os.path.splitext(side.bank.file_name(i))[0]
+        r = sau.ajustar(self, f"Ajustar {lab}", x, rate, f"{side.bank_name}_{stem}", ok_text="Aplicar no banco",
+                        game_rate=rate, note=note)
+        if r is None:
+            return
+        pcm, out_rate = r
+        side.bank.replace_pcm(i, pcm.tolist(), out_rate)
+        self.changed(key, [i])
+        self.msg.configure(text=f"{lab} ajustado ({len(pcm) / out_rate:.2f} s, {out_rate} Hz). Falta 'Salvar banco'.")
 
     def export_wav(self, key):
         side, sel = self.s[key], self.picked(key)

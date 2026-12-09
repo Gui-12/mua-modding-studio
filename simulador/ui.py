@@ -87,7 +87,7 @@ class SimWindow(tk.Toplevel):
         self.host, self.proj = host, host.proj
         self.title("Simulations (missões do simulador)")
         self.configure(bg=th.PANEL)
-        extras.fit(self, 1380, 880, key="simulador", esc=False)
+        extras.fit(self, 1380, 880, key="simulador")
         th.dialog_header(self, "Simulations  ·  missões do simulador", "bolt", th.AMBER)
         self.root_node = core.load_sim(self.proj)
         self.cur = None          # COURSE em edição (cópia)
@@ -197,7 +197,10 @@ class SimWindow(tk.Toplevel):
         fl = th.Flow(left)
         fl.pack(fill="x", padx=8, pady=8)
         fl.add(th.Button(fl, text="Nova simulation...", style="Accent.TButton", command=self.new_sim))
-        _lbl(left, "Amarelo = herói ou chefe que não existe no mod.", "dim", th.UI_XS).pack(fill="x", padx=8, pady=(0, 8))
+        leg = tk.Frame(left, bg=th.PANEL)
+        leg.pack(fill="x", padx=8, pady=(0, 8))
+        _lbl(leg, "Legenda:", "dim", th.UI_XS).pack(side="left", padx=(0, 6))
+        th.chip(leg, "amarelo = herói ou chefe que não existe no mod", "warn", font=th.UI_XS).pack(side="left")
 
     def toggle_list(self):
         """Esconde/mostra a lista de missões (mais espaço para o mapa)."""

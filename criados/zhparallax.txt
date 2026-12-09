@@ -1,4 +1,4 @@
-stats {
+   stats {
 ailevel = 1 ;
 autospend = support ;
 body = 6 ;
@@ -12,14 +12,14 @@ name = zhparallax ;
 playable = true ;
 powerstyle = ps_zhparallax ;
 scriptlevel = 3 ;
-skin = 25501 ;
+skin = 25522 ;
 skin_01_name = New 52 ;
-skin_02 = 02 ;
+skin_02 = 23 ;
 skin_02_name = 2011 Movie ;
-skin_03 = 03 ;
+skin_03 = 24 ;
 skin_03_name = DC Animated Universe ;
-skin_04 = 04 ;
-skin_04_name = Injustice ;
+skin_04 = 25 ;
+skin_04_name = Blackest Night ;
 skin_05 = 05 ;
 skin_05_name = New 52 ;
 skin_06 = 06 ;

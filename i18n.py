@@ -15,14 +15,39 @@ from tkinter import ttk
 HERE = os.path.dirname(os.path.abspath(__file__))
 SETTINGS = os.path.join(HERE, "settings.json")
 
-LANGS = [("pt-BR", "Português (Brasil)"), ("en", "English")]
+LANG_DIR = os.path.join(HERE, "lang")
 DEFAULT = "pt-BR"
+
+
+def _discover() -> list[tuple[str, str]]:
+    """pt-BR (o texto do código) + um idioma por arquivo lang/<código>.json (nome em _meta.name)."""
+    out = [(DEFAULT, "Português (Brasil)")]
+    try:
+        names = sorted(os.listdir(LANG_DIR))
+    except OSError:
+        names = []
+    for fn in names:
+        if not fn.lower().endswith(".json") or fn.startswith("_"):
+            continue
+        code = fn[:-5]
+        try:
+            with open(os.path.join(LANG_DIR, fn), encoding="utf-8") as f:
+                meta = json.load(f).get("_meta", {})
+        except (OSError, ValueError):
+            continue
+        if code != DEFAULT:
+            out.append((code, meta.get("name") or code))
+    return out
+
+
+LANGS = _discover()
 OPT_KEYS = ("text", "title", "label", "message", "detail")
 
 _lang = DEFAULT
 _exact: dict[str, str] = {}
 _templates: list[tuple[re.Pattern, str]] = []
 _fragments: list[tuple[str, str]] = []
+_tfrags: list[tuple[re.Pattern, str]] = []  # modelos com {} que valem como pedaço de um texto maior
 _cache: dict[str, str] = {}
 _upper: dict[str, str] = {}
 _installed = False
@@ -56,17 +81,24 @@ def save(lang: str):
         pass
 
 
+def load_strings(lang: str) -> dict[str, str]:
+    """Tabela {texto em português: tradução} de lang/<idioma>.json (vazia se o arquivo não existir)."""
+    try:
+        with open(os.path.join(LANG_DIR, lang + ".json"), encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    table = data.get("strings", data)
+    return {k: v for k, v in table.items() if isinstance(k, str) and isinstance(v, str) and v != "" and k != "_meta"}
+
+
 def _load_table(lang: str):
-    global _exact, _templates, _fragments
-    _exact, _templates, _fragments = {}, [], []
+    global _exact, _templates, _fragments, _tfrags
+    _exact, _templates, _fragments, _tfrags = {}, [], [], []
     _cache.clear()
     if lang == "pt-BR":
         return
-    mod = __import__("lang_" + lang.replace("-", "_").lower())
-    table = mod.EN if lang == "en" else getattr(mod, "TABLE")
-    if lang == "en":
-        import lang_en_modules  # módulos apartados e telas novas
-        table = {**lang_en_modules.EN, **table}
+    table = load_strings(lang)
     # chaves com espaços nas pontas também valem sem eles (pedaços de textos compostos)
     for pt, en in list(table.items()):
         if pt != pt.strip():
@@ -76,6 +108,12 @@ def _load_table(lang: str):
             pat = "".join("(.*?)" if p == "{}" else re.escape(p) for p in re.split(r"(\{\})", pt))
             short = len(re.findall(r"[A-Za-zÀ-ÿ]", pt.replace("{}", ""))) < 5
             _templates.append((re.compile(pat + r"\Z", re.S), tr, short))
+            letters = len(re.findall(r"[A-Za-zÀ-ÿ]", pt.replace("{}", "")))
+            if letters >= 8 and (pt != pt.strip() or not pt[0].isalnum() or pt.endswith("{}") or pt.startswith("{}")):
+                parts = re.split(r"(\{\})", pt)
+                fp = "".join(("([^\n]*)" if i == len(parts) - 1 else "([^\n]*?)") if q == "{}" else re.escape(q)
+                             for i, q in enumerate(parts))
+                _tfrags.append((re.compile(fp), tr))
         else:
             _exact[pt] = tr
             if len(pt.strip()) >= 10:
@@ -86,7 +124,19 @@ def _load_table(lang: str):
     _upper.clear()
     _upper.update({k.upper(): v.upper() for k, v in _exact.items()})
     _templates.sort(key=lambda t: -len(t[0].pattern))
+    _tfrags.sort(key=lambda t: -len(t[0].pattern))
     _fragments.sort(key=lambda t: -len(t[0]))
+
+
+def _fill(text: str, values: list) -> str:
+    """Troca cada '{}' da tradução pelos valores, em ordem (sem str.format: o texto pode ter chaves { })."""
+    parts = text.split("{}")
+    if len(parts) - 1 != len(values):
+        raise ValueError("número de {} diferente")
+    out = [parts[0]]
+    for v, rest in zip(values, parts[1:]):
+        out += [str(v), rest]
+    return "".join(out)
 
 
 def _one(s: str) -> str | None:
@@ -102,7 +152,7 @@ def _one(s: str) -> str | None:
             continue
         if not any(_SENTENCE.search(g) for g in m.groups()):  # senão é texto composto: traduz por pedaços
             try:
-                return tr.format(*(_exact.get(g, g) for g in m.groups()))
+                return _fill(tr, [_exact.get(g, g) for g in m.groups()])
             except (IndexError, KeyError, ValueError):
                 return None
     return None
@@ -150,6 +200,16 @@ def tr(s, fragments: bool = True):
         for pt, rx, en in _fragments:
             if pt in cur:
                 cur = rx.sub(lambda _m, en=en: en, cur)
+        if cur != s:
+            out = cur
+    if out is None and _tfrags:  # modelos com {} aplicados a pedaços do texto
+        cur = s
+        for rx, en in _tfrags:
+            if rx.search(cur):
+                try:
+                    cur = rx.sub(lambda m, en=en: _fill(en, [_exact.get(g, g) for g in m.groups()]), cur)
+                except (IndexError, KeyError, ValueError):
+                    pass
         if cur != s:
             out = cur
     if out is None:
@@ -292,6 +352,13 @@ def install(lang: str | None = None):
     def titem(self, item, option=None, **kw):
         return orig_titem(self, item, option, **cells(kw))
     ttk.Treeview.insert, ttk.Treeview.item = tinsert, titem
+
+    # listas simples (Listbox): só tradução exata/modelo
+    orig_linsert = tk.Listbox.insert
+
+    def linsert(self, index, *elements):
+        return orig_linsert(self, index, *(tr(e, fragments=False) if isinstance(e, str) else e for e in elements))
+    tk.Listbox.insert = linsert
 
     # caixas de mensagem
     from tkinter import messagebox

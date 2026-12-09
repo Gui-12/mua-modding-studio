@@ -7,6 +7,7 @@ Não importa app.py.
 from __future__ import annotations
 
 import os
+import re
 import threading
 import tkinter as tk
 from tkinter import ttk, messagebox, simpledialog
@@ -92,6 +93,8 @@ class SpawnerWindow(tk.Toplevel):
         self.title("Trocar NPC do mapa (montar lutas)")
         self.configure(bg=th.PANEL)
         extras.fit(self, 1320, 860, key="spawner", esc=False)
+        self.protocol("WM_DELETE_WINDOW", self.close)
+        self.bind("<Escape>", lambda e: (self.close(), "break")[1])
         th.dialog_header(self, "Trocar NPC do mapa  ·  montar lutas e cenários", "swap", th.ACCENT)
         self.ref: core.MapRef | None = None
         self.md: core.MapData | None = None
@@ -130,6 +133,12 @@ class SpawnerWindow(tk.Toplevel):
             out.append(f"{disp}   ({s.get('name')})   nv {s.get('level', '?')}")
             names.append(s.get("name"))
         return out, names
+
+    def close(self):
+        if (self.assign or self.counts) and self.ref and not messagebox.askyesno(
+                "Trocar NPC do mapa", f"As trocas não aplicadas em {self.ref.name} vão ser descartadas. Fechar mesmo assim?", parent=self):
+            return
+        self.destroy()
 
     def status(self, msg, kind="dim"):
         self.state_lbl.configure(text=msg, fg={"dim": th.DIM, "ok": th.OK, "warn": th.WARN_SOFT}[kind])
@@ -233,22 +242,40 @@ class SpawnerWindow(tk.Toplevel):
         labels, self.npc_names = self.npc_labels(not self.all_var.get())
         self.npc_cb.set_values(labels)
 
+    def _zone_names(self) -> dict[str, str]:
+        """Nome do lugar de cada mapa (savename do zoneinfo): 'act1/stark/stark1' -> 'Hall of Justice'."""
+        names = getattr(self, "_zn", None)
+        if names is None:
+            names = self._zn = {}
+            p = os.path.join(self.proj.root, "data", "zoneinfo.engb")
+            try:
+                for z in self.proj.load(p).children:
+                    if z.name == "zone" and z.get("name") and z.get("savename"):
+                        names[z.get("name").replace("\\", "/").lower()] = z.get("savename")
+            except Exception:  # noqa: BLE001  sem zoneinfo só aparecem os nomes técnicos
+                pass
+        return names
+
     def fill_maps(self, select: str | None = None):
         q = self.map_q.get().strip().lower()
         self.mt.delete(*self.mt.get_children())
         self.maps = {r.rel: r for r in core.list_maps(self.proj)}
+        zn = self._zone_names()
         nodes = {}
         for r in self.maps.values():
-            if q and q not in r.rel.lower() and not any(q in c.lower() for c in r.characters):
+            friendly = zn.get(r.rel.lower(), "")
+            if q and q not in r.rel.lower() and q not in friendly.lower() and not any(q in c.lower() for c in r.characters):
                 continue
             parts = r.rel.split("/")
             parent = ""
             for i, p in enumerate(parts[:-1]):
                 key = "/".join(parts[:i + 1])
                 if key not in nodes:
-                    nodes[key] = self.mt.insert(parent, "end", iid="d:" + key, text=p, open=bool(q) or i == 0)
+                    label = ("Ato " + p[3:]) if i == 0 and re.fullmatch(r"act\d+", p) else p
+                    nodes[key] = self.mt.insert(parent, "end", iid="d:" + key, text=label, open=True)
                 parent = nodes[key]
-            self.mt.insert(parent, "end", iid="m:" + r.rel, text=parts[-1], values=(r.spawners,))
+            self.mt.insert(parent, "end", iid="m:" + r.rel, text=f"{friendly}  ({parts[-1]})" if friendly else parts[-1],
+                           values=(r.spawners,))
         if not self.maps:
             self.mt.insert("", "end", text="(nenhum mapa com spawners em maps/)")
         sel = select or (self.ref.rel if self.ref else None)

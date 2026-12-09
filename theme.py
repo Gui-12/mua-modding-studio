@@ -404,6 +404,16 @@ def setup(root: tk.Tk):
     except Exception:
         SCALE = max(1.0, root.winfo_fpixels("1i") / 96)
     root.tk.call("tk", "scaling", SCALE * 96 / 72)
+    # cabeçalhos de coluna alinhados à esquerda, como o conteúdo das células (o padrão do Tk é centralizar)
+    if not getattr(ttk.Treeview, "_th_heading", False):
+        _orig_heading = ttk.Treeview.heading
+
+        def _heading(self, column, option=None, **kw):
+            if option is None and "text" in kw and "anchor" not in kw:
+                kw["anchor"] = "w"
+            return _orig_heading(self, column, option, **kw)
+        ttk.Treeview.heading = _heading
+        ttk.Treeview._th_heading = True
     fams = set(tkfont.families(root))
 
     def pick(*cands):
@@ -452,7 +462,7 @@ def _style(root):
 
     # árvores e listas
     st.configure("Treeview", background=PANEL, fieldbackground=PANEL, foreground=FG, borderwidth=0,
-                 rowheight=px(28), font=UI, bordercolor=PANEL, lightcolor=PANEL, darkcolor=PANEL, indent=px(16))
+                 rowheight=px(25), font=UI, bordercolor=PANEL, lightcolor=PANEL, darkcolor=PANEL, indent=px(16))
     st.map("Treeview", background=[("selected", SEL)], foreground=[("selected", SEL_FG)])
     st.configure("Treeview.Heading", background=PANEL, foreground=DIM, relief="flat", font=UI_S,
                  bordercolor=LINE, lightcolor=PANEL, darkcolor=PANEL, padding=(6, 3))
@@ -2030,7 +2040,8 @@ class ActionBar(tk.Frame):
         """Menu 'Mais'. items: (texto, comando) | (texto, comando, perigosa) | (texto, [subitens]) para submenu |
         None para separador. As perigosas vão para o fim, em vermelho."""
         self._menu_items = list(items)
-        b = self._more_btn = Button(self._flow, text=text + "  " + glyph("down"), command=self._open_more)
+        import i18n
+        b = self._more_btn = Button(self._flow, text=i18n.tr(text) + "  " + glyph("down"), command=self._open_more)
         self._flow.add(b)
         return b
 

@@ -50,7 +50,7 @@ class LoadscreenWindow(tk.Toplevel):
 
     # ================================================================== esquerda: seções
     def _build_left(self, pw):
-        left = tk.Frame(pw, bg=th.PANEL, width=th.px(250))
+        left = tk.Frame(pw, bg=th.PANEL, width=th.px(320))
         left.pack_propagate(False)
         pw.add(left, weight=0)
         self.q = tk.StringVar()
@@ -64,8 +64,8 @@ class LoadscreenWindow(tk.Toplevel):
         self.sec = ttk.Treeview(f, columns=("n",), show="tree headings", selectmode="browse")
         self.sec.heading("#0", text="Seção")
         self.sec.heading("n", text="Telas")
-        self.sec.column("#0", width=th.px(160))
-        self.sec.column("n", width=th.px(50), anchor="e")
+        self.sec.column("#0", width=th.px(150), stretch=True)
+        self.sec.column("n", width=th.px(135), minwidth=th.px(135), stretch=False, anchor="e")
         self.sec.pack(fill="both", expand=True)
         self.sec.bind("<<TreeviewSelect>>", lambda e: self.fill_grid())
         _lbl(left, "Ato = telas de zona/chefe (data/zoneinfo).\nPersonagens = número do traje (skin).\n"

@@ -1062,9 +1062,9 @@ class App(th.ctk.CTk):
                 ("F1", "explicar o poder (ou botão direito num poder)"),
                 ("Ficha do personagem", "skins, talentos do herostat e a descrição de cada poder"),
                 ("Ctrl+W", "fechar a aba (botão direito na aba: fechar as outras / todas)"))):
-            r, c2 = i % 4, (i // 4) * 2
+            r, c2 = i, 0
             th.chip(sc, k, "kbd", bg=th.SURFACE, font=th.MONO_S, padx=7, pady=2).grid(row=r, column=c2, sticky="w", pady=3)
-            tk.Label(sc, text=text, font=th.UI_S, bg=BG, fg=FG, anchor="w", wraplength=th.px(300), justify="left").grid(
+            tk.Label(sc, text=text, font=th.UI_S, bg=BG, fg=FG, anchor="w", wraplength=th.px(620), justify="left").grid(
                 row=r, column=c2 + 1, sticky="w", padx=(10, 22))
 
     def _tree(self, parent, **kw) -> ttk.Treeview:
@@ -1981,7 +1981,7 @@ class App(th.ctk.CTk):
         o.delete(*o.get_children())
         tab = self.current()
         if not tab:
-            o.insert("", "end", text="Abra um arquivo (powerstyle, talentos, pacote...) para ver a estrutura.", tags=("other",))
+            o.insert("", "end", text="Nenhum arquivo aberto.", tags=("other",))
             return
         if tab.tree is None:
             o.insert("", "end", text="Sem blocos para listar (arquivo de texto ou com erro de sintaxe).", tags=("other",))
@@ -3531,6 +3531,9 @@ class CopyPowerDialog(tk.Toplevel):
         self.plan: transfer.Plan | None = None
         self.checked: dict[str, bool] = {}
         self.chars = app.all_characters()
+        for c in (src, dst):   # personagem de fora da lista (ex.: o jogo base do catálogo de poderes)
+            if c is not None and not isinstance(c, str) and extras.char_index(self.chars, c) < 0:
+                self.chars.append(c)
         self.names = [f"{c.display}   ({c.name})" + ("" if c.proj is app.proj else f"      [{c.proj.label}]") for c in self.chars]
 
         top = ttk.Frame(self, padding=12)

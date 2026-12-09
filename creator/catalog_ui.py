@@ -64,7 +64,8 @@ class CatalogTab(ttk.Frame):
 
         pw = ttk.Panedwindow(self, orient="vertical")
         pw.pack(fill="both", expand=True)
-        top = ttk.Frame(pw)
+        split = ttk.Panedwindow(pw, orient="horizontal")   # lista | prévia 3D do golpe
+        top = ttk.Frame(split)
         cols = ("char", "tier", "lvl", "short", "dmgtype", "dmg", "ep")
         self.tree = ttk.Treeview(top, columns=cols, show="tree headings", selectmode="extended")
         for c, t, w, a in (("#0", "Poder", 210, "w"), ("char", "Personagem", 150, "w"), ("tier", "Tier", 80, "center"),
@@ -79,9 +80,16 @@ class CatalogTab(ttk.Frame):
         th.tree_tooltips(self.tree)
         self.tree.bind("<<TreeviewSelect>>", lambda e: self.show())
         self.tree.bind("<Double-1>", lambda e: self.send("wizard"))
-        pw.add(top, weight=4)
+        split.add(top, weight=3)
+        self.prev_box = tk.Frame(split, bg=th.PANEL)
+        split.add(self.prev_box, weight=2)
+        self.preview = None
+        self._lbl_prev = _lbl(self.prev_box, "Clique num poder para ver o herói de origem executando o golpe.", "dim", th.UI_S,
+                              wraplength=th.px(360))
+        self._lbl_prev.pack(fill="x", padx=10, pady=10)
+        pw.add(split, weight=4)
         bottom = ttk.Frame(pw)
-        self.detail = extras._text(bottom, height=7)
+        self.detail = extras._text(bottom, height=4)
         self.detail.configure(font=th.UI_S)
         self.detail.pack(fill="both", expand=True)
         pw.add(bottom, weight=1)
@@ -188,6 +196,17 @@ class CatalogTab(ttk.Frame):
         if len(sel) > 1:
             L += ["", f"{len(sel)} poderes selecionados."]
         extras.show_plan(self.detail, "\n".join(L))
+        ch = cat.character(e.char)
+        move = next((m for t, _, m in ch.powers() if t == e.talent), "") if ch is not None else ""
+        if ch is not None and move:
+            if self.preview is None:
+                from .preview import PowerPreview
+                self._lbl_prev.destroy()
+                self.preview = PowerPreview(self.prev_box, self.win.host)
+                self.preview.pack(fill="both", expand=True)
+            self.preview.prefer = self.win.base   # corpo do personagem do Assistente, se houver e animar
+            body = self.win.current_body() if hasattr(self.win, "current_body") else None
+            self.preview.show(ch, move, f"{e.name}  ·  {e.display}", body=body)
 
     # ---------------------------------------------------------------- mandar para as listas
     def selected(self):
@@ -216,6 +235,8 @@ class CatalogTab(ttk.Frame):
             pp.add_chars([ch])
             pp.refresh_list()
             return self._msg(f"Poder {pp.slots.index(pp.cur) + 1} do Assistente agora é {e.name} ({e.display}).", "ok")
+        if where == "edit":
+            w._ensure_tab("edit")   # a aba Editar poderes é montada na primeira vez que é usada
         pp = w.pp if where == "wizard" else w.ed_pp
         if where == "wizard" and w.base is None:
             return self._msg("Escolha primeiro o personagem-base no Assistente (etapa 1).", "warn")

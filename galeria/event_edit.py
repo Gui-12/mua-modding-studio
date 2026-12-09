@@ -286,3 +286,129 @@ class AnimDialog:
             sp = 1.0
         self.result = (en, fmt_time(max(sp, 0.05)) if abs(sp - 1.0) > 1e-6 else None)
         self.win.destroy()
+
+
+def node_code(node: Node) -> str:
+    """Texto do bloco (mesmo formato dos arquivos .xmlb em texto), sem o 'XMLB ' da raiz."""
+    from xmlb import format_text
+    txt = format_text(node)
+    return txt[5:] if txt.startswith("XMLB ") else txt
+
+
+def parse_code(text: str):
+    """Texto -> (Node, erros). Aceita com ou sem o 'XMLB ' na primeira linha."""
+    from xmlb import parse_text
+    body = text.strip()
+    if body and not body.startswith("XMLB "):
+        body = "XMLB " + body
+    root, errs = parse_text(body + "\n")
+    return root, errs
+
+
+class CodeDialog:
+    """Editar o código de um bloco (o FightMove inteiro, com os triggers e chains dentro) como texto.
+    Valida antes de aceitar; result = Node novo ou None."""
+
+    def __init__(self, parent, lib: moves.MoveLib, node: Node, title: str, insert_at: float | None = None):
+        self.lib, self.node = lib, node
+        self.result = None
+        self.insert_at = insert_at
+        self.win = w = tk.Toplevel(parent)
+        w.title(title)
+        w.configure(bg=th.PANEL)
+        extras.fit(w, 760, 720, key="galeria:codigo")
+        w.transient(parent)
+        try:
+            th.dark_titlebar(w)
+        except Exception:  # noqa: BLE001
+            pass
+        pad = dict(padx=12)
+        tk.Label(w, text=title, bg=th.PANEL, fg=th.STRONG, font=th.UI_SB, anchor="w").pack(fill="x", pady=(10, 2), **pad)
+        tk.Label(w, text="Edite à vontade: campos (chave = valor ;) e blocos (nome { ... }). Para um evento novo, "
+                 "escolha o modelo em 'Inserir trigger' (entra onde está o cursor). Nada vai para o arquivo até "
+                 "'Salvar powerstyle'; Desfazer volta.", bg=th.PANEL, fg=th.DIM, font=th.UI_XS, anchor="w",
+                 justify="left", wraplength=th.px(720)).pack(fill="x", **pad)
+        row = tk.Frame(w, bg=th.PANEL)
+        row.pack(fill="x", pady=(8, 2), **pad)
+        tk.Label(row, text="Inserir trigger:", bg=th.PANEL, fg=th.FG, font=th.UI_S).pack(side="left")
+        self.tpl = ttk.Combobox(row, values=["(em branco)"] + lib.template_names(), width=34)
+        self.tpl.pack(side="left", padx=8)
+        self.tpl.bind("<<ComboboxSelected>>", lambda e: self._insert_trigger())
+        tk.Label(row, text="time:", bg=th.PANEL, fg=th.FG, font=th.UI_S).pack(side="left", padx=(10, 0))
+        self.time = tk.StringVar(value=fmt_time(insert_at if insert_at is not None else 0.5))
+        ttk.Spinbox(row, from_=0, to=1, increment=0.05, textvariable=self.time, width=6).pack(side="left", padx=6)
+        box = tk.Frame(w, bg=th.PANEL)
+        box.pack(fill="both", expand=True, pady=4, **pad)
+        self.txt = tk.Text(box, bg=th.BG, fg=th.FG, insertbackground=th.FG, font=th.MONO_S, borderwidth=0,
+                           highlightthickness=1, highlightbackground=th.LINE, wrap="none", undo=True)
+        sb = ttk.Scrollbar(box, orient="vertical", command=self.txt.yview)
+        self.txt.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        self.txt.pack(side="left", fill="both", expand=True)
+        self.txt.tag_configure("err", background=th.mix(th.BG, th.WARN_SOFT, .35))
+        self.txt.insert("1.0", node_code(node))
+        self.msg = tk.Label(w, text="", bg=th.PANEL, fg=th.WARN_SOFT, font=th.UI_XS, anchor="w", justify="left",
+                            wraplength=th.px(720))
+        self.msg.pack(fill="x", **pad)
+        bar = tk.Frame(w, bg=th.PANEL)
+        bar.pack(fill="x", pady=(4, 12), **pad)
+        th.Button(bar, text="Cancelar", command=w.destroy).pack(side="right")
+        th.Button(bar, text="Aplicar", style="Accent.TButton", command=self._ok).pack(side="right", padx=8)
+        th.Button(bar, text="Conferir", command=self._check).pack(side="left")
+        w.bind("<Escape>", lambda e: w.destroy())
+        w.bind("<Control-Return>", lambda e: self._ok())
+        self.txt.focus_set()
+        w.grab_set()
+        parent.wait_window(w)
+
+    def _insert_trigger(self):
+        nm = self.tpl.get().strip()
+        self.tpl.set("")
+        try:
+            f = min(max(float(self.time.get().replace(",", ".")), 0.0), 1.0)
+        except ValueError:
+            f = 0.5
+        lines = ["trigger {"]
+        if nm and nm != "(em branco)":
+            lines.append(f"name = {nm} ;")
+        lines.append(f"time = {fmt_time(f)} ;")
+        if not nm or nm == "(em branco)":
+            lines.append("effect =  ;")
+        lines.append("}")
+        # recuo da linha onde está o cursor
+        cur = self.txt.get("insert linestart", "insert lineend")
+        ind = cur[:len(cur) - len(cur.lstrip())] or "   "
+        block = "\n".join(ind + x for x in lines) + "\n"
+        self.txt.mark_set("insert", "insert linestart")
+        self.txt.insert("insert", block)
+        self.txt.see("insert")
+        self.txt.focus_set()
+
+    def _check(self) -> Node | None:
+        self.txt.tag_remove("err", "1.0", "end")
+        root, errs = parse_code(self.txt.get("1.0", "end"))
+        if errs:
+            for e in errs[:20]:
+                ln = getattr(e, "line", None)
+                if ln:
+                    self.txt.tag_add("err", f"{ln}.0", f"{ln}.end")
+            first = errs[0]
+            if getattr(first, "line", None):
+                self.txt.see(f"{first.line}.0")
+            self.msg.configure(text="Não dá para aplicar:\n" + "\n".join(str(e) for e in errs[:6]), fg=th.WARN_SOFT)
+            return None
+        if root.name != self.node.name:
+            self.msg.configure(text=f"O bloco tem que continuar sendo '{self.node.name} {{ ... }}' (está '{root.name}').",
+                               fg=th.WARN_SOFT)
+            return None
+        n_tr = sum(1 for c in root.children if c.name == "trigger")
+        self.msg.configure(text=f"Código OK · {len(root.attrs)} campo(s), {n_tr} trigger(s), "
+                                f"{len(root.children) - n_tr} outro(s) bloco(s).", fg=th.OK)
+        return root
+
+    def _ok(self):
+        root = self._check()
+        if root is None:
+            return
+        self.result = root
+        self.win.destroy()

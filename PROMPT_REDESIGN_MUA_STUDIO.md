@@ -22,9 +22,9 @@ Princípio do redesenho: **organizar pelo objeto em que o usuário está trabalh
 | Stack | Python 3, Tkinter + **CustomTkinter vendorizado** em `vendor/pylibs` (não instalar nada global). Windows. |
 | Entrada | `Run MUA Studio.bat` → `app.py` (`class App(th.ctk.CTk)`, ~2.950 linhas). |
 | Tema | `theme.py`: dicionários `_DARK` e `_LIGHT` (chaves `BG, PANEL, SURFACE, LINE, HOVER, FG, DIM, FAINT, STRONG, ACCENT…, SEL, ST_GAME, ST_OUT, ST_OTHER, ST_CREATED…`) aplicados via `globals().update(_P)`; troca ao vivo em `switch_mode()`. Fontes: `UI = ("Segoe UI", 10)`, `CODE/MONO = Consolas`. Componentes prontos: `ToolButton`, `Toolbar`, `CommandPalette`, `Header`, `StatusBar`, `SearchEntry`, `Banner`, `Button`, `chip`, `card`, `CardGrid`, `ScrollFrame`, `panel_header`, `dot()/square()` com `_PAINTERS`. |
-| Idioma | `i18n.py` traduz **na hora em que o texto chega ao widget**, usando como chave o **texto exato em português** do código. Tabela em `lang_en.py` (`EN = {"texto pt": "text en"}`; `{}` marca valores inseridos). **Todo texto novo em PT precisa de entrada em `lang_en.py`**, senão fica em português no modo inglês. |
+| Idioma | `i18n.py` traduz **na hora em que o texto chega ao widget**, usando como chave o **texto exato em português** do código. Tabela em `lang/en.json` (`{"strings": {"texto pt": "text en"}}`; `{}` marca valores inseridos). **Todo texto novo em PT precisa de entrada em `lang/en.json`**, senão fica em português no modo inglês. |
 | Lógica (NÃO MEXER) | `ops.py`, `transfer.py`, `project.py`, `xmlb.py`, `zsnd.py`, `anims.py`, `galeria/core.py`, `galeria/igb.py`, `galeria/anim.py`, `galeria/fx.py`, `spawner/core.py`, `creator/builder.py`, `creator/powers.py`, `creator/knowledge.py`. |
-| Telas (pode mexer) | `app.py`, `theme.py`, `extras.py` (diálogos), `audio_ui.py`, `galeria/ui.py`, `spawner/ui.py`, `creator/wizard.py`, `creator/powers_ui.py`, `lang_en.py`. |
+| Telas (pode mexer) | `app.py`, `theme.py`, `extras.py` (diálogos), `audio_ui.py`, `galeria/ui.py`, `spawner/ui.py`, `creator/wizard.py`, `creator/powers_ui.py`, `lang/en.json`. |
 | Módulos à parte | `galeria`, `spawner` e `creator` são **importados na hora** (`App.galeria(fn, *a)`, `App.npc_spawner`, `App.character_creator`). `spawner` e `creator` também rodam **sozinhos** (`python -m spawner`, `python -m creator`, `.bat` próprios): não podem passar a depender de `app.py`. |
 | Paleta de comandos | `App.palette_items()` (≈linha 1879) monta a lista a partir dos menus do cabeçalho + `stat_menu` + extras + fichas/powerstyles. |
 | Settings | `settings.json` (`lang`, `theme`, `other`, `loose`). Manter compatível; chaves novas são opcionais com padrão. |
@@ -46,7 +46,7 @@ Princípio do redesenho: **organizar pelo objeto em que o usuário está trabalh
 2. **Nenhuma função some.** Toda ação listada na seção 8 tem que continuar acessível (menu, botão, aba ou paleta). Ao final, entregue a tabela preenchida provando isso.
 3. **Atalhos atuais continuam valendo:** Ctrl+S, Ctrl+Shift+S, Ctrl+O, Ctrl+W, Ctrl+T, Ctrl+F, Ctrl+H, Ctrl+K, Ctrl+Shift+K, F1, F12/Ctrl+clique, Ctrl+Shift+P, Del, Ctrl+C.
 4. **Tema claro continua funcionando**, inclusive a troca ao vivo (`switch_mode`). Toda cor nova entra nos dois dicionários.
-5. **i18n**: todo texto novo em PT ganha a tradução em `lang_en.py`. Não traduza nomes internos (`absolsm_p3`, `power3`, nomes de arquivo).
+5. **i18n**: todo texto novo em PT ganha a tradução em `lang/en.json`. Não traduza nomes internos (`absolsm_p3`, `power3`, nomes de arquivo).
 6. **Galeria/Spawner/Creator** continuam carregados só quando usados e sem importar `app.py`. Se a pasta do módulo faltar, o resto do app abre normal (como hoje).
 7. **Performance**: nada de recriar a árvore inteira a cada clique; reaproveite `fill_characters()`/`fill_npcs()` e o `_cache` do projeto.
 8. **Um commit por fase**, app abrindo e funcionando ao fim de cada uma.
@@ -243,7 +243,7 @@ Excluir personagem criado…          (só criados; vermelho)
 | **3. Barra de atividades** | 5 áreas + Ajustes; painéis com cards | cada card abre a função certa; área ativa sinalizada; foco por teclado (Tab/Enter) |
 | **4. Ficha com abas + inspetor** | abas 5.5 (lançadores); lista de poderes + inspetor 5.6 com ↑/↓ e sliders reaproveitados | reordenar por teclado grava a mesma ordem que o fluxo atual; remover pede confirmação; Galeria/Mixer/Áudio abrem já no personagem |
 | **5. Guard + estados vazios** | diálogo "Alterações não salvas"; ● em aba suja; estados vazios; status bar com contagem | trocar de personagem/fechar/sair com aba suja sempre pergunta; nenhum painel vazio "mudo" |
-| **6. i18n + polimento** | entradas novas em `lang_en.py`; revisão de tamanhos (≥ 9 pt), foco visível | modo inglês sem texto PT novo sobrando; checklist da seção 9 ok |
+| **6. i18n + polimento** | entradas novas em `lang/en.json`; revisão de tamanhos (≥ 9 pt), foco visível | modo inglês sem texto PT novo sobrando; checklist da seção 9 ok |
 
 ---
 
@@ -312,7 +312,7 @@ Entregue, ao fim de cada fase, um roteiro curto de cliques para o dono validar, 
 1. Resumo do que mudou (3–5 linhas).
 2. Arquivos alterados e por quê.
 3. Trechos-chave do código (não o arquivo inteiro).
-4. Entradas adicionadas em `lang_en.py`.
+4. Entradas adicionadas em `lang/en.json`.
 5. Roteiro de teste (seção 10) da fase.
 6. Pendências/decisões que precisam do dono.
 
