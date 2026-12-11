@@ -625,3 +625,190 @@ def add_static_meshes(data: bytes, meshes: list[dict], skinned_in_bms: bool = Fa
         new_nodes.append(app.clone_obj_bytes(aset_t, _rename(app, aset_t, bytes(body), m.get("name") or "bolton")))
     app.grow_list(parent_kids, new_nodes, T["list_mem"])
     return app.build()
+
+
+# ============================================================ cena de mannequin (igSceneInfo)
+def has_scene(data: bytes) -> bool:
+    """O arquivo tem a cena (igSceneInfo) que o jogo desenha em mannequins, armas e outros modelos?"""
+    return bool(Reader(data).of_type("igSceneInfo"))
+
+
+def _foreign(app: Appender, src: Reader, rec, refs: dict, name: str | None = None) -> int:
+    """Cópia de um objeto de outro IGB da mesma versão (tipo já enxertado). Toda referência do original vira -1,
+    menos as de 'refs' {slot: registro deste arquivo}; o nome vai para a tabela de strings daqui (v8)."""
+    mine = app.r.types[app.type_index(rec.type.name)].fields
+    theirs = rec.type.fields
+    need({k: (f.offset, f.size, f.kind) for k, f in mine.items()} == {k: (f.offset, f.size, f.kind) for k, f in theirs.items()},
+         f"O tipo {rec.type.name} é diferente no arquivo modelo.")
+    body = bytearray(src.b[rec.start:rec.end])
+    for slot, f in theirs.items():
+        o = src.pos(rec, slot, 0) - rec.start
+        if f.kind in (OBJREF_KIND, "igMemoryRefMetaField"):
+            body[o:o + 4] = struct.pack("<i", refs.get(slot, -1))
+        elif f.kind == "igStringMetaField" and app.v8:
+            body[o:o + 4] = struct.pack("<i", app.string_index(name if name is not None else src.node_name(rec)))
+    for slot, v in refs.items():
+        if theirs[slot].kind not in (OBJREF_KIND, "igMemoryRefMetaField"):
+            o = src.pos(rec, slot) - rec.start
+            body[o:o + 4] = struct.pack("<i", v)
+    ti = app.type_index(rec.type.name)
+    body[0:4] = struct.pack("<i", ti)
+    like = next(x for x in app.r.records if x.type is not None)
+    e = bytearray(app.entries[app.r.entry_of[like.id]])
+    e[12:16] = struct.pack("<i", ti)
+    return app._push("obj", app._entry_for(bytes(e)), bytes(body))
+
+
+def _unskin_geometry(app: Appender, attr, done: set):
+    """Tira os pesos e índices de osso de uma malha (no lugar): ela passa a ser uma malha parada comum."""
+    r, s = app.r, app.r.shift
+    for va in r.refs(attr):
+        if va.id in done:
+            continue
+        if r.is_(va, "igVertexArray2"):
+            done.add(va.id)
+            for lst in r.refs(va):
+                if r.is_(lst, "igObjectList"):
+                    comps = r.list_(lst)
+                    keep = [c for c in comps if not (r.is_(c, "igVertexData") and r.f(c, 4 + s) in (5, 6))]
+                    if len(keep) < len(comps):
+                        _set_list(app, lst, [c.id for c in keep])
+        elif r.is_(va, "igVertexArray"):
+            done.add(va.id)
+            fmt = r.f(va, 6 + s) & 0xFFFFFFFF
+            if fmt & 0xFF0:                        # 0x10443 (4 pesos + 4 índices) -> 0x10003, como nos mannequins do jogo
+                app.patch_int(va, 6 + s, struct.unpack("<i", struct.pack("<I", fmt & ~0xFF0))[0])
+                app.patch_int(va, 7 + s, -1)
+                app.patch_int(va, 8 + s, -1)
+
+
+def _set_list(app: Appender, lst, ids: list[int]):
+    """Troca o conteúdo de uma lista que já existe por outro igual ou menor (no mesmo bloco de memória)."""
+    r, s = app.r, app.r.shift
+    need(len(ids) <= r.f(lst, 2 + s), "A lista nova não cabe na antiga.")
+    m = r.mem(r.f(lst, 4 + s))
+    app.patches.append((m.start, struct.pack(f"<{len(ids)}i", *ids)))
+    app.patch_int(lst, 2 + s, len(ids))
+
+
+def scene_from_skin(data: bytes, donor: bytes) -> bytes:
+    """Skin sem cena -> mannequin parado que o jogo desenha.
+
+    O menu mostra o igSceneInfo do arquivo. Muitas skins de actors/ só têm o igAnimationDatabase (o jogo usa o igSkin
+    delas): servem como skin, mas viram um mannequin invisível. Aqui a malha, já na pose final, perde os pesos de osso e
+    entra numa cena igual à dos mannequins do jogo. 'donor' = qualquer IGB da mesma versão com igSceneInfo."""
+    if has_scene(data):
+        return bytes(data)
+    D = Reader(donor)
+    info = next(iter(D.of_type("igSceneInfo")), None)
+    need(info is not None, "O arquivo modelo não tem cena.")
+    root_d = next((x for x in D.refs(info) if D.is_(x, "igAttrSet")), None)
+    need(root_d is not None, "A cena do arquivo modelo é diferente do esperado.")
+    lists = {}
+    for x in list(D.refs(info)) + list(D.refs(root_d)):
+        if x.type is not None and D.is_(x, "igObjectList"):
+            lists.setdefault(x.type.name, x)
+    need({"igNodeList", "igAttrList"} <= set(lists), "A cena do arquivo modelo está incompleta.")
+    app = Appender(graft_types(data, donor, ["igSceneInfo", "igAttrSet", *lists]))
+    r, s = app.r, app.r.shift
+    skin = next(iter(r.of_type("igSkin")), None)
+    need(skin is not None, "O arquivo não tem cena nem skin: não há o que mostrar.")
+    top = next((x for x in r.refs(skin) if r.is_(x, "igNode")), None)
+    infos = next(iter(r.of_type("igInfoList")), None)
+    need(top is not None and infos is not None and r.f(infos, 2 + s) > 0, "A skin está incompleta (sem grafo ou lista de informações).")
+    mem_t = r.f(infos, 4 + s)
+
+    def new_list(kind: str, ids: list[int]) -> int:
+        mem = app.add_mem(mem_t, struct.pack(f"<{len(ids)}i", *ids)) if ids else -1
+        return _foreign(app, D, lists[kind], {2 + s: len(ids), 3 + s: len(ids), 4 + s: mem})
+
+    def aset(name: str, kids: list[int], attrs: list[int]) -> int:
+        k, a = new_list("igNodeList", kids), new_list("igAttrList", attrs)
+        refs = {}
+        for slot, f in root_d.type.fields.items():
+            if f.kind == OBJREF_KIND:
+                x = D.ref(D.f(root_d, slot))
+                if x is not None and D.is_(x, "igNodeList"):
+                    refs[slot] = k
+                elif x is not None and D.is_(x, "igAttrList"):
+                    refs[slot] = a
+        need(len(refs) == 2, "A cena do arquivo modelo está incompleta.")
+        return _foreign(app, D, root_d, refs, name)
+
+    done: set[int] = set()
+    textures: list[int] = []
+
+    def attrs_of(node) -> list:
+        out = []
+        for x in r.refs(node):
+            if r.is_(x, "igAttr"):
+                out.append(x)
+            elif r.is_(x, "igAttrList"):
+                out += r.list_(x)
+        return out
+
+    def clean(node):
+        """Nó que continua igual: só perde os pesos da malha e o liga-pesos, aqui e nos filhos."""
+        for lst in [x for x in r.refs(node) if r.is_(x, "igAttrList")]:
+            items = r.list_(lst)
+            keep = [a.id for a in items if not r.is_(a, "igVertexBlendStateAttr")]
+            if len(keep) < len(items):
+                _set_list(app, lst, keep)
+        for a in attrs_of(node):
+            note(a)
+        for c in kids_of(node):
+            clean(c)
+
+    def note(a):
+        if r.is_(a, "igGeometryAttr") or r.is_(a, "igGeometryAttr2"):
+            _unskin_geometry(app, a, done)
+        elif r.is_(a, "igTextureBindAttr"):
+            t = r.f(a, 4)
+            if t >= 0 and t not in textures:
+                textures.append(t)
+
+    def kids_of(node) -> list:
+        out = []
+        for x in r.refs(node):
+            if r.is_(x, "igNode"):
+                out.append(x)
+            elif r.is_(x, "igNodeList"):
+                out += r.list_(x)
+        return out
+
+    def has_bones(node) -> bool:
+        return (r.is_(node, "igBlendMatrixSelect") or r.is_(node, "igModelViewMatrixBoneSelect")
+                or any(has_bones(c) for c in kids_of(node)))
+
+    def convert(node) -> list[int]:
+        if r.is_(node, "igModelViewMatrixBoneSelect"):
+            return []                              # esqueleto e marcadores presos em osso: não fazem parte da malha
+        if not has_bones(node):
+            clean(node)
+            return [node.id]
+        kids = [i for c in kids_of(node) for i in convert(c)]
+        attrs = attrs_of(node)
+        for a in attrs:
+            note(a)
+        keep = [a.id for a in attrs if not r.is_(a, "igVertexBlendStateAttr")]
+        if not kids and not any(r.is_(a, "igGeometryAttr") or r.is_(a, "igGeometryAttr2") for a in attrs):
+            return []
+        return [aset(r.node_name(node), kids, keep)] if keep else kids
+
+    body = convert(top)
+    need(body, "A skin não tem malha para pôr na cena.")
+    root = aset("Scene Root", body, [])
+    refs = {}
+    for slot, f in info.type.fields.items():
+        x = D.ref(D.f(info, slot)) if f.kind == OBJREF_KIND else None
+        if x is None:
+            continue
+        if x.id == root_d.id:
+            refs[slot] = root
+        elif D.is_(x, "igTextureList"):
+            refs[slot] = new_list(x.type.name, textures)
+        elif x.type.name in lists:
+            refs[slot] = new_list(x.type.name, [])
+    sc = _foreign(app, D, info, refs, "Scene Graph")
+    _set_list(app, infos, [sc])                    # como nos mannequins do jogo: só a cena na lista do arquivo
+    return app.build()

@@ -499,3 +499,49 @@ def path_offsets(keys, times, base=(0.0, 0.0, 0.0)) -> np.ndarray:
             u = u * u * (3 - 2 * u)
             out[j] = kp[i] * (1 - u) + kp[i + 1] * u
     return out
+
+
+_SCENES: dict[int, bytes] = {}   # versão do IGB -> um arquivo do jogo com cena, para servir de modelo
+
+
+def ensure_scene(data: bytes, roots) -> bytes:
+    """O menu só desenha o igSceneInfo do arquivo, e muita skin de actors/ não tem um: sem isto o mannequin sai
+    invisível. Já tendo cena, devolve o arquivo igual. 'roots' = pastas de jogo onde procurar um arquivo modelo."""
+    import glob
+    import os
+    from . import igbwrite
+    if igbwrite.has_scene(data):
+        return data
+    ver = igb.Reader(data).version
+    for d in _scene_files(roots, ver, glob, os):
+        try:
+            out = igbwrite.scene_from_skin(data, d)
+            igb.load_model(out)
+        except igb.IgbError:
+            continue   # este modelo não serve (cena diferente): tenta o próximo
+        _SCENES[ver] = d
+        return out
+    raise igb.IgbError("Esta skin não tem cena (igSceneInfo) e o mannequin ficaria invisível no jogo. Não achei nenhum "
+                       "mannequin da mesma versão de IGB para copiar a estrutura.")
+
+
+def _scene_files(roots, ver: int, glob, os):
+    if ver in _SCENES:
+        yield _SCENES[ver]
+    for sub in ("ui/models/mannequin", "models/*", "actors"):
+        for root in dict.fromkeys(x for x in roots if x):
+            for p in sorted(glob.glob(os.path.join(glob.escape(root), *sub.split("/"), "*.igb"))):
+                try:
+                    with open(p, "rb") as f:
+                        head = f.read(48)
+                        v = int.from_bytes(head[44:46], "little") if len(head) == 48 else 0
+                        if (8 if v == 9 else v) != ver:
+                            continue
+                        head += f.read(1 << 16)
+                        if b"igSceneInfo" not in head:   # o esquema fica no começo: não precisa ler o arquivo todo
+                            continue
+                        d = head + f.read()
+                    if igb.Reader(d).of_type("igSceneInfo"):
+                        yield d
+                except (OSError, igb.IgbError):
+                    continue

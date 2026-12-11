@@ -1,4 +1,4 @@
-MUA STUDIO  v2.2.1
+MUA STUDIO  v2.2.2
 ================
 IDE desktop para editar os arquivos de personagem do Marvel Ultimate Alliance (mod DC).
 Abre os binarios do jogo (.engb / .xmlb / .pkgb) direto como texto, valida a sintaxe,
@@ -86,6 +86,15 @@ audio_ui.py   editor de audio                      creator\    criador de person
 
 Para adicionar uma traducao: escreva o texto em portugues no codigo e a versao em ingles
 em lang_en.py (o que nao estiver la continua em portugues).
+
+
+NOVIDADES 2.2.2
+---------------
+- Corrigido: mannequin invisivel no jogo quando a skin nao tem cena (igSceneInfo);
+  a cena agora e criada ao gravar. Para consertar um antigo, gere-o de novo.
+- Aviso em Problemas: trigger de arma sem "name = bolton" (arma nao aparece).
+- Editor de animacao: importar animacao solta (.igb). Mixer: carregar conjunto de
+  qualquer pasta. Editor de trigger: blocos prontos.
 
 
 NOVIDADES 2.2.1 (criador de mannequin)

@@ -1508,7 +1508,7 @@ class MannequinMaker:
         if self.static_model:
             try:
                 out, info = MQ.transform_igb(self.data, self._scale(), self.yaw.get(), self._offset(), static=True)
-                out = self._without_hidden(out)
+                out = MQ.ensure_scene(self._without_hidden(out), self._roots())
             except Exception as e:  # noqa: BLE001
                 messagebox.showerror("Mannequin", f"Não consegui gravar: {e}", parent=self.win)
                 return None
@@ -1520,7 +1520,7 @@ class MannequinMaker:
             out, info = MQ.bake(self.data, v.cur, v.t, self.yaw.get(), v.lock.get(), self.floor.get(), self.front.get(),
                                 self._scale(), v.mirror.get(), self.bolt_models, self._offset(),
                                 bone_rot=self.bone_rot)
-            out = self._without_hidden(out)
+            out = MQ.ensure_scene(self._without_hidden(out), self._roots())
         except Exception as e:  # noqa: BLE001
             messagebox.showerror("Mannequin", f"Não consegui gravar a pose: {e}", parent=self.win)
             return None
@@ -1547,6 +1547,11 @@ class MannequinMaker:
                                     skin_label=os.path.basename(self._body_path()))
         ed.on_saved = lambda: self.load()   # a animação gravada aparece na lista daqui
 
+    def _roots(self) -> list[str]:
+        """Pastas de jogo abertas (para achar arquivos que servem de modelo)."""
+        roots = [getattr(self.proj, "root", "")] + [getattr(p, "root", "") for p in getattr(self.host, "projects", [])]
+        return [x for x in roots if x]
+
     def _build_animated(self) -> bytes | None:
         from . import animedit
         v = self.view
@@ -1567,8 +1572,7 @@ class MannequinMaker:
                 data = MQ.transform_igb(data, self._scale())[0]
             setp = self._set_of(v.cur)
             first = core.read(setp) if setp else None
-            roots = [self.proj.root] + [getattr(p, "root", "") for p in getattr(self.host, "projects", [])]
-            donor = animedit.find_donor([x for x in roots if x], igb.Reader(data).version, first)
+            donor = animedit.find_donor(self._roots(), igb.Reader(data).version, first)
             out = animedit.write_mannequin(data, donor, baked, v.skel, self._scale(), off)
             out = self._without_hidden(out)
         except Exception as e:  # noqa: BLE001

@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 import re
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import ttk, messagebox, filedialog
 
 import theme as th
 
@@ -139,20 +139,24 @@ class AnimEditor:
         self.sets = list(dict.fromkeys([set_path] + list(sets or [])))
         self.fixed_skin = (skin, skin_label or "skin do mannequin") if skin is not None else None
         self.set_path = set_path
+        self.target_path = set_path          # onde 'Gravar' grava (um conjunto do personagem, nunca um .igb importado)
+        self.imported: set[str] = set()      # .igb individuais trazidos de fora (só servem de origem)
+        self._tnames = None                  # cache dos nomes do conjunto de destino: (caminho, mtime, nomes)
         self.owner = owner
         self.proj = owner.proj if owner is not None else host.proj
         self.win = win = _toplevel(host, "Editar animação", 1300, 860)
         th.dialog_header(win, "Editar animação - cortar, repetir, espelhar e girar")
         top = tk.Frame(win, bg=th.BG)
         top.pack(fill="x", padx=12, pady=(8, 4))
+        self.set_tag = _lbl(top, "Conjunto:", bg=th.BG)
+        self.set_cb = ttk.Combobox(top, state="readonly", width=30, values=self._set_labels())
+        self.set_cb.current(0)
+        self.set_cb.bind("<<ComboboxSelected>>", lambda e: self._pick_set())
         if len(self.sets) > 1:
-            _lbl(top, "Conjunto:", bg=th.BG).pack(side="left")
-            self.set_cb = ttk.Combobox(top, state="readonly", width=24,
-                                       values=[os.path.basename(p) for p in self.sets])
-            self.set_cb.current(0)
+            self.set_tag.pack(side="left")
             self.set_cb.pack(side="left", padx=(6, 12))
-            self.set_cb.bind("<<ComboboxSelected>>", lambda e: self._pick_set())
-        _lbl(top, "Animação:", bg=th.BG).pack(side="left")
+        self.anim_tag = _lbl(top, "Animação:", bg=th.BG)
+        self.anim_tag.pack(side="left")
         self.anim_cb = extras_combo(top, 34)
         self.anim_cb.pack(side="left", padx=6)
         self.anim_cb.bind("<<ComboboxSelected>>", lambda e: self._pick_anim())
@@ -160,6 +164,10 @@ class AnimEditor:
         self.skin_cb = ttk.Combobox(top, state="readonly", width=30)
         self.skin_cb.pack(side="left", padx=6)
         self.skin_cb.bind("<<ComboboxSelected>>", lambda e: self._load_skin())
+        imp = th.Button(top, text="Importar animação (.igb)...", command=self.import_files)
+        imp.pack(side="right")
+        th.tooltip(imp, "Abre um .igb de animação solta (como as que os modders distribuem) para ver, editar e gravar "
+                        "no conjunto do personagem")
         self.info = _lbl(top, "", "dim", th.UI_S, bg=th.BG)
         self.info.pack(side="left", padx=10)
         body = tk.PanedWindow(win, orient="horizontal", bg=th.BG, sashwidth=6, borderwidth=0)
@@ -296,8 +304,9 @@ class AnimEditor:
         self.name_lbl.pack(fill="x", padx=10, pady=(2, 0))
         th.Button(side, text="Gravar no conjunto", style="Accent.TButton", command=self.save).pack(
             anchor="w", padx=10, pady=(8, 4))
-        self.set_lbl = _lbl(side, os.path.basename(self.set_path), "dim", th.UI_XS, wraplength=th.px(320))
+        self.set_lbl = _lbl(side, "", "dim", th.UI_XS, wraplength=th.px(320))
         self.set_lbl.pack(fill="x", padx=10, pady=(0, 10))
+        self._set_info()
 
     # ---- linha do tempo ---------------------------------------------------------------
     def _bar_range(self, a, b):
@@ -333,9 +342,88 @@ class AnimEditor:
 
     def _pick_set(self):
         self.set_path = self.sets[self.set_cb.current()]
-        self.set_lbl.configure(text=os.path.basename(self.set_path))
+        if not self._is_imported():
+            self.target_path = self.set_path
+        self._set_info()
         self._fill_anims(None)
         self._load_skin()
+
+    # ---- animações importadas (.igb individual) -------------------------------------------
+    @staticmethod
+    def _norm(p: str) -> str:
+        return os.path.normcase(os.path.abspath(p))
+
+    def _is_imported(self, p: str | None = None) -> bool:
+        return self._norm(p or self.set_path) in self.imported
+
+    def _set_labels(self) -> list[str]:
+        return [("[importada] " if self._is_imported(p) else "") + os.path.basename(p) for p in self.sets]
+
+    def _set_info(self):
+        t = os.path.basename(self.target_path)
+        if self._is_imported():
+            self.set_lbl.configure(text=f"Grava em: {t}   (origem: {os.path.basename(self.set_path)}, importada)")
+        else:
+            self.set_lbl.configure(text=f"Grava em: {t}")
+
+    def _target_names(self) -> set[str]:
+        p = self.target_path
+        try:
+            mt = os.path.getmtime(p)
+        except OSError:
+            return set()
+        if not self._tnames or self._tnames[0] != p or self._tnames[1] != mt:
+            try:
+                names = set(animedit.anim_names(core.read(p)))
+            except Exception:  # noqa: BLE001
+                names = set()
+            self._tnames = (p, mt, names)
+        return self._tnames[2]
+
+    def import_files(self):
+        """Traz um ou mais .igb de animação solta: viram uma origem na lista 'Conjunto' (dá para ver, editar, juntar
+        trechos e gravar no conjunto do personagem)."""
+        start = os.path.dirname(self.sets[-1]) if self.sets else None
+        paths = filedialog.askopenfilenames(parent=self.win, title="Animação individual (.igb)", initialdir=start,
+                                            filetypes=[("Animação IGB", "*.igb"), ("Todos os arquivos", "*.*")])
+        if not paths:
+            return
+        ok, bad = [], []
+        for p in paths:
+            p = os.path.abspath(p)
+            try:
+                got = anim.load_animations(core.read(p))
+            except Exception as e:  # noqa: BLE001
+                bad.append(f"{os.path.basename(p)}: {e}")
+                continue
+            if not got:
+                bad.append(f"{os.path.basename(p)}: nenhuma animação dentro")
+                continue
+            if self._norm(p) == self._norm(self.target_path) or any(self._norm(p) == self._norm(x) and not self._is_imported(x)
+                                                                    for x in self.sets):
+                bad.append(f"{os.path.basename(p)}: já é um conjunto aberto aqui")
+                continue
+            if all(self._norm(p) != self._norm(x) for x in self.sets):
+                self.sets.append(p)
+            self.imported.add(self._norm(p))
+            ok.append(p)
+        if bad:
+            messagebox.showwarning("Importar animação", "Não importei:\n\n" + "\n".join(bad), parent=self.win)
+        if not ok:
+            return
+        self.set_cb.configure(values=self._set_labels())
+        if not self.set_cb.winfo_ismapped():
+            self.set_tag.pack(side="left", before=self.anim_tag)
+            self.set_cb.pack(side="left", padx=(6, 12), before=self.anim_tag)
+        self.set_cb.current(next(i for i, x in enumerate(self.sets) if self._norm(x) == self._norm(ok[0])))
+        self._pick_set()
+        self.mode.set("new")
+        self._name_hint()
+        try:
+            th.toast(self.win, f"{len(ok)} arquivo(s) importado(s): escolha em 'Conjunto'. Grava em "
+                               f"{os.path.basename(self.target_path)}.", kind="ok")
+        except Exception:  # noqa: BLE001
+            pass
 
     # ---- dados --------------------------------------------------------------------
     def _fill_anims(self, want):
@@ -406,7 +494,10 @@ class AnimEditor:
         self.start.set("0")
         self.end.set(f"{a.duration:.3f}")
         if not self.clips:   # montando uma sequência: o nome dela fica
-            self.new_name.set(nm + "_ed")
+            if self._is_imported():   # importada: sugere o próprio nome (o que o modder deu), se estiver livre
+                self.new_name.set(nm if nm not in self._target_names() else nm + "_imp")
+            else:
+                self.new_name.set(nm + "_ed")
         bones = {b[0] for b in self.skel.bones} if self.skel is not None else set()
         hit = len([n for n in a.tracks if n in bones])
         self.info.configure(text=f"{a.duration:.2f} s · {hit}/{len(a.tracks)} trilhas casam com o esqueleto")
@@ -571,6 +662,16 @@ class AnimEditor:
             return set()
 
     def _name_hint(self):
+        ext = self._is_imported()
+        tgt = os.path.basename(self.target_path)
+        if self.mode.get() == "replace" and ext:   # importada: o nome diz qual animação do conjunto é substituída
+            self.name_entry.configure(state="normal")
+            nm = self.new_name.get().strip().lower()
+            if nm in self._target_names():
+                return self.name_lbl.configure(text=f"Grava no lugar de '{nm}' em {tgt}: os golpes que usam essa "
+                                                    "animação passam a tocar a importada.", fg=th.DIM)
+            return self.name_lbl.configure(text=f"Digite o nome da animação de {tgt} que vai ser substituída "
+                                                f"('{nm}' não existe lá).", fg=th.ERR_SOFT)
         if self.mode.get() == "replace":
             self.name_entry.configure(state="disabled")
             self.name_lbl.configure(text=f"Grava no lugar de '{self.cur_name()}': os golpes que já usam essa animação "
@@ -582,8 +683,8 @@ class AnimEditor:
             return self.name_lbl.configure(text="", fg=th.DIM)
         if not re.fullmatch(r"[a-z0-9_]+", nm):
             return self.name_lbl.configure(text="Use letras minúsculas, números e _.", fg=th.ERR_SOFT)
-        if nm in self.anims:
-            return self.name_lbl.configure(text="Já existe neste conjunto (use 'Substituir' ou outro nome).", fg=th.ERR_SOFT)
+        if nm in self._target_names():
+            return self.name_lbl.configure(text=f"Já existe em {tgt} (use 'Substituir' ou outro nome).", fg=th.ERR_SOFT)
         if nm not in self._shared():
             return self.name_lbl.configure(text="Fora da tabela shared_anims: fica no arquivo, mas o jogo só toca por nome "
                                                 "as animações da tabela (ex.: power_5, idle, attack_light1...).",
@@ -595,9 +696,14 @@ class AnimEditor:
         if self.baked is None or orig is None:
             return
         replace = self.mode.get() == "replace"
-        nm = orig if replace else self.new_name.get().strip().lower()
-        if not replace and not re.fullmatch(r"[a-z0-9_]+", nm):
+        ext = self._is_imported()
+        target = self.target_path
+        nm = orig if replace and not ext else self.new_name.get().strip().lower()
+        if (ext or not replace) and not re.fullmatch(r"[a-z0-9_]+", nm):
             return messagebox.showerror("Editar animação", "Nome inválido: use letras minúsculas, números e _.", parent=self.win)
+        if replace and ext and nm not in self._target_names():
+            return messagebox.showerror("Editar animação", f"'{nm}' não existe em {os.path.basename(target)}: "
+                                        "digite o nome de uma animação de lá, ou grave como animação nova.", parent=self.win)
         e = self._edit()
         seq = bool(self.clips)
         what = (f"{len(self.clips)} trechos juntados ({self.baked.duration:.2f} s)" if seq else
@@ -605,27 +711,34 @@ class AnimEditor:
         what = (what
                 + (", espelhada" if e.mirror else "") + (f", girada {e.yaw:.0f}°" if abs(e.yaw) > 0.5 else "")
                 + (f", emenda {e.loop_blend:g} s" if e.loop_blend > 0 else ""))
-        rel = os.path.basename(self.set_path)
-        if not messagebox.askyesno("Editar animação", (f"Substituir '{orig}' em {rel}" if replace else f"Gravar '{nm}' em {rel}")
+        if ext:
+            what = f"importada de {os.path.basename(self.set_path)}: " + what
+        rel = os.path.basename(target)
+        old = nm if replace else orig
+        if not messagebox.askyesno("Editar animação", (f"Substituir '{old}' em {rel}" if replace else f"Gravar '{nm}' em {rel}")
                                    + f"?\n\n{what}\n\nO arquivo atual vai para os backups.", parent=self.win):
             return
         try:
-            with open(self.set_path, "rb") as f:
+            with open(target, "rb") as f:
                 data = f.read()
-            out = animedit.write(data, orig, nm, self.baked, replace=replace, fresh=seq)
-            if self.proj.owns(self.set_path):
-                core.write_file(self.proj, self.set_path, out)
+            # de outro arquivo: a animação de origem não está no destino, qualquer uma de lá serve de modelo
+            out = animedit.write(data, old, nm, self.baked, replace=replace, fresh=seq or ext)
+            if self.proj.owns(target):
+                core.write_file(self.proj, target, out)
             else:  # fora do jogo aberto: guarda o anterior como .bak ao lado
-                if not os.path.isfile(self.set_path + ".bak"):
-                    with open(self.set_path + ".bak", "wb") as f:
+                if not os.path.isfile(target + ".bak"):
+                    with open(target + ".bak", "wb") as f:
                         f.write(data)
-                with open(self.set_path, "wb") as f:
+                with open(target, "wb") as f:
                     f.write(out)
         except Exception as ex:  # noqa: BLE001
             return messagebox.showerror("Editar animação", f"Não consegui gravar: {ex}", parent=self.win)
-        keep = nm
-        self._fill_anims(keep)
-        self._load_skin()
+        self._tnames = None
+        if ext:   # continua na importada (dá para gravar outra); só o aviso do nome muda
+            self._name_hint()
+        else:
+            self._fill_anims(nm)
+            self._load_skin()
         if self.on_saved:
             try:
                 self.on_saved()

@@ -288,6 +288,54 @@ class AnimDialog:
         self.win.destroy()
 
 
+# blocos prontos, tirados dos triggers mais comuns dos powerstyles do jogo.
+# {fx} = pasta de efeitos do personagem (char/xxx), {snd} = pasta de sons (char/xxx_m), {id} = id dos %valores,
+# {t} = time escolhido
+SNIPPETS = (
+    ("Efeito na mão", [[["name", "effect"], ["effect", "{fx}/p1_power"], ["bolt", "Bip01 R Hand"], ["time", "{t}"]]]),
+    ("Efeito no lugar do herói", [[["name", "effect"], ["effect", "{fx}/p1_power"], ["time", "{t}"]]]),
+    ("Efeito + som juntos", [[["name", "effect_sound"], ["effect", "{fx}/p1_power"], ["sound", "{snd}/p1_power"],
+                              ["time", "{t}"]]]),
+    ("Som", [[["name", "sound"], ["sound", "{snd}/p1_power"], ["time", "{t}"]]]),
+    ("Som em loop (começa aqui, para ao sair)", [
+        [["name", "sound"], ["sound", "{snd}/p1_loop"], ["loop_type", "start"], ["loop_timeout", "3"], ["time", "{t}"]],
+        [["name", "sound"], ["sound", "{snd}/p1_loop"], ["loop_type", "stop"], ["critical", "on_exit"], ["time", "-1"]]]),
+    ("Rastro (trail) no osso", [[["name", "trail"], ["bolt", "fx01"], ["life", "0.3"], ["time", "{t}"]]]),
+    ("Gasto de energia", [[["name", "powerusage"], ["powerusage", "%{id}_p1_pwr"], ["time", "0"]]]),
+    ("Acerto (punch) com dano", [[["name", "punch"], ["damage", "3 4"], ["knockback", "190"], ["time", "{t}"]]]),
+    ("Dano em volta (radial)", [[["name", "radial"], ["damage", "%{id}_p1_dmg"], ["knockback", "245"],
+                                 ["maxrange", "350"], ["time", "{t}"]]]),
+    ("Deslizar para frente", [[["name", "slide"], ["movement", "80"], ["time", "{t}"]]]),
+    ("Arma na mão (bolton) + tirar ao sair", [
+        [["name", "bolton"], ["bolt", "Bip01 R Hand"], ["boltslot", "ebolton_weapon"], ["model", "models/weapons/MODELO"],
+         ["replacecurrent", "true"], ["time", "{t}"]],
+        [["name", "bolton"], ["boltslot", "ebolton_weapon"], ["removebolton", "true"], ["critical", "on_exit"],
+         ["time", "-1"]]]),
+    ("Projétil (entidade)", [[["name", "projectile"], ["filename", "ents_{id}"], ["entity", "NOME_DA_ENTIDADE"],
+                              ["offset", "0 0 0"], ["time", "{t}"]]]),
+    ("Parar o golpe (stop)", [[["name", "stop"], ["time", "{t}"]]]),
+)
+
+
+def char_folders(text: str) -> dict:
+    """Adivinha as pastas do personagem pelos caminhos que já estão no código."""
+    import re
+    fx = re.search(r"\beffect\s*=\s*(char/[A-Za-z0-9_]+)/", text)
+    snd = re.search(r"\bsound\s*=\s*(char/[A-Za-z0-9_]+)/", text)
+    pw = re.search(r"%([A-Za-z0-9]+)_p\d+_", text)
+    cid = pw.group(1) if pw else (fx.group(1).split("/")[1] if fx else "seuheroi")
+    return {"fx": fx.group(1) if fx else f"char/{cid}", "snd": snd.group(1) if snd else f"char/{cid}_m", "id": cid}
+
+
+def snippet_lines(label: str, t: float, ctx: dict) -> list[str]:
+    out = []
+    for attrs in dict(SNIPPETS).get(label, []):
+        out.append("trigger {")
+        out += [f"   {k} = {v.format(t=fmt_time(t), **ctx)} ;" for k, v in attrs]
+        out.append("}")
+    return out
+
+
 def node_code(node: Node) -> str:
     """Texto do bloco (mesmo formato dos arquivos .xmlb em texto), sem o 'XMLB ' da raiz."""
     from xmlb import format_text
@@ -334,6 +382,11 @@ class CodeDialog:
         self.tpl = ttk.Combobox(row, values=["(em branco)"] + lib.template_names(), width=34)
         self.tpl.pack(side="left", padx=8)
         self.tpl.bind("<<ComboboxSelected>>", lambda e: self._insert_trigger())
+        tk.Label(row, text="Exemplo:", bg=th.PANEL, fg=th.FG, font=th.UI_S).pack(side="left", padx=(10, 0))
+        self.snip = ttk.Combobox(row, values=[lb for lb, _ in SNIPPETS], width=30, state="readonly")
+        self.snip.set("escolha um bloco...")
+        self.snip.pack(side="left", padx=8)
+        self.snip.bind("<<ComboboxSelected>>", lambda e: self._insert_snippet())
         tk.Label(row, text="time:", bg=th.PANEL, fg=th.FG, font=th.UI_S).pack(side="left", padx=(10, 0))
         self.time = tk.StringVar(value=fmt_time(insert_at if insert_at is not None else 0.5))
         ttk.Spinbox(row, from_=0, to=1, increment=0.05, textvariable=self.time, width=6).pack(side="left", padx=6)
@@ -361,28 +414,45 @@ class CodeDialog:
         w.grab_set()
         parent.wait_window(w)
 
-    def _insert_trigger(self):
-        nm = self.tpl.get().strip()
-        self.tpl.set("")
+    def _time_frac(self) -> float:
         try:
-            f = min(max(float(self.time.get().replace(",", ".")), 0.0), 1.0)
+            return min(max(float(self.time.get().replace(",", ".")), 0.0), 1.0)
         except ValueError:
-            f = 0.5
-        lines = ["trigger {"]
-        if nm and nm != "(em branco)":
-            lines.append(f"name = {nm} ;")
-        lines.append(f"time = {fmt_time(f)} ;")
-        if not nm or nm == "(em branco)":
-            lines.append("effect =  ;")
-        lines.append("}")
-        # recuo da linha onde está o cursor
+            return 0.5
+
+    def _insert_lines(self, lines: list[str]):
+        """Põe o bloco na linha do cursor, com o mesmo recuo, e deixa selecionado."""
         cur = self.txt.get("insert linestart", "insert lineend")
         ind = cur[:len(cur) - len(cur.lstrip())] or "   "
         block = "\n".join(ind + x for x in lines) + "\n"
         self.txt.mark_set("insert", "insert linestart")
+        start = self.txt.index("insert")
         self.txt.insert("insert", block)
+        self.txt.tag_remove("sel", "1.0", "end")
+        self.txt.tag_add("sel", start, "insert")
         self.txt.see("insert")
         self.txt.focus_set()
+
+    def _insert_snippet(self):
+        lb = self.snip.get()
+        self.snip.set("escolha um bloco...")
+        lines = snippet_lines(lb, self._time_frac(), char_folders(self.txt.get("1.0", "end")))
+        if lines:
+            self._insert_lines(lines)
+            self.msg.configure(text=f"Bloco '{lb}' inserido (selecionado). Troque os nomes de efeito, som e modelo "
+                                    "pelos seus e use 'Conferir'.", fg=th.DIM)
+
+    def _insert_trigger(self):
+        nm = self.tpl.get().strip()
+        self.tpl.set("")
+        lines = ["trigger {"]
+        if nm and nm != "(em branco)":
+            lines.append(f"name = {nm} ;")
+        lines.append(f"time = {fmt_time(self._time_frac())} ;")
+        if not nm or nm == "(em branco)":
+            lines.append("effect =  ;")
+        lines.append("}")
+        self._insert_lines(lines)
 
     def _check(self) -> Node | None:
         self.txt.tag_remove("err", "1.0", "end")

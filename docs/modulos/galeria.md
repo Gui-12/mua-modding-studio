@@ -27,3 +27,5 @@ falhar, o resto do MUA Studio continua.
 - Boltons e presets: `bolton_ajustes.json`, `pose_presets.json` (raiz do MUA Studio).
 - Dependência opcional: `animation Mix tools` e Alchemy Insight.
 - Mannequin gravado em `ui/models/mannequin/<número>01.igb`.
+- O menu só desenha o `igSceneInfo` do arquivo. Skins de `actors/` sem cena (só `igAnimationDatabase`) viravam mannequin
+  invisível: `mannequin.ensure_scene` / `igbwrite.scene_from_skin` criam a cena (malha parada, sem pesos) ao gravar.

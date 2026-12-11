@@ -2,7 +2,7 @@
 
 ### The All-in-One Modding IDE for Marvel: Ultimate Alliance (2006)
 
-**Version 2.2.1** · **Versão 2.2.1**
+**Version 2.2.2** · **Versão 2.2.2**
 
 An integrated modding environment designed to simplify, accelerate, and centralize the creation of mods and boosters for **Marvel: Ultimate Alliance (2006)**.
 
@@ -23,6 +23,14 @@ The goal is to bring together all the essential tools needed for game modificati
 With MUA Modding Studio, you can transfer powers between characters, assign abilities to NPCs, copy fightmoves, edit character configurations, manage animations, and experiment with new gameplay possibilities.
 
 Instead of switching between multiple utilities and manually editing different game files, you can perform many of these tasks directly within one environment.
+
+## 🆕 What's New in Version 2.2.2
+
+- **Fixed: mannequins that were invisible in the game.** Many skins have no scene (`igSceneInfo`) inside the `.igb`, and the menu only draws the scene. The mannequin maker now creates it when saving or exporting. Confirmed in-game. To repair an old invisible mannequin, make it again.
+- **New warning in Problems**: a weapon trigger without `name = bolton` (the weapon does not show up in the game).
+- **Animation editor — Import animation (.igb)**: open loose animations, like the ones modders share, to view, edit and save into the character's set.
+- **Animation mixer — Load set**: open a set from any folder, or several loose `.igb` files at once, and copy animations from it (read-only).
+- **Trigger code editor — ready-made blocks**: effect, sound, sound loop, trail, damage, weapon in hand, projectile and more, already filled with the character's folders.
 
 ## 🆕 What's New in Version 2.2.1 — Mannequin maker
 
@@ -348,6 +356,14 @@ A proposta é reunir todas as ferramentas essenciais para modificação do jogo 
 Com o MUA Modding Studio, você pode transferir poderes entre personagens, atribuir habilidades a NPCs, copiar fightmoves, editar configurações de personagens, gerenciar animações e experimentar novas possibilidades de gameplay.
 
 Em vez de alternar entre diversos utilitários e editar manualmente diferentes arquivos do jogo, você pode realizar várias dessas tarefas diretamente em um único ambiente.
+
+## 🆕 Novidades da Versão 2.2.2
+
+- **Corrigido: mannequin invisível no jogo.** Muitas skins não têm cena (`igSceneInfo`) dentro do `.igb`, e o menu só desenha a cena. O criador de mannequin agora cria essa cena ao gravar ou exportar. Confirmado no jogo. Para consertar um mannequin antigo invisível, gere-o de novo.
+- **Aviso novo em Problemas**: trigger de arma sem `name = bolton` (a arma não aparece no jogo).
+- **Editor de animação — Importar animação (.igb)**: abre animações soltas, como as que os modders distribuem, para ver, editar e gravar no conjunto do personagem.
+- **Mixer de animação — Carregar conjunto**: abre um conjunto de qualquer pasta, ou vários `.igb` soltos de uma vez, para copiar animações dele (só leitura).
+- **Editor de código de trigger — blocos prontos**: efeito, som, som em loop, rastro, dano, arma na mão, projétil e outros, já com as pastas do personagem.
 
 ## 🆕 Novidades da Versão 2.2.1 — Criador de mannequin
 

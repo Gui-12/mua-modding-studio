@@ -598,6 +598,9 @@ def lint(proj: Project, root: Node | None, errors: list[xmlb.XmlbError], char: C
     moves = {(m.get("name") or "").lower() for m in root.children if m.name == "FightMove"} | (common_moves or set()) | BUILTIN_MOVES
     is_ps = root.name.lower() == "powerstyle"
     for n in root.walk():
+        if is_ps and n.name.lower() == "trigger" and n.get("model") and n.get("boltslot") and not any(
+                n.get(k) for k in ("name", "inherit", "type")):
+            out.append((n.line, "aviso", "trigger de arma sem 'name = bolton': a arma não aparece no jogo"))
         for k, v in n.attrs:
             kl = k.lower()
             if "\n" in v:

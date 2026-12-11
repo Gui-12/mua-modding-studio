@@ -1081,8 +1081,14 @@ class AnimMixer(tk.Toplevel):
             f.grid(row=0, column=col, sticky="nsew")
             cb = SearchCombo(f, values=self.labels)
             cb.pack(fill="x")
-            sb_ = ttk.Combobox(f, state="readonly")
-            sb_.pack(fill="x", pady=6)
+            srow = ttk.Frame(f)
+            srow.pack(fill="x", pady=6)
+            sb_ = ttk.Combobox(srow, state="readonly")
+            sb_.pack(side="left", fill="x", expand=True)
+            lb_btn = th.Button(srow, text="Carregar conjunto...", command=lambda k=key: self.load_external(k))
+            lb_btn.pack(side="left", padx=(6, 0))
+            th.tooltip(lb_btn, "Abre um conjunto (.igb) de qualquer pasta do computador, ou vários .igb de animação solta "
+                               "de uma vez, para copiar animações dele (só leitura)")
             pane = th.DetailPane(f, "film", "Nenhum set aberto", "Escolha um personagem acima para ver as animações do set dele.",
                                  bg=th.PANEL)
             pane.pack(fill="both", expand=True)
@@ -1097,7 +1103,7 @@ class AnimMixer(tk.Toplevel):
             bar.set_enabled(False)
             lb.tv.bind("<<TreeviewSelect>>", lambda e, b=bar, l=lb: b.set_enabled(bool(l.curselection())), add="+")
             lb.tv.bind("<Double-1>", lambda e, k=key: self.preview(k))
-            self.side[key] = {"char": cb, "set": sb_, "list": lb, "sets": [], "names": [], "pane": pane}
+            self.side[key] = {"char": cb, "set": sb_, "list": lb, "sets": [], "names": [], "pane": pane, "ext": None}
             cb.bind("<<ComboboxSelected>>", lambda e, k=key: self.char_changed(k))
             sb_.bind("<<ComboboxSelected>>", lambda e, k=key: self.fill(k))
         mid = ttk.Frame(body, padding=10)
@@ -1121,6 +1127,8 @@ class AnimMixer(tk.Toplevel):
 
     def _set(self, key):
         s = self.side[key]
+        if s["ext"]:
+            return s["ext"]["paths"][0]
         i = s["set"].current()
         return s["sets"][i] if 0 <= i < len(s["sets"]) else None
 
@@ -1128,8 +1136,68 @@ class AnimMixer(tk.Toplevel):
         self.configure(cursor="watch" if on else "")
         self.update_idletasks()
 
+    def _src(self, key, name: str) -> str | None:
+        """Arquivo de onde vem a animação 'name' deste lado (o set, ou o .igb solto que a contém)."""
+        s = self.side[key]
+        if s["ext"]:
+            return s["ext"]["src"].get(name)
+        return self._set(key)
+
+    def _ext_refuse(self, key) -> bool:
+        if self.side[key]["ext"]:
+            self.msg.configure(text="Este lado é um conjunto carregado do computador: ele só serve de origem "
+                                    "(copie dele, visualize ou extraia). Para mexer, escolha um personagem.")
+            return True
+        return False
+
+    def load_external(self, key):
+        """Carregar conjunto: um set .igb de qualquer pasta, ou vários .igb de animação solta (viram um conjunto só)."""
+        paths = filedialog.askopenfilenames(parent=self, title="Conjunto de animações (.igb) - pode escolher vários soltos",
+                                            filetypes=[("Animações IGB", "*.igb"), ("Todos os arquivos", "*.*")])
+        if not paths:
+            return
+        paths = [os.path.abspath(p) for p in paths]
+        src: dict[str, str] = {}
+        bad, dup = [], []
+        self.busy(True)
+        try:
+            for p in paths:
+                try:
+                    names = self.tools.names(p)
+                except Exception as e:
+                    bad.append(f"{os.path.basename(p)}: {e}")
+                    continue
+                if not names:
+                    bad.append(f"{os.path.basename(p)}: nenhuma animação")
+                for n in names:
+                    if n in src:
+                        dup.append(f"{n} ({os.path.basename(p)})")
+                    else:
+                        src[n] = p
+        finally:
+            self.busy(False)
+        if not src:
+            return messagebox.showerror("Carregar conjunto", "Nenhuma animação lida.\n\n" + "\n".join(bad), parent=self)
+        used = [p for p in paths if p in src.values()]
+        label = (os.path.basename(used[0]) if len(used) == 1
+                 else f"{len(used)} arquivos soltos  ({os.path.basename(os.path.dirname(used[0]))})")
+        s = self.side[key]
+        s["ext"] = {"paths": used, "src": src, "label": label}
+        s["sets"] = []
+        s["char"].set("")
+        s["set"].configure(values=["[do computador] " + label])
+        s["set"].current(0)
+        self.fill(key)
+        note = f"Carregado: {label} ({len(src)} animações, só leitura)."
+        if dup:
+            note += "  Nomes repetidos ignorados: " + ", ".join(dup[:6]) + ("..." if len(dup) > 6 else "")
+        if bad:
+            note += "  Não lidos: " + "; ".join(bad[:4])
+        self.msg.configure(text=note)
+
     def char_changed(self, key):
         s, c = self.side[key], self._char(key)
+        s["ext"] = None
         s["sets"] = self.tools.char_sets(c) if c else []
         s["set"].configure(values=[os.path.basename(p) for p in s["sets"]])
         s["set"].set("")
@@ -1144,6 +1212,17 @@ class AnimMixer(tk.Toplevel):
         s["names"] = []
         s["pane"].show(bool(sp))
         if not sp:
+            return
+        if s["ext"]:
+            table = self.tools.enums(self.app.proj)
+            by_name: dict[str, list[str]] = {}
+            for e, n in table.items():
+                by_name.setdefault(n, []).append(e)
+            loose = len(s["ext"]["paths"]) > 1
+            s["names"] = sorted(s["ext"]["src"])
+            for n in s["names"]:
+                en = ", ".join(by_name.get(n, [])) or "fora da shared_anims!"
+                s["list"].add(n, en, os.path.basename(s["ext"]["src"][n]) if loose else "", bad=n not in by_name)
             return
         self.busy(True)
         try:
@@ -1188,7 +1267,8 @@ class AnimMixer(tk.Toplevel):
 
     def preview(self, key):
         """Abre a animação escolhida tocando (no corpo do dono do set ou do personagem do outro lado)."""
-        names, sp = self.picked(key), self._set(key)
+        names = self.picked(key)
+        sp = self._src(key, names[0]) if names else None
         if not names or not sp:
             return self.msg.configure(text="Escolha uma animação na lista para visualizar.")
         other = self._char("B" if key == "A" else "A")
@@ -1199,7 +1279,7 @@ class AnimMixer(tk.Toplevel):
             messagebox.showerror("Prévia de animação", f"Não consegui abrir a prévia: {e}", parent=self)
 
     def valid_name(self, key, name: str) -> bool:
-        c = self._char(key)
+        c = self._char(key) or self.app
         if not re.fullmatch(r"[a-z0-9_]+", name):
             messagebox.showerror("Nome inválido", "Use letras minúsculas, números e _.", parent=self)
             return False
@@ -1225,6 +1305,8 @@ class AnimMixer(tk.Toplevel):
         return True
 
     def copy(self, src, dst):
+        if self._ext_refuse(dst):
+            return
         names, ssp, dsp = self.picked(src), self._set(src), self._set(dst)
         if not names or not ssp or not dsp:
             return self.msg.configure(text="Selecione as animações de um lado e um set do outro.")
@@ -1245,11 +1327,13 @@ class AnimMixer(tk.Toplevel):
                 continue
             if new in have:
                 drop.add(new)
-            adds.append((ssp, n, new))
+            adds.append((self._src(src, n), n, new))
         if adds:
             self.run(dst, drop, adds, f"{len(adds)} animação(ões) copiadas: " + ", ".join(f"{a}->{b}" if a != b else a for _, a, b in adds))
 
     def rename(self, key):
+        if self._ext_refuse(key):
+            return
         names, sp = self.picked(key), self._set(key)
         if len(names) != 1:
             return self.msg.configure(text="Selecione uma animação para renomear.")
@@ -1263,6 +1347,8 @@ class AnimMixer(tk.Toplevel):
             self.run(key, {names[0]}, [(sp, names[0], new)], f"{names[0]} renomeada para {new}")
 
     def delete(self, key):
+        if self._ext_refuse(key):
+            return
         names = self.picked(key)
         if names and messagebox.askyesno("Remover", f"Remover {len(names)} animação(ões) deste set?\n\n" + ", ".join(names), parent=self):
             self.run(key, set(names), [], f"{len(names)} animação(ões) removidas")
@@ -1277,7 +1363,12 @@ class AnimMixer(tk.Toplevel):
         out = os.path.join(out, os.path.splitext(os.path.basename(sp))[0])
         self.busy(True)
         try:
-            done = self.tools.extract_to(sp, names, out)
+            by_file: dict[str, list[str]] = {}
+            for n in names:
+                by_file.setdefault(self._src(key, n), []).append(n)
+            done = []
+            for f, ns in by_file.items():
+                done += self.tools.extract_to(f, ns, out)
         except Exception as e:
             self.busy(False)
             return messagebox.showerror("Extrair", str(e), parent=self)
