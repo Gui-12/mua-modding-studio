@@ -4928,6 +4928,8 @@
   "Instalado.": "Installed.",
   "Escolha a pasta do jogo.": "Choose the game folder.",
   "Essa pasta não existe.": "That folder does not exist.",
-  "Pasta do jogo": "Game folder"
+  "Pasta do jogo": "Game folder",
+  "Marcações ▸": "Flags ▸",
+  "Marcações ▾": "Flags ▾"
  }
 }

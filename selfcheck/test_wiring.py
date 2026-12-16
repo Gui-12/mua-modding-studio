@@ -16,6 +16,11 @@ WRITE_PATHS = [
     ("spawner/ui.py", "apply"),
     ("spawner/ui.py", "_apply_plans"),
     ("spawner/ui.py", "scen_apply"),
+    ("simulador/ui.py", "_obj_apply"),
+    ("simulador/ui.py", "new_arena"),
+    ("simulador/ui.py", "_disc_apply"),
+    ("simulador/ui.py", "apply"),
+    ("simulador/ui.py", "new_sim"),
 ]
 
 

@@ -81,6 +81,13 @@ def _tree(parent, cols, heads, widths, stretch=(), show="tree headings", mode="b
     return f, t
 
 
+
+def _autowrap(label, pad=24):
+    """Texto longo que quebra de linha conforme a largura que o rótulo recebe (em vez de ser cortado)."""
+    label.bind("<Configure>", lambda e: label.configure(wraplength=max(120, e.width - pad)), add="+")
+    return label
+
+
 class SimWindow(tk.Toplevel):
     def __init__(self, host, master=None):
         super().__init__(master or (host if isinstance(host, tk.Misc) else tk._get_default_root()))
@@ -442,9 +449,9 @@ class SimWindow(tk.Toplevel):
         _lbl(top, "OBJETIVO DESTA MISSÃO", "dim", th.UI_XS).pack(fill="x", padx=8, pady=(4, 2))
         self.obj_txt = extras._text(top, height=4)
         self.obj_txt.pack(fill="x", padx=8)
-        _lbl(top, "REGRAS PRESAS A UM HERÓI OU VILÃO NOS SCRIPTS DA ARENA  (verde = vale nesta missão; amarelo = "
-                  "feita para um personagem que não está no mod; duplo clique = abrir o script)", "dim", th.UI_XS
-             ).pack(fill="x", padx=8, pady=(8, 2))
+        _autowrap(_lbl(top, "REGRAS PRESAS A UM HERÓI OU VILÃO NOS SCRIPTS DA ARENA  (verde = vale nesta missão; amarelo = "
+                            "feita para um personagem que não está no mod; duplo clique = abrir o script)", "dim", th.UI_XS)
+                  ).pack(fill="x", padx=8, pady=(8, 2))
         # embaixo da tabela (de baixo para cima): aviso e trocas; a tabela fica com o resto
         self.obj_lbl = _lbl(top, "", "dim", th.UI_XS, wraplength=th.px(900))
         self.obj_lbl.pack(side="bottom", fill="x", padx=8, pady=(0, 2))
@@ -604,6 +611,8 @@ class SimWindow(tk.Toplevel):
         try:
             core.apply(self.proj, changes, [], label)
         except Exception as e:  # noqa: BLE001
+            import crashlog
+            crashlog.log_exception("Simulations: Objetivo", e)
             return messagebox.showerror("Objetivo", f"Nada foi gravado: {e}", parent=self)
         core._ARENA.clear()
         if hasattr(self.host, "editors"):
@@ -684,7 +693,7 @@ class SimWindow(tk.Toplevel):
                                          on_double=self._map_double, on_drop=self._map_drop)
         self.mapc.configure(height=th.px(260))
         self.mapc.pack(fill="both", expand=True, padx=6, pady=4)
-        _lbl(tabf, "INIMIGOS DA MISSÃO  (Ctrl/Shift = vários; Delete = remover)", "dim", th.UI_XS).pack(
+        _autowrap(_lbl(tabf, "INIMIGOS DA MISSÃO  (Ctrl/Shift = vários; Delete = remover)", "dim", th.UI_XS)).pack(
             fill="x", padx=6, pady=(4, 2))
         self.slot_lbl = _lbl(tabf, "", "dim", th.UI_XS, wraplength=th.px(700))
         self.slot_lbl.pack(side="bottom", fill="x", padx=6, pady=(0, 4))
@@ -718,8 +727,17 @@ class SimWindow(tk.Toplevel):
         fl.add(th.Button(fl, text="Duplicar", command=self.spawn_dup))
         fl.add(th.Button(fl, text="Remover", command=self.spawn_del))
         self.flags = {}
-        ff = th.Flow(rf, gap=2)
-        ff.pack(side="bottom", fill="x", padx=8)
+        ff = th.Flow(rf, gap=2)  # as marcações ficam recolhidas: sem isso a lista de NPCs some em telas de 768 px
+        flag_btn = th.Button(rf, text="Marcações ▸", command=lambda: toggle_flags())
+        flag_btn.pack(side="bottom", anchor="w", padx=8, pady=(2, 2))
+
+        def toggle_flags():
+            if ff.winfo_manager():
+                ff.pack_forget()
+                flag_btn.configure(text="Marcações ▸")
+            else:
+                ff.pack(side="bottom", fill="x", padx=8, after=flag_btn)
+                flag_btn.configure(text="Marcações ▾")
         for k, lab in (("villain", "chefe"), ("disabled", "desligado"), ("neutral", "neutro"), ("smart", "smart"),
                        ("nograb", "não agarra"), ("undying", "não morre"), ("damagereduction25", "-25% dano"),
                        ("damagereduction50", "-50% dano"), ("damagereduction75", "-75% dano")):
@@ -734,7 +752,6 @@ class SimWindow(tk.Toplevel):
             _lbl(ed, lab, "dim", th.UI_S).grid(row=r, column=c * 2, sticky="w", pady=2)
             self.sv[k] = tk.StringVar()
             ttk.Entry(ed, textvariable=self.sv[k], width=5).grid(row=r, column=c * 2 + 1, sticky="w", padx=(2, 8))
-        _lbl(rf, "INIMIGO SELECIONADO", "dim", th.UI_XS).pack(side="bottom", fill="x", padx=8, pady=(6, 0))
         self.chosen_lbl = _lbl(rf, "Escolhido: nenhum", "accent", th.UI_S, wraplength=th.px(340))
         self.chosen_lbl.pack(side="bottom", fill="x", padx=8, pady=(2, 2))
         lf = tk.Frame(rf, bg=th.PANEL)
@@ -1258,6 +1275,8 @@ class SimWindow(tk.Toplevel):
         try:
             na = arena.new_arena(self.proj, self.root_node, maps[res["i"]]["zone"], res["key"], res["title"])
         except Exception as e:  # noqa: BLE001
+            import crashlog
+            crashlog.log_exception("Simulations: Arena nova", e)
             return messagebox.showerror("Arena nova", str(e), parent=self)
         self._use_new_arena(na)
 
@@ -1391,6 +1410,8 @@ class SimWindow(tk.Toplevel):
         try:
             core.apply(self.proj, changes, [], label)
         except Exception as e:
+            import crashlog
+            crashlog.log_exception("Simulations: Disco", e)
             return messagebox.showerror("Disco", f"Nada foi gravado: {e}", parent=self)
         if hasattr(self.host, "editors"):
             try:
@@ -1461,6 +1482,8 @@ class SimWindow(tk.Toplevel):
         try:
             core.apply(self.proj, p.changes, p.copies, ("nova " if not self.orig_name else "") + p.name)
         except Exception as e:
+            import crashlog
+            crashlog.log_exception("Simulations: Aplicar", e)
             return messagebox.showerror("Aplicar", f"Nada foi gravado: {e}", parent=self)
         if hasattr(self.host, "editors"):
             try:
@@ -1559,6 +1582,8 @@ class SimWindow(tk.Toplevel):
         try:
             c, nf = core.new_from(self.proj, self.root_node, base, res["name"], res["folder"] or res["name"][2:])
         except Exception as e:
+            import crashlog
+            crashlog.log_exception("Simulations: Nova simulation", e)
             return messagebox.showerror("Nova simulation", str(e), parent=self)
         if res["hero"] > 0:
             n = self.hero_items[res["hero"] - 1]
