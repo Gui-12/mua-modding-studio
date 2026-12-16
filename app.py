@@ -2170,7 +2170,8 @@ class App(th.ctk.CTk):
             tab.edit_color()
 
     def run_selfcheck(self):
-        """Ajuda › Verificar instalação: roda `python -m selfcheck` na pasta do jogo (só leitura) e mostra o resultado."""
+        """Ajuda › Verificar instalação: roda `python -m selfcheck --rapido` na pasta do jogo (só leitura) e mostra o resultado.
+        A verificação completa (com as janelas) é `Run Selfcheck.bat`."""
         import subprocess
         import threading
         top = tk.Toplevel(self)
@@ -2184,7 +2185,7 @@ class App(th.ctk.CTk):
 
         def work():
             try:
-                p = subprocess.run([sys.executable, "-m", "selfcheck", "--game", self.proj.root], cwd=here,
+                p = subprocess.run([sys.executable, "-m", "selfcheck", "--rapido", "--game", self.proj.root], cwd=here,
                                    capture_output=True, text=True, encoding="utf-8", errors="replace")
                 text = (p.stdout or "") + (p.stderr or "")
             except Exception as e:  # noqa: BLE001

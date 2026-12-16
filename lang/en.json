@@ -4930,6 +4930,15 @@
   "Essa pasta não existe.": "That folder does not exist.",
   "Pasta do jogo": "Game folder",
   "Marcações ▸": "Flags ▸",
-  "Marcações ▾": "Flags ▾"
+  "Marcações ▾": "Flags ▾",
+  "Não foi possível instalar: ": "Could not install: ",
+  "Não parece a pasta do jogo: falta ": "This doesn't look like the game folder: missing ",
+  "Não foi possível rodar a verificação: {}": "Could not run the check: {}",
+  "{} Python 3.10+   {} tkinter   {} Pillow   {} numpy   (Pillow e numpy: só para a Galeria)": "{} Python 3.10+   {} tkinter   {} Pillow   {} numpy   (Pillow and numpy: Gallery only)",
+  "Português (Brasil)": "Português (Brasil)",
+  "FALHOU  O selfcheck alterou a pasta do jogo (isso nunca deveria acontecer).": "FAILED  The selfcheck changed the game folder (this should never happen).",
+  "Puladas não são falhas: faltou algo opcional (Pillow, numpy, tela ou uma base de comparação).": "Skipped is not failed: something optional was missing (Pillow, numpy, a display or a comparison base).",
+  "{} conferências: {} OK, {} falharam, {} puladas": "{} checks: {} OK, {} failed, {} skipped",
+  "Modo sem o jogo: só as conferências sintéticas rodaram.": "No-game mode: only the synthetic checks ran."
  }
 }

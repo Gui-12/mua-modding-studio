@@ -276,6 +276,9 @@ Getting started is simple. No complicated installation process is required.
 4. Run `Install dependencies.bat` (checks Python 3.10+ with Tkinter and installs Pillow and numpy). Alchemy is optional (Insight viewer).
 5. Run `Run MUA Studio.bat`. See `INSTALL.md` for a step-by-step guide.
 6. The application will launch and be ready to use.
+7. **First run:** a short setup window asks for the game folder (if it can't find it), the language and the theme, and offers to install Pillow/numpy. Nothing is written to your game files.
+8. **Check the install:** *Help › Verify installation...* (quick) or `Run Selfcheck.bat` (full, includes the windows). It only reads your game folder.
+9. **If something breaks:** errors are saved in the `logs\` folder next to the app. Use *Copy report* in the error dialog and send it along; personal paths are masked. Nothing is sent over the network. Module maturity (tested / experimental) is listed in `docs/MATURIDADE.md`.
 
 **That's it!**
 
@@ -607,6 +610,9 @@ Começar a utilizar é simples. Não é necessário realizar uma instalação co
 4. Certifique-se de que Python, Tkinter e a versão necessária do Alchemy estejam instalados.
 5. Execute o arquivo `.bat` disponibilizado.
 6. A aplicação será iniciada e estará pronta para utilização.
+7. **Primeira vez:** uma janela curta pede a pasta do jogo (se não achar sozinha), o idioma e o tema, e oferece instalar Pillow/numpy. Nada é gravado nos arquivos do jogo.
+8. **Conferir a instalação:** *Ajuda › Verificar instalação...* (rápido) ou `Run Selfcheck.bat` (completo, com as janelas). Só lê a pasta do jogo.
+9. **Se algo der errado:** os erros ficam na pasta `logs\` ao lado do programa. Use *Copiar relatório* na caixa de erro e envie; caminhos pessoais saem mascarados. Nada é enviado pela rede. A maturidade de cada módulo (testado / experimental) está em `docs/MATURIDADE.md`.
 
 **Pronto!**
 

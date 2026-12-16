@@ -1,8 +1,8 @@
-"""Verificação do MUA Studio:  python -m selfcheck [--game PASTA] [--synthetic-only] [--record-baseline] [-v]
+"""Verificação do MUA Studio:  python -m selfcheck [--game PASTA] [--synthetic-only] [--rapido] [--record-baseline] [-v]
 
 Roda as conferências em selfcheck/test_*.py. As "sintéticas" geram os próprios dados e não precisam do jogo.
 As "no seu jogo" leem a pasta do jogo SOMENTE para leitura (cópias vão para a pasta temporária) e, no fim,
-confirmamos que nada na pasta do jogo mudou. Código de saída 0 = tudo certo (ou pulado), 1 = algo falhou."""
+confirmamos que nada na pasta do jogo mudou. --rapido deixa de fora as conferências de interface (minutos). Código de saída 0 = tudo certo (ou pulado), 1 = algo falhou."""
 from __future__ import annotations
 
 import os
@@ -41,6 +41,14 @@ class _Result(unittest.TextTestResult):
         self.lines.append(("PULADO", f"{self._name(test)} — {reason}"))
 
 
+def test_files(rapido: bool = False) -> list[str]:
+    """Arquivos de conferência. No modo rápido ficam de fora as de interface (test_ui_*), que abrem janelas e levam minutos."""
+    names = sorted(f for f in os.listdir(os.path.join(HERE, "selfcheck")) if f.startswith("test_") and f.endswith(".py"))
+    if rapido:
+        names = [n for n in names if not n.startswith("test_ui_") or n == "test_uismoke.py"]
+    return names
+
+
 def _find_root(args: list[str]) -> str | None:
     if "--synthetic-only" in args:
         return None
@@ -64,7 +72,8 @@ def main(argv: list[str] | None = None) -> int:
     base.GAME_ROOT = root
     base.RECORD_BASELINE = "--record-baseline" in args
     before = base.snapshot(root) if root else None
-    suite = unittest.defaultTestLoader.discover(os.path.join(HERE, "selfcheck"), pattern="test_*.py", top_level_dir=HERE)
+    suite = unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromName("selfcheck." + n[:-3])
+                               for n in test_files("--rapido" in args))
     import io
     runner = unittest.TextTestRunner(stream=io.StringIO(), verbosity=0, resultclass=_Result)
     result = runner.run(suite)

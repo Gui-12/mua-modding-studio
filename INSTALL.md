@@ -15,6 +15,7 @@
    - Se o Python foi instalado agora, feche a janela e abra uma nova antes de continuar.
 5. Abra com **`Run MUA Studio.bat`**. Os módulos também abrem sozinhos: `Run Character Creator.bat`, `Run NPC Spawner.bat`, `Run Simulations.bat`, `Run Dialogos.bat`, `Run Loadscreens.bat`, `Run Editor de Imagem.bat`.
 6. **Opcional:** Alchemy (`insight.exe`) para o visualizador do Insight. As ferramentas de animação já vêm em `vendor\animation_tools`.
+7. Na primeira abertura, o assistente confere a pasta do jogo, idioma e tema. Para conferir tudo depois: **Ajuda › Verificar instalação...** ou `Run Selfcheck.bat`. Erros ficam em `logs\` (use *Copiar relatório* e envie; nada sai pela rede).
 
 **Observações:** o Editor de Imagem é bem simplificado (para algo complexo use Photoshop ou similar e carregue a imagem). As partes com NPCs são experimentais — faça backup.
 
@@ -26,6 +27,7 @@
 4. Run **`Install dependencies.bat`** (checks Python + Tkinter, installs Pillow and numpy).
 5. Launch **`Run MUA Studio.bat`** (each module also has its own `Run ... .bat`).
 6. **Optional:** Alchemy (`insight.exe`) for the Insight viewer.
+7. On first launch a setup wizard checks the game folder, language and theme. To verify everything later: **Help › Verify installation...** or `Run Selfcheck.bat`. Errors are saved in `logs\` (use *Copy report* and send it; nothing leaves your machine).
 
 **Notes:** the Image Editor is very simplified (use Photoshop or similar for complex edits, then load the image). NPC-related features are experimental — keep backups.
 
