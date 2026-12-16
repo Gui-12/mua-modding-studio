@@ -2842,7 +2842,9 @@ class SheetTab(ttk.Frame):
                        "adiciona traje e troca os ícones dos poderes.",
                        [("Abrir Skins e HUDs", lambda: P.galeria("open_skins", c), True),
                         ("Ícones dos poderes...", lambda: P.galeria("open_icons", c), False),
-                        ("Criar mannequin (pose)...", lambda: P.galeria("make_mannequin", c), False)])
+                        ("Criar mannequin (pose)...", lambda: P.galeria("make_mannequin", c), False),
+                        ("Visualizador de IGB (texturas e Mapa UV)...", lambda: P.galeria("view_skin", c), False),
+                        ("Mapa UV da skin...", lambda: P.galeria("view_skin", c, uv=True), False)])
         self._launcher(self.pages["anims"], "Animações",
                        "Conjuntos de animação deste personagem, com prévia no corpo dele e mixagem com outro personagem.",
                        [("Abrir o Mixer neste personagem", lambda: P.anim_mixer(c), True),
@@ -3942,6 +3944,8 @@ class CopyPowerDialog(tk.Toplevel):
 
 
 def main():
+    import crashlog_ui
+    crashlog_ui.install("MUA Studio")
     start = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.abspath(__file__))
     root_dir = pj.find_game_root(start)
     if not root_dir:
