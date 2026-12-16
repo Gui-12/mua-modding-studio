@@ -43,3 +43,6 @@ falhar, o resto do MUA Studio continua.
   (ver `docs/MATURIDADE.md`).
 - Achado do `selfcheck`: `igbwrite.Appender(data).build()` sem alteração sai 2 bytes maior em cerca de metade dos IGB v8
   (inclusive mannequins); o jogo aceita, mas a garantia "byte-idêntico" só vale para v4, v6 e parte dos v8.
+- **Roster**: `selfcheck/test_ui_galeria_roster.py` (mesma inspeção a 1366×768, dois temas). Corrigido: botões do topo espremidos
+  pelo texto de ajuda (agora os botões são empacotados primeiro e o texto quebra), painel lateral mais largo e "Colocar no lugar
+  selecionado" na largura toda, Esc fecha. Mover/mandar para o banco/colocar passam por `_guard`, então os erros vão para `logs/`.

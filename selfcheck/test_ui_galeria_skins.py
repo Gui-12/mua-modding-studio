@@ -11,16 +11,9 @@ from selfcheck import base, uismoke  # noqa: E402
 
 
 def factory(root):
-    """Abre a janela sobre um 'host' mínimo (a mesma coisa que o Criador avulso faz)."""
-    import anims
     import galeria
-    import project as pj
-    game = base.GAME_ROOT or os.environ.get("MUA_GAME_ROOT") or pj.find_game_root(HERE)
-    root.proj = pj.Project(game)
-    root.created = pj.CreatedProject(root.proj.root, os.path.join(HERE, "criados"))
-    root.anim_tools = anims.AnimTools(root.proj)
-    root.all_characters = lambda: list(root.proj.characters) + list(root.created.characters)
-    root.status = lambda m: None
+    from selfcheck.hosts import make_host
+    make_host(root)
     return galeria.open_skins(root, root.proj.characters[0].name).win
 
 

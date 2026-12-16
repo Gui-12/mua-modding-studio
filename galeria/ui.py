@@ -3909,22 +3909,24 @@ class RosterWindow:
     def __init__(self, host):
         self.host = host
         self.proj = host.proj
-        self.win = win = _toplevel(host, "Roster (lugares do menu)", 1320, 820)
+        self.win = win = _toplevel(host, "Roster (lugares do menu)", 1320, 820, esc=True)
         th.dialog_header(win, "Roster - lugares do menu de seleção")
         top = tk.Frame(win, bg=th.BG)
         top.pack(fill="x", padx=12, pady=(8, 0))
-        self.info = _lbl(top, "", "dim", th.UI_S, bg=th.BG)
-        self.info.pack(side="left", fill="x", expand=True)
+        # botões primeiro: o texto de ajuda (longo) fica com o que sobrar e quebra de linha, em vez de espremer os botões
         th.Button(top, text="Instalar personagem (pasta ou ZIP)...", style="Accent.TButton", command=self.install).pack(side="right")
         th.Button(top, text="Recarregar", command=self.refresh).pack(side="right", padx=6)
         th.Button(top, text="Ver no palco 3D", command=self.open_stage).pack(side="right", padx=6)
+        self.info = _lbl(top, "", "dim", th.UI_S, bg=th.BG, wraplength=th.px(480))
+        self.info.pack(side="left", fill="x", expand=True)
+        top.bind("<Configure>", lambda e: self.info.configure(wraplength=max(th.px(200), e.width - th.px(560))), add="+")
         self.layout_var = tk.StringVar(value="Como no menu")
         body = tk.PanedWindow(win, orient="horizontal", bg=th.BG, sashwidth=6, borderwidth=0)
         body.pack(fill="both", expand=True, padx=12, pady=8)
         self.canvas = tk.Canvas(body, bg=th.mix(th.BG, _STAGE_TINT, .5), highlightthickness=0, borderwidth=0)
         body.add(self.canvas, minsize=th.px(500), width=th.px(960))
         side = tk.Frame(body, bg=th.PANEL)
-        body.add(side, minsize=th.px(260), width=th.px(330))
+        body.add(side, minsize=th.px(340), width=th.px(360))
         lay_row = tk.Frame(side, bg=th.PANEL)
         lay_row.pack(fill="x", padx=10, pady=(10, 0))
         _lbl(lay_row, "Disposição:", "dim", th.UI_S).pack(side="left")
@@ -3947,7 +3949,7 @@ class RosterWindow:
         _lbl(side, "Personagens guardados fora do herostat e os que estão no herostat sem lugar no palco. "
                    "Selecione um lugar e dê duplo clique aqui para colocar.", "dim", th.UI_S,
              wraplength=th.px(300)).pack(fill="x", padx=10)
-        th.Button(side, text="Colocar no lugar selecionado", command=self.from_bench).pack(side="bottom", padx=10, pady=(0, 10), anchor="w")
+        th.Button(side, text="Colocar no lugar selecionado", command=self.from_bench).pack(side="bottom", fill="x", padx=10, pady=(0, 10))
         self.lb = tk.Listbox(side, bg=th.BG, fg=th.FG, selectbackground=th.SEL, font=th.UI_S, borderwidth=0, highlightthickness=0)
         self.lb.pack(fill="both", expand=True, padx=10, pady=6)
         self.lb.bind("<Double-1>", lambda e: self.from_bench())
