@@ -19,3 +19,12 @@ Fluxo de gravação: `wizard.preview()` → `builder.build()` (plano com `errors
 `builder.apply()` (backup + registro em `criados/<nome>.arquivos.json`). Atenção às colisões de número de skin/HUD/mannequin.
 
 Cuidados: `knowledge.py` e os textos do wizard são traduzidos pelo i18n; mexeu nas etapas, mantenha os números "Etapa N de M".
+
+## Verificação e robustez (2026-12-16)
+
+- `selfcheck/test_ui_creator.py` abre a janela a 1366×768 em **todas as etapas** (escolhendo um personagem-base), nos temas escuro e
+  claro, e exige: sem texto cortado, Esc fecha (`esc=True`), tamanho mínimo. Corrigido: filtro de origem da galeria (`CharGallery`,
+  agora `th.Flow`), botões da coluna de poderes (`PowerPanel`, `th.Flow`) e textos longos com `wraplength`.
+- Erros ao gravar (criar personagem, montar poderes, editar poderes) vão para `logs/` (`crashlog.log_exception`) além da caixa de
+  aviso; `selfcheck/test_wiring.py` garante que isso continua assim.
+- Em `python -m creator` (avulso) os erros também aparecem na caixa de erro do MUA Studio (`crashlog_ui.install`).

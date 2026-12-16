@@ -165,7 +165,7 @@ class CharGallery(tk.Frame):
         self.q = tk.StringVar()
         th.SearchEntry(top, self.q, "Procurar personagem (nome ou nome interno)", bg=th.PANEL).pack(fill="x", expand=True)
         self.origin = tk.StringVar(value="")
-        self.ob = tk.Frame(self, bg=th.PANEL)   # filtro de origem numa linha própria (a busca fica com a largura toda)
+        self.ob = th.Flow(self)   # filtro de origem numa linha própria (a busca fica com a largura toda)
         self.ob.pack(fill="x", pady=(0, 6))
         self.count = _lbl(self, "", "dim", th.UI_S)
         self.count.pack(fill="x", pady=(0, 4))
@@ -190,9 +190,10 @@ class CharGallery(tk.Frame):
                 origins.append(o)
         for w in self.ob.winfo_children():
             w.destroy()
-        for o in [""] + origins:
-            th.Radio(self.ob, text=o or "Todos", variable=self.origin, value=o,
-                     command=lambda: self._layout(force=True)).pack(side="left", padx=(0, 8))
+        self.ob.items = []
+        for o in [""] + origins:  # Flow: se não couber, quebra para a linha de baixo em vez de cortar
+            self.ob.add(th.Radio(self.ob, text=o or "Todos", variable=self.origin, value=o,
+                                 command=lambda: self._layout(force=True)))
         for c in self.chars:
             self.cards[id(c)] = self._card(c)
         self._layout(force=True)
@@ -261,7 +262,7 @@ class CharSummary(tk.Frame):
         super().__init__(parent, bg=th.PANEL)
         self.thumbs = thumbs
         self.empty = _lbl(self, "Escolha um personagem na galeria.\nEle não é alterado: tudo é copiado com o nome novo.",
-                          "dim", th.UI_S)
+                          "dim", th.UI_S, wraplength=th.px(300))
         self.empty.pack(fill="x", padx=12, pady=20)
         self.box = tk.Frame(self, bg=th.PANEL)
 

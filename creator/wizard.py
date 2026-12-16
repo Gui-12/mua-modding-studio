@@ -186,7 +186,7 @@ class CreatorWindow(tk.Toplevel):
         self.settings = load_settings()
         self.title("Criar personagem do zero")
         self.configure(bg=th.PANEL)
-        extras.fit(self, 1180, 860, key="creator", esc=False)
+        extras.fit(self, 1180, 860, key="creator", esc=True)
         th.dialog_header(self, "Criar personagem do zero", "people", th.ACCENT)
         self.viewer = viewer.Viewer(self.settings.get("insight", ""))
         self.last_dir = self.settings.get("last_dir", "")
@@ -1066,6 +1066,8 @@ class CreatorWindow(tk.Toplevel):
                 extras.reload_tabs(self.host, written)
         except Exception as e:
             self.configure(cursor="")
+            import crashlog
+            crashlog.log_exception("Criador: criar personagem", e)
             return messagebox.showerror("Criar personagem", str(e), parent=self)
         name = cp.stats.get("name")
         self.host.created.reload_characters()
@@ -1102,6 +1104,8 @@ class CreatorWindow(tk.Toplevel):
             res = {}
             w, warns = powers.apply(new, slots, getattr(self.host, "anim_tools", None), True, result=res)
         except Exception as e:
+            import crashlog
+            crashlog.log_exception("Criador: montar poderes", e)
             return [f"poderes não montados: {e} (o personagem foi criado com os poderes do base)"]
         warns += self._sync_snippet(new, res)
         written += w
@@ -1207,6 +1211,8 @@ class CreatorWindow(tk.Toplevel):
             warns += self._sync_snippet(c, res)
         except Exception as e:
             self.configure(cursor="")
+            import crashlog
+            crashlog.log_exception("Criador: editar poderes", e)
             return messagebox.showerror("Editar poderes", str(e), parent=self)
         self.configure(cursor="")
         snip = getattr(c.proj, "snippets", {}).get(c.name.lower())
