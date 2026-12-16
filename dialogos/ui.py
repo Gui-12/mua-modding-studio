@@ -333,6 +333,8 @@ class DialogWindow(tk.Toplevel):
         try:
             files = core.save_conversation(self.proj, self.cid, root, also_itab=self.itab.get())
         except Exception as e:
+            import crashlog
+            crashlog.log_exception("Diálogos: Salvar", e)
             return messagebox.showerror("Salvar", f"Nada foi gravado: {e}", parent=self)
         self.root_node = root
         self.txt.edit_modified(False)
@@ -682,6 +684,8 @@ class DialogWindow(tk.Toplevel):
             try:
                 added += core.add_huds(self.proj, rel, sks)
             except Exception as e:
+                import crashlog
+                crashlog.log_exception("Diálogos: Pôr retratos no mapa", e)
                 messagebox.showerror("Pôr retratos no mapa", f"{rel}: {e}", parent=self)
         self.refresh_side()
         self.msg.configure(text=f"{len(added)} retrato(s) acrescentados ao pacote do mapa.", fg=th.OK)
@@ -751,6 +755,8 @@ class DialogWindow(tk.Toplevel):
         try:
             note = core.import_voice(self.proj, b, name, wav, gain)
         except Exception as e:
+            import crashlog
+            crashlog.log_exception("Diálogos: Importar voz", e)
             return messagebox.showerror("Importar voz", f"Nada foi gravado: {e}", parent=self)
         if not voice:
             self.txt.insert(f"{i}.end", "\n" + " " * ind + f"(voz: {name})")
@@ -788,6 +794,8 @@ class DialogWindow(tk.Toplevel):
         try:
             line = core.set_char_hero(self.proj, c["file"], c["line"], self.cid, new)
         except Exception as e:
+            import crashlog
+            crashlog.log_exception("Diálogos: Trocar herói", e)
             return messagebox.showerror("Trocar herói", str(e), parent=self)
         self.refresh_callers()
         self.call_lbl.configure(text="Agora: " + line)
@@ -820,6 +828,8 @@ class DialogWindow(tk.Toplevel):
         try:
             new_cid, files = core.duplicate_for_hero(self.proj, self.cid, hero, self.maps[0])
         except Exception as e:
+            import crashlog
+            crashlog.log_exception("Diálogos: Versão para um herói", e)
             return messagebox.showerror("Versão para um herói", f"Nada foi criado: {e}", parent=self)
         done = ""
         if c is None and len([x for x in self.callers if x["role"] != "mapa"]) == 1:
@@ -893,6 +903,8 @@ class DialogWindow(tk.Toplevel):
         try:
             cid, files = core.create_conversation(self.proj, rel, name)
         except Exception as e:
+            import crashlog
+            crashlog.log_exception("Diálogos: Nova conversa", e)
             return messagebox.showerror("Nova conversa", f"Nada foi criado: {e}", parent=self)
         self.q.set("")
         self.fill_list(select=cid)

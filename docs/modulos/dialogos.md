@@ -15,3 +15,15 @@ Fatos-chave (também em `core.py`): o mapa carrega a conversa por `precache type
 
 Cuidados: palavras-chave (`CENA`, `FIM`, `> NOME`) **não são traduzidas**; grave sempre com backup (`checked_bytes`);
 `ScriptError` indica a linha do roteiro com erro.
+
+## Verificação e robustez (2026-12-16)
+
+- `selfcheck/test_ui_dialogos.py`: janela a 1366×768 (sem conversa e com uma conversa aberta, em cada aba lateral — Elenco e retratos,
+  Voz, Quem chama), nos dois temas, sem texto cortado. Nenhum defeito de layout foi encontrado; os testes ficam como proteção.
+- Erros ao gravar (salvar conversa, pôr retratos, importar voz, trocar herói, versão para um herói, nova conversa) vão para
+  `logs/` (`crashlog.log_exception`); `selfcheck/test_wiring.py` garante.
+- `selfcheck/test_game_dialogos.py` confere que as conversas do jogo viram roteiro e voltam iguais. **Achado:** 27 conversas
+  (quase todas `sim/*`) não voltam iguais — o nome de quem fala difere de um nome do herostat só pela caixa (ex.:
+  `INVISIBLEWOMANSimple` x `InvisibleWomanSimple`) e `parse_script` fica com a grafia em MAIÚSCULAS ao salvar. Ficam registradas em
+  `selfcheck/baseline_dialogos.json`; corrigir é trabalho futuro (a regra de `names` em `roteiro.parse_script` precisa preferir a
+  grafia da própria conversa).

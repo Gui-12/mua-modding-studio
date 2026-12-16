@@ -21,6 +21,12 @@ WRITE_PATHS = [
     ("simulador/ui.py", "_disc_apply"),
     ("simulador/ui.py", "apply"),
     ("simulador/ui.py", "new_sim"),
+    ("dialogos/ui.py", "save"),
+    ("dialogos/ui.py", "fix_huds"),
+    ("dialogos/ui.py", "import_wav"),
+    ("dialogos/ui.py", "swap_hero"),
+    ("dialogos/ui.py", "hero_version"),
+    ("dialogos/ui.py", "new_conversation"),
 ]
 
 
