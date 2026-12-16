@@ -157,9 +157,10 @@ class CharGallery(tk.Frame):
 
     CARD_W = 232
 
-    def __init__(self, parent, thumbs: HudThumbs, on_pick, origin_of):
+    def __init__(self, parent, thumbs: HudThumbs, on_pick, origin_of, note_fn=None):
         super().__init__(parent, bg=th.PANEL)
         self.thumbs, self.on_pick, self.origin_of = thumbs, on_pick, origin_of
+        self.note_fn = note_fn   # note_fn(origem) -> texto de aviso para essa origem ('' = nenhum)
         top = tk.Frame(self, bg=th.PANEL)
         top.pack(fill="x", pady=(0, 8))
         self.q = tk.StringVar()
@@ -169,6 +170,8 @@ class CharGallery(tk.Frame):
         self.ob.pack(fill="x", pady=(0, 6))
         self.count = _lbl(self, "", "dim", th.UI_S)
         self.count.pack(fill="x", pady=(0, 4))
+        self.note = _lbl(self, "", "dim", th.UI_S, wraplength=th.px(560))
+        self.note.bind("<Configure>", lambda e: self.note.configure(wraplength=max(120, e.width - 8)), add="+")
         self.sf = th.ScrollFrame(self, bg=th.PANEL)
         self.sf.pack(fill="both", expand=True)
         self.chars: list = []
@@ -241,6 +244,12 @@ class CharGallery(tk.Frame):
         for k in range(cols):
             self.sf.inner.grid_columnconfigure(k, weight=1, uniform="cards")
         self.count.configure(text=f"{len(vis)} de {len(self.chars)} personagens" + (" — nenhum com esse nome" if not vis else ""))
+        note = self.note_fn(self.origin.get()) if self.note_fn else ""
+        self.note.configure(text=note)
+        if note and not self.note.winfo_manager():
+            self.note.pack(fill="x", pady=(0, 4), before=self.sf)
+        elif not note and self.note.winfo_manager():
+            self.note.pack_forget()
 
     def pick(self, c, notify=True):
         old = self._sel_frame()

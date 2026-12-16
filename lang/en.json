@@ -4943,6 +4943,8 @@
   "Abrir completo...": "Open full...",
   "Esta skin não tem esqueleto: não dá para animar.": "This skin has no skeleton: it can't be animated.",
   "Este personagem não tem skin no herostat.": "This character has no skin in the herostat.",
-  "Visualizador embutido indisponível ({}); use os botões da aba.": "Embedded viewer unavailable ({}); use the buttons on the tab."
+  "Visualizador embutido indisponível ({}); use os botões da aba.": "Embedded viewer unavailable ({}); use the buttons on the tab.",
+  "Padrão": "Default",
+  "{} de {} personagens padrão do jogo têm os arquivos nesta pasta.": "{} of {} default game characters have their files in this folder."
  }
 }

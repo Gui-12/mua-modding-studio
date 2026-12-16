@@ -28,3 +28,13 @@ Cuidados: `knowledge.py` e os textos do wizard são traduzidos pelo i18n; mexeu 
 - Erros ao gravar (criar personagem, montar poderes, editar poderes) vão para `logs/` (`crashlog.log_exception`) além da caixa de
   aviso; `selfcheck/test_wiring.py` garante que isso continua assim.
 - Em `python -m creator` (avulso) os erros também aparecem na caixa de erro do MUA Studio (`crashlog_ui.install`).
+
+## Personagens padrão do jogo (origem "Padrão")
+
+`creator/padrao.py` + `creator/padrao.json` (o herostat do 50 Roster Hack sem `default` e `team_character`: os 50 personagens oficiais de
+MUA, XML1 e XML2). Os arquivos deles costumam já estar na pasta do jogo mesmo quando o herostat da pessoa lista só alguns (num
+jogo com mod de DC, por exemplo). O Criador confere cada um (skins em `actors/`, powerstyle e talentos) e os que têm tudo entram na
+galeria da etapa 1 com a origem **Padrão**, e seus poderes ficam disponíveis para copiar (Assistente e Editar poderes). Ao filtrar por
+"Padrão" aparece o aviso "N de 50 ... Faltam: ...". Se o herostat da pessoa lista skins que não existem (ex.: Bishop com 20605/20606
+numa pasta que só tem as oficiais), vale a versão oficial. Nada é gravado no herostat só por aparecerem na lista: só a criação grava.
+Testes: `selfcheck/test_padrao.py` (a lista, pasta sem arquivos, pasta com um personagem completo, e o Criador no jogo real).

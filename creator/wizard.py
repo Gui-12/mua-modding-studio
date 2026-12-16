@@ -16,7 +16,7 @@ import theme as th
 import extras
 import project as pj
 
-from . import builder, knowledge, viewer, powers, ux
+from . import builder, knowledge, viewer, powers, ux, padrao
 from .powers_ui import PowersPanel
 from .catalog_ui import CatalogTab
 from . import catalog
@@ -264,8 +264,27 @@ class CreatorWindow(tk.Toplevel):
         roots = {os.path.normcase(c.proj.root) for c in chars} | {os.path.normcase(self.host.proj.root)}
         if cp is not None and os.path.normcase(cp.root) not in roots:  # a mesma pasta já aberta no MUA Studio não entra duas vezes
             chars += [c for c in cp.characters if c.talents_path and c.powerstyle_path]
+        # personagens padrão do jogo (50 Roster Hack): os arquivos já estão na pasta mesmo quando o herostat não os lista
+        ok, self.padrao_missing = padrao.characters(self.host.proj)
+        oficial = {(c.proj.root, c.name.lower()): c for c in ok}
+        have = {(c.proj.root, c.name.lower()) for c in chars}
+        # quem tem o herostat da pessoa com skins que faltam troca pela versão oficial; quem nem está no herostat entra
+        chars = [oficial.get((c.proj.root, c.name.lower()), c) if c.proj is self.host.proj else c for c in chars]
+        chars += [c for k, c in oficial.items() if k not in have and c.talents_path and c.powerstyle_path]
+        self.padrao_ok = len(ok)
         self._chars_all = chars
         return list(chars)
+
+    def _padrao_note(self, origem: str) -> str:
+        """Aviso sob o filtro "Padrão": quantos dos 50 personagens do jogo têm os arquivos nesta pasta e quais faltam."""
+        if origem != padrao.ORIGEM:
+            return ""
+        total = self.padrao_ok + len(self.padrao_missing)
+        txt = f"{self.padrao_ok} de {total} personagens padrão do jogo têm os arquivos nesta pasta."
+        if self.padrao_missing:
+            nomes = ", ".join(f"{n} ({why})" for n, why in self.padrao_missing[:8])
+            txt += f" Faltam: {nomes}" + (f" e mais {len(self.padrao_missing) - 8}." if len(self.padrao_missing) > 8 else ".")
+        return txt
 
     def set_catalog_root(self, root):
         self.catalog_root = root
@@ -375,7 +394,7 @@ class CreatorWindow(tk.Toplevel):
         right = tk.Frame(split, bg=th.PANEL)
         split.add(left, weight=3)
         split.add(right, weight=2)
-        self.gallery = ux.CharGallery(left, self.thumbs, self._gallery_pick, self._origin_of)
+        self.gallery = ux.CharGallery(left, self.thumbs, self._gallery_pick, self._origin_of, self._padrao_note)
         self.gallery.pack(fill="both", expand=True, padx=(0, 10))
         rh = tk.Frame(right, bg=th.PANEL)
         rh.pack(fill="x", padx=12)
@@ -390,7 +409,7 @@ class CreatorWindow(tk.Toplevel):
 
     def _origin_of(self, c) -> str:
         if c.proj is self.host.proj:
-            return "Seu jogo"
+            return padrao.ORIGEM if c.name.lower() in padrao.names() else "Seu jogo"
         if getattr(c.proj, "kind", "") == "criado":
             return "Criados"
         return getattr(c.proj, "label", "Outro")
