@@ -7,6 +7,7 @@ import tempfile
 import unittest
 
 GAME_ROOT: str | None = None  # definido por selfcheck.__main__ (--game, MUA_GAME_ROOT ou pasta pai)
+RECORD_BASELINE = False  # --record-baseline: as conferências com base de comparação gravam o estado atual
 WATCHED = ("data", "packages", "sounds", "actors")
 
 

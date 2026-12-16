@@ -1,4 +1,4 @@
-"""Verificação do MUA Studio:  python -m selfcheck [--game PASTA] [--synthetic-only] [-v]
+"""Verificação do MUA Studio:  python -m selfcheck [--game PASTA] [--synthetic-only] [--record-baseline] [-v]
 
 Roda as conferências em selfcheck/test_*.py. As "sintéticas" geram os próprios dados e não precisam do jogo.
 As "no seu jogo" leem a pasta do jogo SOMENTE para leitura (cópias vão para a pasta temporária) e, no fim,
@@ -62,6 +62,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Pasta do jogo não encontrada: {root}")
         return 1
     base.GAME_ROOT = root
+    base.RECORD_BASELINE = "--record-baseline" in args
     before = base.snapshot(root) if root else None
     suite = unittest.defaultTestLoader.discover(os.path.join(HERE, "selfcheck"), pattern="test_*.py", top_level_dir=HERE)
     import io
