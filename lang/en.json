@@ -4916,6 +4916,18 @@
   "Experimental": "Experimental",
   "Ainda não confirmado no jogo.": "Not yet confirmed in the game.",
   "ainda não confirmado no jogo.": "not yet confirmed in the game.",
-  "Experimental: ": "Experimental: "
+  "Experimental: ": "Experimental: ",
+  "Bem-vindo ao MUA Studio": "Welcome to MUA Studio",
+  "Vamos começar": "Let's get started",
+  "Escolha a pasta do jogo (a que tem as pastas data e packages).": "Choose the game folder (the one with the data and packages folders).",
+  "Procurar...": "Browse...",
+  "Instalar Pillow e numpy": "Install Pillow and numpy",
+  "Começar": "Start",
+  "Idioma e tema valem a partir da próxima abertura.": "Language and theme apply the next time you open the app.",
+  "Instalando... (pode levar um minuto)": "Installing... (may take a minute)",
+  "Instalado.": "Installed.",
+  "Escolha a pasta do jogo.": "Choose the game folder.",
+  "Essa pasta não existe.": "That folder does not exist.",
+  "Pasta do jogo": "Game folder"
  }
 }

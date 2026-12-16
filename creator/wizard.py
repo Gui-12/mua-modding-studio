@@ -195,7 +195,8 @@ class CreatorWindow(tk.Toplevel):
         self.step = 0
         self._job = None
         self.rows: list[SkinRow] = []
-        self.catalog_root = self.settings.get("catalog_root") or (catalog.DEFAULT_BASE if os.path.isdir(catalog.DEFAULT_BASE) else "")
+        import toolpaths
+        self.catalog_root = self.settings.get("catalog_root") or (toolpaths.get("jogo_base") or "")
         self.cat_proj = self._load_catalog_proj(self.catalog_root)
         self._chars_all = None   # lista de personagens calculada uma vez (talents_path relê os pacotes a cada chamada)
         self.chars = [c for c in self._all_chars() if c.skins and not c.is_npc]

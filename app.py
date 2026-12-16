@@ -3969,15 +3969,12 @@ class CopyPowerDialog(tk.Toplevel):
 
 def main():
     import crashlog_ui
+    import primeiro_uso as pu
     crashlog_ui.install("MUA Studio")
-    start = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.abspath(__file__))
-    root_dir = pj.find_game_root(start)
+    root_dir = pu.resolve_game_root(sys.argv, pu.read_settings(), os.path.dirname(os.path.abspath(__file__)))
     if not root_dir:
-        tmp = tk.Tk()
-        tmp.withdraw()
-        root_dir = filedialog.askdirectory(title="Escolha a pasta do jogo (a que contem data e packages)")
-        tmp.destroy()
-        if not root_dir or not pj.find_game_root(root_dir):
+        root_dir = pu.run_wizard()  # primeiro uso: escolhe a pasta do jogo, confere dependências, idioma e tema
+        if not root_dir:
             return
     App(root_dir).mainloop()
 
