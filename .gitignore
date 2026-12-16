@@ -19,3 +19,5 @@ pose_presets.json
 *.bak
 herostat_guardados/historico/
 creator/gerados/
+.superpowers/
+logs/
