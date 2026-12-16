@@ -16,6 +16,7 @@ falhar, o resto do MUA Studio continua.
 | Animação | `anim.py` (esqueleto + pesos + `pose`), `animedit.py`/`animedit_ui.py` (cortar, loop, velocidade, espelhar, girar) | |
 | Testador de golpes | `moves.py` (executa FightMove), `scene.py` (`MoveScene`, `Sounds`), `fx.py` (efeitos aproximados), `timeline.py` (régua/trilhas), `event_edit.py` (editar triggers/animação/código), `power_picker.py` (catálogo leve) | |
 | Mannequin | `mannequin.py` (congelar pose, virar, gravar), `mannequin_ui.py` (1648: janela, boltons, ossos, presets) | |
+| Mapa UV | `uvmap.py` (sem tk: grupos por textura, ilhas do molde, `pick` tela→UV, máscara, textura pintada), `uvmap_ui.py` (`UvTool`) | opção "Mapa UV" do `IgbViewer`; importado só quando liga. Pinta a seleção trocando `mesh.tex` (CPU e GPU); `restore()` devolve as originais. "Editar esta parte": `crop_part` (máscara alargada 2 px, resto transparente) -> Editor de Imagem -> `merge_part` (só RGB dentro da máscara, alfa original) -> `core.replace_igb_texture`; textura achada por conteúdo (`_slot`). `igb.replace_skin_texture` mantém os bytes dos blocos DXT 4x4 que não mudaram |
 | UI | `ui.py` (4720): `ModelView`, `HScroll`, `IgbViewer`, `CharacterWindow` (trajes), `IconsDialog`, `RosterWindow`, `StageWindow`, `InstallDialog`, `CheckWindow`, `MoveTester`, `AnimPreview`, `SkinPackDialog`, diálogos de texturas | |
 
 ## Cuidados
@@ -29,3 +30,16 @@ falhar, o resto do MUA Studio continua.
 - Mannequin gravado em `ui/models/mannequin/<número>01.igb`.
 - O menu só desenha o `igSceneInfo` do arquivo. Skins de `actors/` sem cena (só `igAnimationDatabase`) viravam mannequin
   invisível: `mannequin.ensure_scene` / `igbwrite.scene_from_skin` criam a cena (malha parada, sem pesos) ao gravar.
+
+## Verificação e robustez (2026-12-16)
+
+- **Skins e HUDs** passa no `selfcheck` (`selfcheck/test_ui_galeria_skins.py`): janela a 1366×768 nos temas escuro e claro, sem
+  texto cortado, com Esc fechando (`_toplevel(..., esc=True)`) e com tamanho mínimo.
+- Erros inesperados dentro de `_guard` (todas as ações que gravam: trocar skin/HUD, renomear, adicionar traje...) agora também
+  vão para `logs/AAAA-MM-DD.log` (`crashlog.log_exception`), além da caixa de aviso ao usuário.
+- Cores fixas: as das etiquetas sobre imagens ficaram nomeadas no topo de `galeria/ui.py` (`_OVERLAY_BG`, `_OVERLAY_FG`,
+  `_STAGE_TINT`, `_PLATE_TINT`); o resto usa `theme.py`. O `selfcheck` impede que o número de `#rrggbb` suba.
+- Selo de maturidade: `galeria.mapa_uv` é **experimental**; `galeria.mannequin*` e `galeria.modelo_invisivel` foram testados no jogo
+  (ver `docs/MATURIDADE.md`).
+- Achado do `selfcheck`: `igbwrite.Appender(data).build()` sem alteração sai 2 bytes maior em cerca de metade dos IGB v8
+  (inclusive mannequins); o jogo aceita, mas a garantia "byte-idêntico" só vale para v4, v6 e parte dos v8.

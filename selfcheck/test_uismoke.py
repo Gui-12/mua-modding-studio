@@ -55,6 +55,42 @@ class Uismoke(unittest.TestCase):
         self.assertTrue(any("Esc" in i for i in issues), issues)
         self.assertTrue(any("tamanho mínimo" in i for i in issues), issues)
 
+    def test_widget_inside_scrollable_canvas_is_not_flagged_below_the_edge(self):
+        def factory(root):
+            win = self._clean(root)
+            canvas = tk.Canvas(win, height=50)
+            canvas.pack(fill="x")
+            inner = tk.Frame(canvas)
+            canvas.create_window(0, 0, window=inner, anchor="nw")
+            for i in range(60):
+                tk.Label(inner, text=f"linha {i}").pack()
+            return win
+        issues = uismoke.inspect(factory, theme=None)
+        self.assertFalse(any("borda de baixo" in i for i in issues), issues)
+
+    def test_widget_below_the_edge_outside_a_canvas_is_flagged(self):
+        def factory(root):
+            win = self._clean(root)
+            for i in range(80):
+                tk.Label(win, text=f"linha solta {i}").pack()
+            return win
+        issues = uismoke.inspect(factory, theme=None)
+        self.assertTrue(any("borda de baixo" in i for i in issues), issues)
+
+    def test_both_theme_modes_open(self):
+        for modo in ("dark", "light"):
+            issues = uismoke.inspect(self._themed, theme=modo)
+            self.assertEqual([i for i in issues if "exceção" in i], [], modo)
+
+    @staticmethod
+    def _themed(root):
+        import theme as th
+        win = tk.Toplevel(root)
+        win.bind("<Escape>", lambda e: win.destroy())
+        win.minsize(300, 200)
+        th.Button(win, text="Botão do tema").pack()
+        return win
+
     def test_reports_exception_from_factory(self):
         def factory(root):
             raise RuntimeError("quebrou ao abrir")

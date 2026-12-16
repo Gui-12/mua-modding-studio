@@ -16,6 +16,32 @@ def view_igb(host, path: str | None = None):
     return IgbViewer(host, path)
 
 
+def view_skin(host, char=None, uv: bool = False, skin: str | None = None, book=None):
+    """Visualizador de IGB já com a skin do personagem (1º traje ou `skin`); uv=True liga o Mapa UV."""
+    import os
+    from .ui import IgbViewer
+    from . import core
+    path = None
+    if char is not None:
+        try:
+            if isinstance(char, str):
+                book, name = core.as_book(book or host.proj), char
+            else:
+                book, name = core.book_for(char), char.name
+            if skin is None:
+                st = core.hero(book.root(), name)
+                cs = core.costumes(st) if st is not None else []
+                skin = cs[0][1] if cs else None
+            if skin:
+                path = core.skin_path(book.proj, skin)
+        except Exception:  # noqa: BLE001  sem skin achada: abre o visualizador vazio
+            path = None
+    v = IgbViewer(host, path if path and os.path.isfile(path) else None)
+    if uv:
+        v.enable_uv()
+    return v
+
+
 def open_skins(host, name: str | None = None):
     from .ui import CharacterWindow
     return CharacterWindow(host, name)

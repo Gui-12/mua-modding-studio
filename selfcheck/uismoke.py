@@ -34,17 +34,35 @@ def _wrapping(w) -> bool:
         return False
 
 
+def _is_text_widget(w) -> bool:
+    return any(c.__name__ in _TEXT_CLASSES for c in type(w).__mro__)
+
+
+def _in_canvas(w) -> bool:
+    """Dentro de uma área rolável (Canvas): o que passa da borda ali é alcançado rolando."""
+    p = w.master
+    while p is not None:
+        if isinstance(p, tk.Canvas):
+            return True
+        p = getattr(p, "master", None)
+    return False
+
+
 def inspect(factory, size=(1366, 768), scale=1.25, theme: str | None = "dark") -> list[str]:
     issues: list[str] = []
     ctk = None
     old_scale = None
+    orig_mode = None
+    th = None
     if theme is not None:
-        import theme as th
+        import theme as th_
+        th = th_
         ctk = th.ctk
-        if th.MODE != theme:
-            th.switch_mode(theme)
         root = ctk.CTk()
         th.setup(root)
+        orig_mode = th.MODE
+        if th.MODE != theme:
+            th.switch_mode(root, theme)
         try:
             old_scale = (ctk.ScalingTracker.get_widget_scaling(root), ctk.ScalingTracker.get_window_scaling(root))
             ctk.set_widget_scaling(scale)
@@ -73,13 +91,19 @@ def inspect(factory, size=(1366, 768), scale=1.25, theme: str | None = "dark") -
         top = win.winfo_rooty()
         for w_ in _walk(win):
             txt = _text(w_)
-            if not txt or not w_.winfo_ismapped() or type(w_).__name__ not in _TEXT_CLASSES and not any(
-                    c.__name__ in _TEXT_CLASSES for c in type(w_).__mro__):
+            if not txt or not _is_text_widget(w_):
                 continue
+            if any(c.__module__.startswith("customtkinter") for c in type(w_.master).__mro__):
+                continue  # o rótulo interno de um widget CTk: quem reporta é o próprio widget
             short = txt.replace("\n", " ")[:40]
+            if not w_.winfo_ismapped():
+                par = w_.master
+                if w_.winfo_manager() and par is not None and par.winfo_ismapped() and not _in_canvas(w_):
+                    issues.append(f"sem espaço na janela (fora da borda de baixo): {type(w_).__name__} '{short}'")
+                continue
             if not _wrapping(w_) and w_.winfo_width() + 2 < w_.winfo_reqwidth():
                 issues.append(f"texto cortado: {type(w_).__name__} '{short}' ({w_.winfo_width()} < {w_.winfo_reqwidth()} px)")
-            if w_.winfo_rooty() + w_.winfo_height() > top + wh + 2:
+            if w_.winfo_rooty() + w_.winfo_height() > top + wh + 2 and not _in_canvas(w_):
                 issues.append(f"passa da borda de baixo: {type(w_).__name__} '{short}'")
         if not win.bind("<Escape>"):
             issues.append("Esc não fecha a janela (sem bind de <Escape>)")
@@ -99,8 +123,37 @@ def inspect(factory, size=(1366, 768), scale=1.25, theme: str | None = "dark") -
             root.destroy()
         except tk.TclError:
             pass
+        if th is not None and orig_mode and th.MODE != orig_mode:
+            try:
+                r2 = tk._default_root
+                if r2 is not None:
+                    th.switch_mode(r2, orig_mode)
+            except Exception:
+                pass
         if ctk is not None and old_scale:
             try:
                 ctk.set_widget_scaling(1.0)
             except Exception:
                 pass
+
+
+def run_isolated(target: str, theme: str = "dark", timeout: int = 120) -> list[str]:
+    """Roda `inspect` num processo novo (o tema claro e o escuro não convivem bem no mesmo processo).
+    target = "selfcheck.test_ui_x:factory". Devolve a lista de problemas (ou o erro do processo como problema)."""
+    import json
+    import os
+    import subprocess
+    import sys
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    code = ("import sys, json, importlib; sys.path.insert(0, %r); mod, fn = %r.split(':'); "
+            "f = getattr(importlib.import_module(mod), fn); from selfcheck import uismoke; "
+            "print('@@' + json.dumps(uismoke.inspect(f, theme=%r)))" % (here, target, theme))
+    try:
+        p = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", cwd=here, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return [f"o processo de inspeção passou de {timeout}s"]
+    for line in p.stdout.splitlines()[::-1]:
+        if line.startswith("@@"):
+            return json.loads(line[2:])
+    return [f"o processo de inspeção falhou: {(p.stderr or p.stdout).strip()[-300:]}"]

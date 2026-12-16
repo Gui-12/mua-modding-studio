@@ -71,6 +71,23 @@ class LogTests(unittest.TestCase):
         self.assertIsNone(crashlog.write_log("x", os.path.join(plain, "sub")))
 
 
+class LogExceptionTests(unittest.TestCase):
+    def test_log_exception_writes_context_and_message(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(crashlog, "LOG_DIR", tmp):
+            try:
+                raise ValueError("deu ruim ao gravar")
+            except ValueError as e:
+                path = crashlog.log_exception("Trocar skin", e)
+            self.assertTrue(path and os.path.isfile(path))
+            text = open(path, encoding="utf-8").read()
+            self.assertIn("Trocar skin", text)
+            self.assertIn("deu ruim ao gravar", text)
+
+    def test_log_exception_never_raises(self):
+        with mock.patch.object(crashlog, "LOG_DIR", os.path.join(tempfile.gettempdir(), "x", "\0invalido")):
+            self.assertIsNone(crashlog.log_exception("ctx", ValueError("x")))
+
+
 class HandlerTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

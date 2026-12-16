@@ -132,6 +132,15 @@ def handle(exc_type, exc, tb) -> None:
         _busy = False
 
 
+def log_exception(context: str, exc: BaseException) -> str | None:
+    """Para erros que o módulo já mostra ao usuário (caixa de aviso) mas que o desenvolvedor também precisa ver:
+    grava o relatório no log com o contexto. Nunca levanta; devolve o caminho do log ou None."""
+    try:
+        return write_log(build_report(type(exc), exc, exc.__traceback__, context), LOG_DIR)
+    except BaseException:
+        return None
+
+
 def _thread_hook(args) -> None:
     handle(args.exc_type, args.exc_value, args.exc_traceback)
 

@@ -931,9 +931,11 @@ def replace_hud_image(template: bytes, image) -> bytes:
     return out
 
 
-def _encode_levels(template: bytes, targets: list[dict], image, crop: bool, flip: bool = True) -> bytes:
+def _encode_levels(template: bytes, targets: list[dict], image, crop: bool, flip: bool = True, old=None) -> bytes:
     """Grava a imagem (orientação de exibição) em cada nível, no formato e tamanho que já estavam no arquivo.
-    crop=True recorta para preencher (como o Folv faz no HUD); False estica para o tamanho exato."""
+    crop=True recorta para preencher (como o Folv faz no HUD); False estica para o tamanho exato.
+    old = imagem principal atual (ordem gravada): no nível principal em DXT, os blocos 4x4 que não mudaram ficam
+    com os bytes originais (regravar comprimido de novo estraga um pouco a cor de quem nem foi mexido)."""
     from PIL import Image, ImageOps
     out = bytearray(template)
     src = image.convert("RGBA")
@@ -962,8 +964,26 @@ def _encode_levels(template: bytes, targets: list[dict], image, crop: bool, flip
                     ix = np.append(ix, 0)
                 out[t["px"].start:t["px"].end] = ((ix[0::2] & 15) | ((ix[1::2] & 15) << 4)).astype(np.uint8).tobytes()
         else:
-            out[t["px"].start:t["px"].end] = encode_dxt(px, fmt, t["order"] == 100)
+            enc = encode_dxt(px, fmt, t["order"] == 100)
+            if old is not None and old.shape[:2] == (h, w) and h % 4 == 0 and w % 4 == 0:
+                enc = _keep_blocks(enc, template[t["px"].start:t["px"].end], px, old, 8 if fmt in (13, 14) else 16)
+            out[t["px"].start:t["px"].end] = enc
     return bytes(out)
+
+
+def _keep_blocks(new: bytes, orig: bytes, px: np.ndarray, old: np.ndarray, bs: int) -> bytes:
+    """Blocos 4x4 iguais aos de antes voltam a ter os bytes originais (blocos em ordem de linha)."""
+    h, w = px.shape[:2]
+    if len(new) != len(orig) or len(new) != (h // 4) * (w // 4) * bs:
+        return new
+    a = np.asarray(px, np.uint8)[..., :4]
+    b = np.asarray(old, np.uint8)[..., :4]
+    same = (a == b).all(-1).reshape(h // 4, 4, w // 4, 4).all(axis=(1, 3)).reshape(-1)
+    if not same.any():
+        return new
+    n = np.frombuffer(new, np.uint8).reshape(-1, bs).copy()
+    n[same] = np.frombuffer(orig, np.uint8).reshape(-1, bs)[same]
+    return n.tobytes()
 
 
 # ============================================== texturas soltas (loading, ícones)
@@ -1343,7 +1363,11 @@ def replace_skin_texture(data: bytes, index: int, image, flip: bool = False) -> 
             seen.add(img.id)
             tex_of.append(t)
     need(0 <= index < len(tex_of), "Textura inexistente.")
-    out = _encode_levels(data, _texture_levels(r, tex_of[index], 4096, only=False), image, False, flip=flip)
+    try:
+        old = r.decode_image(r.ref(r.f(tex_of[index], 12)))
+    except Exception:  # noqa: BLE001
+        old = None
+    out = _encode_levels(data, _texture_levels(r, tex_of[index], 4096, only=False), image, False, flip=flip, old=old)
     if any(t.type is not None and t.type.name.startswith("igGeometryAttr") for t in r.records):
         load_model(out)  # confere que o modelo continua abrindo
     else:

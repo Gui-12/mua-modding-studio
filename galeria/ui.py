@@ -15,6 +15,13 @@ import numpy as np
 from PIL import Image, ImageTk
 
 import theme as th
+
+# Etiquetas desenhadas SOBRE imagens (fundo escuro + texto claro, para ler em qualquer tema) e tons do palco 3D.
+# Ficam fixas de propósito; o resto das cores vem de theme.py.
+_OVERLAY_BG = "#0d161f"
+_OVERLAY_FG = "#f0f8ff"
+_STAGE_TINT = "#0e1824"
+_PLATE_TINT = "#41525f"
 import extras
 
 import re
@@ -107,6 +114,8 @@ def _guard(win, title, fn, *a, **kw):
     except (core.GalleryError, igb.IgbError) as e:
         messagebox.showerror(title, str(e), parent=win)
     except Exception as e:  # noqa: BLE001
+        import crashlog
+        crashlog.log_exception(f"Galeria: {title}", e)  # além de avisar, deixa o relatório em logs/
         messagebox.showerror(title, f"{type(e).__name__}: {e}", parent=win)
     finally:
         try:
@@ -128,11 +137,11 @@ def _dirty_herostat(host, win, book=None) -> bool:
     return False
 
 
-def _toplevel(host, title, w, h):
+def _toplevel(host, title, w, h, esc=False):
     win = tk.Toplevel(host)
     win.title(title)
     win.configure(bg=th.BG)
-    extras.fit(win, w, h, key="galeria:" + title[:24], esc=False)
+    extras.fit(win, w, h, key="galeria:" + title[:24], esc=esc)
     try:
         th.dark_titlebar(win)
     except Exception:
@@ -799,6 +808,16 @@ class IgbViewer:
         th.Button(top, text="Criar mannequin...", command=self.make_mannequin).pack(side="right")
         th.Button(top, text="Editar texturas...", command=lambda: getattr(self, "path", None) and IgbTexturesDialog(
             self.win, self.host, self.path, on_saved=lambda: self.open(self.path))).pack(side="right", padx=6)
+        # Mapa UV: opcional; o módulo só é carregado quando liga (nada é calculado com ele desligado)
+        self.uv_on = tk.BooleanVar(value=False)
+        self.uv = None
+        uv_chk = th.Check(top, text="Mapa UV", variable=self.uv_on, command=self._toggle_uv)
+        uv_chk.pack(side="left", padx=(12, 0))
+        th.tooltip(uv_chk, "Mostra onde cada parte da textura fica no modelo: clique no modelo para achar o ponto na "
+                           "textura, ou clique/arraste na textura para ver o pedaço pintado no modelo.")
+        cv = self.view.canvas
+        cv.bind("<ButtonPress-1>", lambda e: setattr(self, "_uv_press", (e.x, e.y)), add="+")
+        cv.bind("<ButtonRelease-1>", self._uv_click, add="+")
         self.imgs = th.ScrollFrame(nb)
         nb.add(self.imgs, text="Imagens")
         self.nb = nb
@@ -806,6 +825,31 @@ class IgbViewer:
             self.open(path)
         else:
             self.view.set_model(None, "Abra um arquivo .igb (actors, hud, ui/models/mannequin, models...).")
+
+    def enable_uv(self):
+        if self.view.model is not None and not self.uv_on.get():
+            self.uv_on.set(True)
+            self._toggle_uv()
+
+    def _toggle_uv(self):
+        if self.uv_on.get():
+            if self.uv is None:
+                from .uvmap_ui import UvTool
+                self.uv = UvTool(self, on_close=self._uv_closed)
+        elif self.uv is not None:
+            self.uv.close()
+
+    def _uv_closed(self):
+        self.uv = None
+        self.uv_on.set(False)
+
+    def _uv_click(self, e):
+        """Clique (sem arrastar) no modelo com o Mapa UV ligado: acha o ponto na textura."""
+        p = getattr(self, "_uv_press", None)
+        self._uv_press = None
+        if self.uv is None or p is None or abs(e.x - p[0]) + abs(e.y - p[1]) > 3:
+            return
+        self.uv.model_click(e.x, e.y, add=bool(e.state & 0x4))
 
     def pick_anims(self):
         if self.view.model is None or not anim.animatable(self.view.model):
@@ -871,7 +915,11 @@ class IgbViewer:
             model = igb.load_model(data)
         except Exception as e:  # noqa: BLE001
             msg = f"Sem modelo 3D para mostrar: {e}"
+        if self.uv is not None and self.uv.uvm is not None:
+            self.uv.uvm.restore()
         self.view.set_model(model, msg)
+        if self.uv is not None:
+            self.uv.reset(model)
         own = own_animations(data) if model is not None and anim.animatable(model) else {}
         if own and self.view.set_animations(data, []):   # manequim animado: já toca a animação dele
             names = getattr(self.view, "_anim_names", [])
@@ -1153,7 +1201,7 @@ class CharacterWindow:
         self.host = host
         self.proj = host.proj
         self.book = core.Book(host.proj, "herostat")
-        self.win = win = _toplevel(host, "Skins e HUDs", 1280, 820)
+        self.win = win = _toplevel(host, "Skins e HUDs", 1280, 820, esc=True)
         # cabeçalho
         top = tk.Frame(win, bg=th.PANEL)
         top.pack(fill="x")
@@ -1165,7 +1213,7 @@ class CharacterWindow:
         tk.Frame(top, bg=th.LINE, width=1, height=th.px(30)).pack(side="left", padx=(0, 12))
         _lbl(top, "Personagem", "dim", th.UI_S).pack(side="left")
         self.chars = []
-        self.cb = extras.SearchCombo(top, width=46)
+        self.cb = extras.SearchCombo(top, width=32)
         self.cb.pack(side="left", padx=8)
         self.cb.bind("<<ComboboxSelected>>", lambda e: self._pick_char())
         self.cat_lbl = _lbl(top, "", "dim", th.MONO_S)
@@ -1193,7 +1241,10 @@ class CharacterWindow:
                  ("Imagens", [("Trocar tela de loading...", self.replace_loading),
                               ("Editar HUD no Editor de Imagem...", self.edit_hud),
                               ("Editar loading no Editor de Imagem...", self.edit_loading)]),
-                 ("Modelo e arquivos", [("Texturas da skin...", self.textures), ("Modelos e acessórios...", self.models),
+                 ("Modelo e arquivos", [("Texturas da skin...", self.textures),
+                                        ("Abrir no Visualizador de IGB...", self.open_viewer),
+                                        ("Mapa UV da skin...", lambda: self.open_viewer(uv=True)),
+                                        ("Modelos e acessórios...", self.models),
                                         ("Ícones dos poderes...", self.icons)]),
                  ("Mannequin", [("Ver mannequin", self.mannequin), ("Criar mannequin (pose)...", self.make_mannequin)]),
                  ("Guardar no guarda-roupa", self.remove, True)])
@@ -1206,6 +1257,14 @@ class CharacterWindow:
         # centro: 3D
         mid = tk.Frame(body, bg=th.BG)
         body.add(mid, minsize=th.px(360), width=th.px(560))
+        vb = tk.Frame(mid, bg=th.BG)
+        vb.pack(fill="x", pady=(6, 4))
+        th.Button(vb, text="Mapa UV...", command=lambda: self.open_viewer(uv=True)).pack(side="right", padx=(6, 8))
+        th.tooltip(vb.winfo_children()[-1], "Abre a skin do traje no Visualizador de IGB com o Mapa UV ligado: clique numa "
+                                           "parte do modelo para achar na textura e editar só ela no Editor de Imagem.")
+        th.Button(vb, text="Abrir no Visualizador de IGB...", command=self.open_viewer).pack(side="right")
+        th.tooltip(vb.winfo_children()[-1], "Abre a skin do traje escolhido no Visualizador de IGB (texturas, Mapa UV, "
+                                           "tamanho e posição, animações).")
         self.view = ModelView(mid, allow_gpu=True)
         self.view.on_delete = self.delete_parts
         self.view.pack(fill="both", expand=True)
@@ -1253,8 +1312,8 @@ class CharacterWindow:
             self.load_cells.append((cell, img, (txt, t1, t2)))
         bb = tk.Frame(right, bg=th.PANEL)
         bb.pack(fill="x", padx=16, pady=(8, 14))
-        th.Button(bb, text="Trocar tela...", command=self.replace_loading).pack(side="left", fill="x", expand=True)
-        th.Button(bb, text="Editar imagem...", command=self.edit_loading).pack(side="left", fill="x", expand=True, padx=(6, 0))
+        th.Button(bb, text="Trocar tela...", command=self.replace_loading).pack(fill="x")
+        th.Button(bb, text="Editar imagem...", command=self.edit_loading).pack(fill="x", pady=(6, 0))
         self.name = None
         self.fill_chars(name)
 
@@ -1691,6 +1750,18 @@ class CharacterWindow:
         c = self._need()
         if c is not None:
             SkinTexturesDialog(self, c)
+
+    def open_viewer(self, uv=False):
+        """Skin do traje escolhido no Visualizador de IGB (Editar texturas, Mapa UV...)."""
+        c = self._need()
+        if c is None:
+            return
+        p = core.skin_path(self.proj, c[1])
+        if not p or not os.path.isfile(p):
+            return messagebox.showinfo("Visualizador de IGB", f"Skin não encontrada: actors/{c[1]}.igb", parent=self.win)
+        v = IgbViewer(self.host, p)
+        if uv:
+            v.enable_uv()
 
     def _fill_loadings(self):
         st = self.stats()
@@ -2445,9 +2516,9 @@ class IconsDialog:
             y = self.banner[0] // self.cols
             x0, y0 = 4, 4 + y * cs
             on = self.sel == "banner"
-            c.create_rectangle(x0, y0, x0 + self.cols * cs, y0 + cs, outline="#c0e678" if on else "#8d9eac", width=3 if on else 1)
-            c.create_rectangle(x0, y0, x0 + th.px(150), y0 + th.px(15), fill="#0d161f", outline="")
-            c.create_text(x0 + th.px(75), y0 + th.px(8), text=f"Banner ({self.banner[0]}-{self.banner[-1]})", fill="#f0f8ff",
+            c.create_rectangle(x0, y0, x0 + self.cols * cs, y0 + cs, outline=th.OK if on else th.DIM, width=3 if on else 1)
+            c.create_rectangle(x0, y0, x0 + th.px(150), y0 + th.px(15), fill=_OVERLAY_BG, outline="")
+            c.create_text(x0 + th.px(75), y0 + th.px(8), text=f"Banner ({self.banner[0]}-{self.banner[-1]})", fill=_OVERLAY_FG,
                           font=th.UI_XS)
         for i in range(self.cols * self.rows):
             if i in self.banner:
@@ -2455,10 +2526,10 @@ class IconsDialog:
             y, x = divmod(i, self.cols)
             x0, y0 = 4 + x * cs, 4 + y * cs
             used = bool(self.uses.get(i))
-            c.create_rectangle(x0, y0, x0 + cs, y0 + cs, outline="#c0e678" if i == self.sel else ("#8d9eac" if used else "#4f6372"),
+            c.create_rectangle(x0, y0, x0 + cs, y0 + cs, outline=th.OK if i == self.sel else (th.DIM if used else th.FAINT),
                                width=3 if i == self.sel else 1)
-            c.create_rectangle(x0, y0, x0 + th.px(20), y0 + th.px(15), fill="#0d161f", outline="")
-            c.create_text(x0 + th.px(10), y0 + th.px(8), text=str(i), fill="#f0f8ff" if used else th.DIM, font=th.UI_XS)
+            c.create_rectangle(x0, y0, x0 + th.px(20), y0 + th.px(15), fill=_OVERLAY_BG, outline="")
+            c.create_text(x0 + th.px(10), y0 + th.px(8), text=str(i), fill=_OVERLAY_FG if used else th.DIM, font=th.UI_XS)
 
     def _click(self, e):
         if self.img is None:
@@ -3850,7 +3921,7 @@ class RosterWindow:
         self.layout_var = tk.StringVar(value="Como no menu")
         body = tk.PanedWindow(win, orient="horizontal", bg=th.BG, sashwidth=6, borderwidth=0)
         body.pack(fill="both", expand=True, padx=12, pady=8)
-        self.canvas = tk.Canvas(body, bg=th.mix(th.BG, "#0e1824", .5), highlightthickness=0, borderwidth=0)
+        self.canvas = tk.Canvas(body, bg=th.mix(th.BG, _STAGE_TINT, .5), highlightthickness=0, borderwidth=0)
         body.add(self.canvas, minsize=th.px(500), width=th.px(960))
         side = tk.Frame(body, bg=th.PANEL)
         body.add(side, minsize=th.px(260), width=th.px(330))
@@ -4033,7 +4104,7 @@ class RosterWindow:
             w, h = x1 - x0, y1 - y0
             if w < 6 or h < 6:
                 continue
-            c.create_rectangle(x0, y0, x1, y1, fill=th.mix(th.SURFACE, "#41525f", .5), outline="")
+            c.create_rectangle(x0, y0, x1, y1, fill=th.mix(th.SURFACE, _PLATE_TINT, .5), outline="")
             if s.hero is not None:
                 face = self.faces.get(s.hero.get("name"))
                 if face is not None:
@@ -4051,11 +4122,11 @@ class RosterWindow:
                 c.create_line(cx - m, cy, cx + m, cy, fill=th.DIM, width=2)
                 c.create_line(cx, cy - m, cx, cy + m, fill=th.DIM, width=2)
             tw = min(th.px(24), w)
-            c.create_rectangle(x0, y0, x0 + tw, y0 + min(th.px(15), h), fill="#0d161f", outline="")
+            c.create_rectangle(x0, y0, x0 + tw, y0 + min(th.px(15), h), fill=_OVERLAY_BG, outline="")
             c.create_text(x0 + tw // 2, y0 + min(th.px(15), h) // 2, text=(f"{s.pad}" if self._menu_mode() else f"{s.number:02d}"),
-                          fill="#f0f8ff", font=th.UI_XS)
+                          fill=_OVERLAY_FG, font=th.UI_XS)
             focus = (i + 1) == (target or self.sel)
-            col = "#c0e678" if focus else (th.STRONG if (i + 1) == self.hover else ("#8d9eac" if s.hero is not None else "#4f6372"))
+            col = th.OK if focus else (th.STRONG if (i + 1) == self.hover else (th.DIM if s.hero is not None else th.FAINT))
             c.create_rectangle(x0, y0, x1, y1, outline=col, width=3 if focus else 1)
         self.photos = keep
         if self.drag and self.drag[2]:
