@@ -13,6 +13,9 @@ WRITE_PATHS = [
     ("creator/wizard.py", "create"),
     ("creator/wizard.py", "_apply_powers"),
     ("creator/wizard.py", "_ed_apply"),
+    ("spawner/ui.py", "apply"),
+    ("spawner/ui.py", "_apply_plans"),
+    ("spawner/ui.py", "scen_apply"),
 ]
 
 

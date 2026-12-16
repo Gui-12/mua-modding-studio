@@ -195,7 +195,7 @@ class SpawnerWindow(tk.Toplevel):
         act = tk.Frame(top, bg=th.PANEL)
         act.pack(fill="x", pady=(2, 2))
         _lbl(act, "NPC novo:").pack(side="left")
-        self.npc_cb = extras.SearchCombo(act, values=[], width=46)
+        self.npc_cb = extras.SearchCombo(act, values=[], width=34)
         self.npc_cb.pack(side="left", padx=6)
         self.npc_cb.bind("<<ComboboxSelected>>", lambda e: self.after_idle(self._npc_changed), add="+")
         self.all_var = tk.BooleanVar(value=False)
@@ -471,6 +471,8 @@ class SpawnerWindow(tk.Toplevel):
         try:
             rec = core.apply_plan(self.proj, self.plan)
         except Exception as e:
+            import crashlog
+            crashlog.log_exception("Spawner: aplicar no mapa", e)
             return messagebox.showerror("Aplicar", f"Nada foi gravado: {e}", parent=self)
         if hasattr(self.host, "editors"):
             try:
@@ -570,6 +572,8 @@ class SpawnerWindow(tk.Toplevel):
                 core.apply_plan(self.proj, p, label="atualizar pacote")
                 done.append(p.md.ref.rel)
             except Exception as e:
+                import crashlog
+                crashlog.log_exception(f"Spawner: {title}", e)
                 messagebox.showerror(title, f"{p.md.ref.rel}: nada gravado ({e})", parent=self)
         if hasattr(self.host, "editors"):
             try:
@@ -958,6 +962,8 @@ class SpawnerWindow(tk.Toplevel):
                     core.apply_plan(self.proj, p, label=f"cenário {name}")
                     done.append(p.md.ref.rel)
                 except Exception as e:
+                    import crashlog
+                    crashlog.log_exception(f"Spawner: cenário {name}", e)
                     messagebox.showerror("Aplicar cenário", f"{p.md.ref.rel}: nada gravado ({e})", parent=self)
         self.fill_maps()
         self.fill_hist()
