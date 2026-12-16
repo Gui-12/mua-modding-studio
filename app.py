@@ -2813,6 +2813,8 @@ class SheetTab(ttk.Frame):
             self.pages[key] = f
         self.nb.bind("<<NotebookTabChanged>>", lambda e: self._tab_shown())
         self._overview_built = False
+        self._previews: dict[str, tk.Frame] = {}   # skins / anims: visualizador embutido, montado quando a aba aparece
+        self._preview_failed: set[str] = set()
         self.fill()
         self.nb.select(self.pages.get(tab, self.pages["powers"]))
 
@@ -2828,10 +2830,43 @@ class SheetTab(ttk.Frame):
         return next((k for k, f in self.pages.items() if f is w), "powers")
 
     def _tab_shown(self):
-        if self.current_tab() == "overview" and not self._overview_built:
+        cur = self.current_tab()
+        if cur == "overview" and not self._overview_built:
             self._overview_built = True
             self._build_overview(self.pages["overview"])
+        for key, pv in list(self._previews.items()):   # a animação não fica tocando escondida em outra aba
+            if key != cur:
+                try:
+                    pv.view.stop()
+                except tk.TclError:
+                    pass
+        if cur in ("skins", "anims") and cur not in self._previews and cur not in self._preview_failed:
+            self._build_preview(cur)
         self.update_crumb()
+
+    def _build_preview(self, key: str):
+        """Skin 3D (e HUD) ou prévia de animação dentro da própria ficha. Se o módulo Galeria não abrir (sem Pillow/numpy),
+        fica o cartão com botões que já estava na aba."""
+        page, c, P = self.pages[key], self.char, self.app
+        pv = None
+        try:
+            if "galeria" not in sys.modules:
+                with th.loading(P, "Galeria", "Carregando o módulo (só na primeira vez)..."):
+                    import galeria  # noqa: F401
+            import galeria
+            full = (lambda: P.galeria("open_skins", c)) if key == "skins" else (lambda: P.anim_mixer(c))
+            pv = galeria.embed_preview(page, P, c, key, full)
+            pv.load()
+            for w in page.winfo_children():
+                if w is not pv:
+                    w.destroy()
+            pv.pack(fill="both", expand=True)
+            self._previews[key] = pv
+        except Exception as e:  # noqa: BLE001
+            if pv is not None:
+                pv.destroy()
+            self._preview_failed.add(key)
+            P.status(f"Visualizador embutido indisponível ({e}); use os botões da aba.")
 
     def update_crumb(self):
         if self.app.tabs.select() != str(self):
@@ -2862,6 +2897,9 @@ class SheetTab(ttk.Frame):
             self.after_idle(self._tab_shown)
         self._build_powers(self.pages["powers"])
         P = self.app
+        self._previews, self._preview_failed = {}, set()   # a ficha foi refeita: os visualizadores montam de novo
+        if self.current_tab() in ("skins", "anims"):
+            self.after_idle(self._tab_shown)
         self._launcher(self.pages["skins"], "Skins e HUDs",
                        "Trajes com a skin em 3D, o HUD no cartão e a tela de loading. Daqui você renomeia, troca skin ou HUD, "
                        "adiciona traje e troca os ícones dos poderes.",

@@ -4939,6 +4939,10 @@
   "FALHOU  O selfcheck alterou a pasta do jogo (isso nunca deveria acontecer).": "FAILED  The selfcheck changed the game folder (this should never happen).",
   "Puladas não são falhas: faltou algo opcional (Pillow, numpy, tela ou uma base de comparação).": "Skipped is not failed: something optional was missing (Pillow, numpy, a display or a comparison base).",
   "{} conferências: {} OK, {} falharam, {} puladas": "{} checks: {} OK, {} failed, {} skipped",
-  "Modo sem o jogo: só as conferências sintéticas rodaram.": "No-game mode: only the synthetic checks ran."
+  "Modo sem o jogo: só as conferências sintéticas rodaram.": "No-game mode: only the synthetic checks ran.",
+  "Abrir completo...": "Open full...",
+  "Esta skin não tem esqueleto: não dá para animar.": "This skin has no skeleton: it can't be animated.",
+  "Este personagem não tem skin no herostat.": "This character has no skin in the herostat.",
+  "Visualizador embutido indisponível ({}); use os botões da aba.": "Embedded viewer unavailable ({}); use the buttons on the tab."
  }
 }

@@ -46,3 +46,12 @@ falhar, o resto do MUA Studio continua.
 - **Roster**: `selfcheck/test_ui_galeria_roster.py` (mesma inspeção a 1366×768, dois temas). Corrigido: botões do topo espremidos
   pelo texto de ajuda (agora os botões são empacotados primeiro e o texto quebra), painel lateral mais largo e "Colocar no lugar
   selecionado" na largura toda, Esc fecha. Mover/mandar para o banco/colocar passam por `_guard`, então os erros vão para `logs/`.
+
+## Visualizador dentro da Ficha (2026-12-16)
+
+As abas **Skins e HUDs** e **Animações** da Ficha do personagem (`SheetTab` em `app.py`) mostram o visualizador na própria aba, sem abrir outra janela:
+`galeria/embed.py` (`CharacterPreview`, exposto como `galeria.embed_preview`). Modo `skins`: lista de trajes, skin em 3D, HUD e recorte
+da cabeça. Modo `anims`: o mesmo corpo tocando as animações do personagem (barra do `ModelView`: lista, tocar, velocidade, repetir,
+espelhar). Só leitura; "Abrir completo..." leva à janela de edição (Skins e HUDs ou Mixer). Monta quando a aba aparece, para a animação
+ao sair dela e, se a Galeria não abrir (sem Pillow/numpy), a aba mantém o cartão de botões de antes.
+Testes: `selfcheck/test_ui_ficha.py` (widget, dois temas) e `selfcheck/test_ficha_tabs.py` (o app real).

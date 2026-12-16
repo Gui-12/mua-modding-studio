@@ -47,6 +47,12 @@ def open_skins(host, name: str | None = None):
     return CharacterWindow(host, name)
 
 
+def embed_preview(parent, host, char, mode: str = "skins", open_full=None):
+    """Visualizador para dentro de outra tela (Ficha do personagem). Chame .load() quando a aba aparecer."""
+    from .embed import CharacterPreview
+    return CharacterPreview(parent, host, char, mode, open_full)
+
+
 def open_roster(host):
     from .ui import RosterWindow
     return RosterWindow(host)
