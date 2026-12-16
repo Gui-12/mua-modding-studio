@@ -91,9 +91,14 @@ def main(argv: list[str] | None = None) -> int:
         for _t, tb in result.failures + result.errors:
             print("\n" + tb)
     changed = False
-    if before is not None and base.snapshot(root) != before:
-        changed = True
-        print("FALHOU  O selfcheck alterou a pasta do jogo (isso nunca deveria acontecer).")
+    if before is not None:
+        after = base.snapshot(root)
+        if after != before:
+            changed = True
+            print("FALHOU  O selfcheck alterou a pasta do jogo (isso nunca deveria acontecer).")
+            for rel in sorted(set(before) | set(after))[:2000]:
+                if before.get(rel) != after.get(rel):
+                    print(f"   {'novo' if rel not in before else 'apagado' if rel not in after else 'alterado'}: {rel}")
     return 1 if bad or changed else 0
 
 

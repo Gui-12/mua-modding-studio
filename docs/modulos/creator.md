@@ -38,3 +38,7 @@ galeria da etapa 1 com a origem **Padrão**, e seus poderes ficam disponíveis p
 "Padrão" aparece o aviso "N de 50 ... Faltam: ...". Se o herostat da pessoa lista skins que não existem (ex.: Bishop com 20605/20606
 numa pasta que só tem as oficiais), vale a versão oficial. Nada é gravado no herostat só por aparecerem na lista: só a criação grava.
 Testes: `selfcheck/test_padrao.py` (a lista, pasta sem arquivos, pasta com um personagem completo, e o Criador no jogo real).
+
+O mesmo conjunto aparece no **Elenco** do app (origem *MUA original*, ao lado de Jogo e NPCs): lista os personagens padrão com arquivos na
+pasta, abre a ficha deles e mostra no fim quantos dos 50 têm os arquivos e quais faltam. Quem não está no herostat aparece como "fora do
+jogo" (bolinha vazia). Não entram na origem *Todos*, para não duplicar. Teste: `selfcheck/test_elenco_padrao.py`.

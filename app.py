@@ -884,9 +884,9 @@ class App(th.ctk.CTk):
         side_btn = {"created": ("Clonar personagem / novo mod...", "copy", self.clone_character),
                     "other": ("Carregar pasta de outro jogo...", "folder", self.add_game),
                     "loose": ("Adicionar personagem (pasta)...", "people", self.add_loose)}
-        self._origin_keys = ["all", "main", "npc", "created", "other", "loose"]
-        self._origin_names = {"all": "Todos", "main": "Jogo", "npc": "NPCs", "created": "Criados", "other": "Outro jogo",
-                              "loose": "Avulsos"}
+        self._origin_keys = ["all", "main", "padrao", "npc", "created", "other", "loose"]
+        self._origin_names = {"all": "Todos", "main": "Jogo", "padrao": "MUA original", "npc": "NPCs", "created": "Criados",
+                              "other": "Outro jogo", "loose": "Avulsos"}
         for key in self._origin_keys:
             cf = tk.Frame(box, bg=PANEL)
             if key in side_btn:
@@ -1227,6 +1227,8 @@ class App(th.ctk.CTk):
             return th.ST_OTHER, f"de outro jogo ({p.label})", "other"
         if getattr(c, "is_npc", False) and getattr(c, "noncombat", False):
             return th.ST_NONCOMBAT, "NPC sem combate (sem powerstyle): tem skin, animações e HUD, mas não luta", "noncombat"
+        if getattr(c, "fora_do_herostat", False):
+            return th.ST_OUT, "fora do jogo (os arquivos estão na pasta, mas o herostat não lista o personagem)", "out"
         if p is self.proj:
             return th.ST_GAME, "no npcstat do jogo" if getattr(c, "is_npc", False) else "no herostat do jogo", "game"
         if c.name.lower() in self._game_names():
@@ -1253,9 +1255,9 @@ class App(th.ctk.CTk):
             npcs = len(self.proj.npcs())
         except Exception:
             npcs = 0
-        n = {"main": len(self.proj.characters), "npc": npcs, "created": len(self.created.characters),
+        n = {"main": len(self.proj.characters), "padrao": len(self._padrao()[0]), "npc": npcs, "created": len(self.created.characters),
              "other": sum(len(p.characters) for p in self.others), "loose": sum(len(p.characters) for p in self.loose)}
-        n["all"] = sum(n.values())
+        n["all"] = sum(v for k, v in n.items() if k != "padrao")   # os padrão já estão em Jogo ou fora dele, não somam em Todos
         self.origin_cb["values"] = [f"{i18n.tr(self._origin_names[k])} ({n[k]})" for k in self._origin_keys]
         if self.origin in self._origin_keys:
             self.origin_cb.current(self._origin_keys.index(self.origin))
@@ -1288,6 +1290,7 @@ class App(th.ctk.CTk):
             if key != "main" and not projs:
                 t.insert("", "end", text="(nada carregado: use o botão acima)", tags=("dim",))
         self.fill_npcs()
+        self.fill_padrao()
         self.fill_all()
         self._empty_lists()
         if self.origin:
@@ -1330,6 +1333,41 @@ class App(th.ctk.CTk):
             iid = t.insert("", "end", text=c.display, values=(c.name,), tags=("char",), image=self.status_img(c))
             acts[iid] = ("char", c)
             t.insert(iid, "end", text="...")
+
+    def _padrao(self):
+        """(disponíveis, faltando) dos 50 personagens padrão do jogo nesta pasta; refeito quando o herostat muda."""
+        try:
+            key = (self.proj.root, len(self.proj.characters), os.path.getmtime(self.proj.herostat_path or ""))
+        except OSError:
+            key = (self.proj.root, len(self.proj.characters), 0)
+        c = getattr(self, "_padrao_cache", None)
+        if c is None or c[0] != key:
+            from creator import padrao
+            self._padrao_cache = c = (key, padrao.characters(self.proj))
+        return c[1]
+
+    def fill_padrao(self):
+        """Origem "MUA original": os personagens oficiais (MUA, XML1, XML2) cujos arquivos estão nesta pasta, estejam ou
+        não no herostat. Dá para abrir a ficha e pegar os poderes deles; os que faltam arquivos aparecem no fim."""
+        t = self.trees.get("padrao")
+        if t is None:
+            return
+        acts = self._acts[t]
+        acts.clear()
+        t.delete(*t.get_children())
+        q = self.filter_var.get().lower().strip()
+        ok, missing = self._padrao()
+        for c in ok:
+            if q and not all(w in f"{c.display} {c.name}".lower() for w in q.split()):
+                continue
+            iid = t.insert("", "end", text=c.display, values=(c.name,), tags=("char",), image=self.status_img(c))
+            acts[iid] = ("char", c)
+            t.insert(iid, "end", text="...")
+        if not q:
+            t.insert("", "end", text=f"{len(ok)} de {len(ok) + len(missing)} personagens padrão têm os arquivos nesta pasta.",
+                     tags=("dim",))
+            for name, why in missing:
+                t.insert("", "end", text=f"{name}: {why}", tags=("dim",))
 
     def fill_npcs(self):
         """Aba NPCs: todos os NPCs do npcstat. Os sem powerstyle (não lutam) ganham a bolinha azul."""

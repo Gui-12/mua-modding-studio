@@ -4945,6 +4945,8 @@
   "Este personagem não tem skin no herostat.": "This character has no skin in the herostat.",
   "Visualizador embutido indisponível ({}); use os botões da aba.": "Embedded viewer unavailable ({}); use the buttons on the tab.",
   "Padrão": "Default",
-  "{} de {} personagens padrão do jogo têm os arquivos nesta pasta.": "{} of {} default game characters have their files in this folder."
+  "{} de {} personagens padrão do jogo têm os arquivos nesta pasta.": "{} of {} default game characters have their files in this folder.",
+  "fora do jogo (os arquivos estão na pasta, mas o herostat não lista o personagem)": "outside the game (files are in the folder, but the herostat doesn't list the character)",
+  "{} de {} personagens padrão têm os arquivos nesta pasta.": "{} of {} default characters have their files in this folder."
  }
 }

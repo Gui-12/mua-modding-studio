@@ -60,9 +60,11 @@ def characters(proj: "pj.Project") -> tuple[list["pj.Character"], list[tuple[str
         stats = _stats(e)
         name = stats.get("name", "")
         c = own.get(name.lower()) or pj.Character(proj, stats)
+        c.fora_do_herostat = name.lower() not in own   # os arquivos estão na pasta, mas o herostat dela não lista o personagem
         why = _why_missing(c)
         if why and c is not None and name.lower() in own:   # o herostat da pessoa lista skins que não existem: vale o oficial
             c = pj.Character(proj, stats)
+            c.fora_do_herostat = False
             why = _why_missing(c)
         if why:
             missing.append((c.display, why))
