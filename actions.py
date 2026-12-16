@@ -219,6 +219,7 @@ def register_defaults():
     R(Action("help.palette", "Buscar ação, personagem ou arquivo...", ("app",), lambda a, c: a.open_palette(), "Ctrl+Shift+P",
              menu="Ajuda", palette=False))
     R(Action("help.start", "Início: primeiros passos e atalhos", ("app",), lambda a, c: a.show_welcome(), menu="Ajuda"))
+    R(Action("help.selfcheck", "Verificar instalação...", ("app",), lambda a, c: a.run_selfcheck(), menu="Ajuda"))
     # ---------------------------------------------------------------- Jogo / Assets / Criar (vão para a barra de atividades na Fase 3)
     R(Action("game.herostat", "Herostat (heróis do jogo)", ("app",), lambda a, c: a.open_herostat(), menu="Jogo"))
     R(Action("game.npcstat", "NPCStat (NPCs e vilões)", ("app",), lambda a, c: a.open_npcstat(), menu="Jogo"))
@@ -270,6 +271,10 @@ def register_defaults():
     R(Action("npc.receive_hero", "Converter poder de herói para este NPC...", ("npc",), lambda a, c: a.npc_power_to(c.char),
              group="Poderes", when=_fights))
     R(Action("vis.skins", "Skins e HUDs...", ("char", "npc"), _galeria("open_skins", _ch), group="Visual"))
+    R(Action("vis.igb", "Visualizador de IGB (texturas e Mapa UV)...", ("char", "npc"), _galeria("view_skin", _ch),
+             group="Visual"))
+    R(Action("vis.uvmap", "Mapa UV da skin...", ("char", "npc"),
+             lambda a, c: a.galeria("view_skin", c.char, uv=True), group="Visual"))
     R(Action("vis.icons", "Ícones dos poderes...", ("char",), _galeria("open_icons", _ch), group="Visual"))
     R(Action("vis.mannequin", "Criar mannequin (pose)...", ("char",), _galeria("make_mannequin", _ch), group="Visual"))
     R(Action("vis.fx", "Efeitos e models...", ("char", "npc"), lambda a, c: a.copy_resources(c.char), group="Visual"))

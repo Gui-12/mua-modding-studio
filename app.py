@@ -2169,6 +2169,30 @@ class App(th.ctk.CTk):
         if tab:
             tab.edit_color()
 
+    def run_selfcheck(self):
+        """Ajuda › Verificar instalação: roda `python -m selfcheck` na pasta do jogo (só leitura) e mostra o resultado."""
+        import subprocess
+        import threading
+        top = tk.Toplevel(self)
+        top.title("Verificar instalação")
+        top.configure(bg=BG)
+        box = tk.Text(top, width=100, height=26, bg=PANEL, fg=FG, font=th.MONO, relief="flat", wrap="none")
+        box.pack(fill="both", expand=True, padx=th.px(12), pady=th.px(12))
+        box.insert("1.0", "Verificando... (leva alguns segundos; a pasta do jogo só é lida)\n")
+        top.bind("<Escape>", lambda e: top.destroy())
+        here = os.path.dirname(os.path.abspath(__file__))
+
+        def work():
+            try:
+                p = subprocess.run([sys.executable, "-m", "selfcheck", "--game", self.proj.root], cwd=here,
+                                   capture_output=True, text=True, encoding="utf-8", errors="replace")
+                text = (p.stdout or "") + (p.stderr or "")
+            except Exception as e:  # noqa: BLE001
+                text = f"Não foi possível rodar a verificação: {e}"
+            top.after(0, lambda: (box.delete("1.0", "end"), box.insert("1.0", text)) if top.winfo_exists() else None)
+
+        threading.Thread(target=work, daemon=True).start()
+
     def open_backups(self):
         os.makedirs(self.proj.backup_dir, exist_ok=True)
         os.startfile(self.proj.backup_dir)

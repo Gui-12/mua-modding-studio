@@ -4909,6 +4909,9 @@
   "Abre a skin do traje escolhido no Visualizador de IGB (texturas, Mapa UV, tamanho e posição, animações).": "Opens the chosen costume's skin in the IGB Viewer (textures, UV map, size and position, animations).",
   "Algo deu errado": "Something went wrong",
   "Abrir pasta de logs": "Open logs folder",
-  "O relatório abaixo não é enviado a ninguém. Copie-o se quiser pedir ajuda.": "The report below is not sent to anyone. Copy it if you want to ask for help."
+  "O relatório abaixo não é enviado a ninguém. Copie-o se quiser pedir ajuda.": "The report below is not sent to anyone. Copy it if you want to ask for help.",
+  "Verificar instalação...": "Check installation...",
+  "Verificar instalação": "Check installation",
+  "Verificando... (leva alguns segundos; a pasta do jogo só é lida)": "Checking... (takes a few seconds; the game folder is only read)"
  }
 }

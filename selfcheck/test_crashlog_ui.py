@@ -41,6 +41,8 @@ class DialogTests(unittest.TestCase):
     def _cleanup(self):
         sys.excepthook, tkinter.Tk.report_callback_exception, crashlog.LOG_DIR = self.saved
         try:
+            for job in self.root.tk.call("after", "info"):  # CTk deixa 'after' pendentes: sem eles o destroy fica mudo
+                self.root.after_cancel(job)
             self.root.destroy()
         except Exception:
             pass
