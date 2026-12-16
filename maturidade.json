@@ -1,0 +1,16 @@
+{
+ "itens": {
+  "galeria.mannequin": {"estado": "testado_no_jogo", "data": "2026-11-30", "nota": "Pose congelada, tamanho e armas confirmados no jogo."},
+  "galeria.mannequin_animado": {"estado": "testado_no_jogo", "data": "2026-12-05", "nota": "Angel 16201 animando no menu do jogo."},
+  "galeria.bolton_no_mannequin": {"estado": "testado_no_jogo", "data": "2026-12-08", "nota": "Armas no mannequin funcionam no jogo."},
+  "galeria.modelo_invisivel": {"estado": "testado_no_jogo", "data": "2026-12-10", "nota": "Mannequin com cena (igSceneInfo) confirmado no jogo."},
+  "simulador": {"estado": "experimental", "data": "2026-12-16", "nota": "Falta confirmar no jogo se um curso com herói DC, a arena nova e os objetivos funcionam."},
+  "spawner.quantidade_pontos": {"estado": "experimental", "data": "2026-12-16", "nota": "Duplicar pontos de spawn (quantidade de pontos) nunca foi testado no jogo."},
+  "maptex.movimento": {"estado": "experimental", "data": "2026-12-16", "nota": "Texturas de mapa em movimento (céu e água de Asgard/Valhalla) ainda não testadas no jogo."},
+  "musicas": {"estado": "experimental", "data": "2026-12-16", "nota": "Troca de música de fase ainda não testada no jogo."},
+  "videos": {"estado": "experimental", "data": "2026-12-16", "nota": "Vídeos .sfd gerados ainda não testados no jogo."},
+  "audio.ajustar_som": {"estado": "experimental", "data": "2026-12-16", "nota": "Sons ajustados e regravados no banco ainda não testados no jogo."},
+  "galeria.mapa_uv": {"estado": "experimental", "data": "2026-12-16", "nota": "Pintura via Mapa UV e edição de parte no Editor de Imagem ainda não testadas no jogo."},
+  "galeria.instalar_no_meu_jogo": {"estado": "experimental", "data": "2026-12-16", "nota": "Instalação de personagem de outro jogo: testada só em cópia, não no jogo."}
+ }
+}

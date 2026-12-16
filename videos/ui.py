@@ -61,7 +61,7 @@ class VideoWindow(tk.Toplevel):
         self.host, self.proj = host, host.proj
         self.title("Vídeos do jogo")
         self.configure(bg=th.PANEL)
-        extras.fit(self, 1400, 880, key="videos")
+        extras.fit(self, 1400, 880, key="videos", maturity="videos")
         th.dialog_header(self, "Vídeos do jogo  ·  movies/*.sfd  ·  legendas  ·  FilmCraft", "film", th.PINK)
         self.items: list[dict] = []
         self.cur = None

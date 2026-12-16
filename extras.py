@@ -17,7 +17,36 @@ import theme as th  # noqa: E402
 from theme import BG, PANEL, FG, DIM, SEL, WARN, ERR, ERR_SOFT, SYN_KEY, SYN_NUM  # noqa: E402  cores do tema (theme.py)
 
 
-def fit(win, w: int, h: int, key: str | None = None, esc: bool = True):
+def maturity_badge(parent, chave: str):
+    """Selo "Experimental" (um tk.Label) para o cabeçalho de um recurso ainda não testado no jogo; None se já foi testado."""
+    import maturidade
+    if maturidade.estado(chave) != "experimental":
+        return None
+    lab = tk.Label(parent, text="Experimental", font=th.UI_S, bg=th.WARN_SOFT, fg=th.BG, padx=8, pady=1)
+    th.tooltip(lab, maturidade.nota(chave) or "Ainda não confirmado no jogo.")
+    return lab
+
+
+def _mark_maturity(win, chave: str):
+    """Janela de recurso experimental: '· Experimental' no título e um aviso (uma vez por sessão) com o que falta confirmar."""
+    import maturidade
+    if maturidade.estado(chave) != "experimental":
+        return
+    try:
+        win.title(f"{win.title()} · Experimental")
+    except tk.TclError:
+        return
+    if chave in _WARNED:
+        return
+    _WARNED.add(chave)
+    text = "Experimental: " + (maturidade.nota(chave) or "ainda não confirmado no jogo.")
+    win.after(600, lambda: th.toast(win, text, "warn", ms=9000) if win.winfo_exists() else None)
+
+
+_WARNED: set[str] = set()
+
+
+def fit(win, w: int, h: int, key: str | None = None, esc: bool = True, maturity: str | None = None):
     """Abre a janela no tamanho pedido, mas nunca maior que a tela (com folga para a barra de tarefas).
 
     Com `key` (janelas de módulo): lembra tamanho e posição entre aberturas (settings.json › windows), define um
@@ -39,6 +68,8 @@ def fit(win, w: int, h: int, key: str | None = None, esc: bool = True):
             except ValueError:
                 pass
     win.geometry(geo)
+    if maturity:
+        _mark_maturity(win, maturity)
     if key:
         win.minsize(min(theme.px(900), w), min(theme.px(560), h))
         state = {"job": None}

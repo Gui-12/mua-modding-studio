@@ -42,7 +42,7 @@ class AjusteDialog(tk.Toplevel):
         super().__init__(master)
         self.title(title)
         self.configure(bg=th.PANEL)
-        fit(self, 1100, 720, key="som_ajuste", esc=False)
+        fit(self, 1100, 720, key="som_ajuste", esc=False, maturity="audio.ajustar_som")
         th.dialog_header(self, title, "play", th.PINK)
         self.transient(master)
         self.result = None

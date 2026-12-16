@@ -87,7 +87,7 @@ class SimWindow(tk.Toplevel):
         self.host, self.proj = host, host.proj
         self.title("Simulations (missões do simulador)")
         self.configure(bg=th.PANEL)
-        extras.fit(self, 1380, 880, key="simulador")
+        extras.fit(self, 1380, 880, key="simulador", maturity="simulador")
         th.dialog_header(self, "Simulations  ·  missões do simulador", "bolt", th.AMBER)
         self.root_node = core.load_sim(self.proj)
         self.cur = None          # COURSE em edição (cópia)

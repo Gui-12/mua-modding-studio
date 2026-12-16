@@ -10,6 +10,7 @@ quebrar e como testar. Leia na ordem abaixo. O código-fonte e a interface estã
 | [UX_KIT.md](UX_KIT.md) | Componentes visuais de `theme.py` (ActionBar, DetailPane, toast, busy...) e quando usar cada um |
 | [FORMATOS.md](FORMATOS.md) | Formatos de arquivo do jogo que o código lê/grava (XMLB, IGB, ZSND, ZAM, SFD, PSD) |
 | [FLUXOS.md](FLUXOS.md) | Receitas: como adicionar um módulo, uma ação, um texto, testar sem abrir a janela |
+| [MATURIDADE.md](MATURIDADE.md) | O que já foi confirmado no jogo e o que ainda é experimental (gerado de `maturidade.json`) |
 | [modulos/](modulos/) | Um arquivo por módulo (núcleo, Criador, Diálogos, Galeria, Imagem, Simulador, Spawner, Lugares, Loadscreens, Vídeos, Músicas, áudio, mapas) |
 
 Outros documentos já existentes nesta pasta (histórico do redesenho visual): `AUDITORIA_UX_VISUAL.md`,

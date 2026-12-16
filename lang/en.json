@@ -4912,6 +4912,10 @@
   "O relatório abaixo não é enviado a ninguém. Copie-o se quiser pedir ajuda.": "The report below is not sent to anyone. Copy it if you want to ask for help.",
   "Verificar instalação...": "Check installation...",
   "Verificar instalação": "Check installation",
-  "Verificando... (leva alguns segundos; a pasta do jogo só é lida)": "Checking... (takes a few seconds; the game folder is only read)"
+  "Verificando... (leva alguns segundos; a pasta do jogo só é lida)": "Checking... (takes a few seconds; the game folder is only read)",
+  "Experimental": "Experimental",
+  "Ainda não confirmado no jogo.": "Not yet confirmed in the game.",
+  "ainda não confirmado no jogo.": "not yet confirmed in the game.",
+  "Experimental: ": "Experimental: "
  }
 }

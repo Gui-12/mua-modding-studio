@@ -58,7 +58,7 @@ class MusicWindow(tk.Toplevel):
         self.host, self.proj = host, host.proj
         self.title("Músicas do jogo")
         self.configure(bg=th.PANEL)
-        extras.fit(self, 1400, 860, key="musicas")
+        extras.fit(self, 1400, 860, key="musicas", maturity="musicas")
         th.dialog_header(self, "Músicas do jogo  ·  exploração, combate, ambiente  ·  SoundCraft", "play", th.PINK)
         self.items: list[dict] = []
         self.cur = None
