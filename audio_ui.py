@@ -508,7 +508,8 @@ class AudioEditor(tk.Toplevel):
         try:
             side.bank = zsnd.Bank.empty(path) if new else zsnd.Bank(path)
         except Exception as e:
-            side.bank = None
+            side.bank, side.path = None, ""
+            self.fill(key)  # tira as linhas do que estava aberto antes (ex.: uma reserva)
             messagebox.showerror("Editor de áudio", f"Não foi possível abrir {os.path.basename(path)}:\n\n{e}", parent=self)
             return
         side.path = path
@@ -537,28 +538,37 @@ class AudioEditor(tk.Toplevel):
             w["save"].state(["!disabled"])
 
     def _fill_reserve(self, key, select=()):
+        import som_ajuste as sa
         side, w = self.s[key], self.w[key]
         tv = w["tv"]
         tv.delete(*tv.get_children())
         w["pane"].show(True)
         r = side.reserva
         q = w["find_var"].get()
-        sons = r.find(q)
+        todos = r.sons()
+        sons = r.find(q, todos)
         for s in sons:
             try:
                 kb = os.path.getsize(os.path.join(r.path, s.file)) // 1024 or 1
             except OSError:
                 kb = 0
             tv.insert("", "end", iid=s.file, values=(s.name, ", ".join(s.tags), f"{s.seconds:.2f}s", kb),
-                      tags=("unknown",) if s.channels != 1 or s.rate not in (22050, 44100, 11025) else ())
+                      tags=("unknown",) if s.channels != 1 or s.rate not in sa.GAME_RATES else ())
         for f in select:
             if tv.exists(str(f)):
                 tv.selection_add(str(f))
                 tv.see(str(f))
-        total = len(r.sons()) if q.strip() else len(sons)
+        total = len(todos)
         w["info"].configure(foreground=DIM, text=(
             f"Reserva {r.name}: {total} som(ns)" + (f", {len(sons)} na busca" if q.strip() else "") +
             " · fora do jogo, grava na hora · Copiar leva ao personagem (vira ADPCM mono)"))
+
+    def _rfill(self, key, select=()):
+        """Relê a reserva deste lado e de qualquer outro lado com o mesmo banco aberto."""
+        path = os.path.normcase(self.s[key].reserva.path)
+        for k, side in self.s.items():
+            if side.reserva is not None and os.path.normcase(side.reserva.path) == path:
+                self.fill(k, select if k == key else ())
 
     def picked_files(self, key) -> list[str]:
         return list(self.w[key]["tv"].selection())
@@ -1120,10 +1130,11 @@ class AudioEditor(tk.Toplevel):
                 pcm = sa.Ajuste(rate=out_rate).render(x, rate)
             added.append(r.add(pcm, out_rate, stem, origem=p))
         if added:
-            self.fill(key, added)
+            self._rfill(key, added)
             self.msg.configure(text=f"{len(added)} som(ns) guardados na reserva {r.name}: " + ", ".join(added[:6]))
 
     def r_adjust(self, key):
+        self.stop()  # o som tocando pode estar segurando o arquivo
         import som_ajuste_ui as sau
         r = self._need_reserve(key)
         if r is None:
@@ -1135,10 +1146,11 @@ class AudioEditor(tk.Toplevel):
         if res is None:
             return
         r.replace(f, res[0], res[1])
-        self.fill(key, [f])
+        self._rfill(key, [f])
         self.msg.configure(text=f"{f} ajustado na reserva ({len(res[0]) / res[1]:.2f} s, {res[1]} Hz).")
 
     def r_remove(self, key):
+        self.stop()  # o som tocando pode estar segurando o arquivo
         r = self._need_reserve(key)
         if r is None:
             return
@@ -1148,10 +1160,11 @@ class AudioEditor(tk.Toplevel):
             return
         for f in fs:
             r.remove(f)
-        self.fill(key)
+        self._rfill(key)
         self.msg.configure(text=f"{len(fs)} som(ns) tirados da reserva {r.name}.")
 
     def r_rename(self, key):
+        self.stop()  # o som tocando pode estar segurando o arquivo
         r = self._need_reserve(key)
         if r is None:
             return
@@ -1160,7 +1173,7 @@ class AudioEditor(tk.Toplevel):
         if not new or not new.strip():
             return
         g = r.rename(f, new)
-        self.fill(key, [g])
+        self._rfill(key, [g])
 
     def r_tags(self, key):
         r = self._need_reserve(key)
@@ -1175,7 +1188,7 @@ class AudioEditor(tk.Toplevel):
             return
         for f in fs:
             r.set_tags(f, t.split(","))
-        self.fill(key, fs)
+        self._rfill(key, fs)
 
     def r_export(self, key):
         r = self._need_reserve(key)
@@ -1185,6 +1198,10 @@ class AudioEditor(tk.Toplevel):
         if not out:
             return
         fs = self.picked_files(key)
+        clash = [f for f in fs if os.path.exists(os.path.join(out, f))]
+        if clash and not messagebox.askyesno("Exportar", f"{len(clash)} arquivo(s) já existem nessa pasta ({', '.join(clash[:4])}"
+                                             + (" ..." if len(clash) > 4 else "") + ").\n\nSubstituir?", parent=self):
+            fs = [f for f in fs if f not in clash]
         for f in fs:
             shutil.copy2(os.path.join(r.path, f), os.path.join(out, f))
         self.msg.configure(text=f"{len(fs)} arquivo(s) .wav copiados para {out}")
@@ -1195,6 +1212,7 @@ class AudioEditor(tk.Toplevel):
             os.startfile(r.path)
 
     def r_rename_bank(self, key):
+        self.stop()  # o som tocando pode estar segurando o arquivo
         r = self._need_reserve(key, files=False)
         if r is None:
             return
@@ -1214,6 +1232,7 @@ class AudioEditor(tk.Toplevel):
                 self.fill(k)
 
     def r_delete_bank(self, key):
+        self.stop()  # o som tocando pode estar segurando o arquivo
         r = self._need_reserve(key, files=False)
         if r is None:
             return
@@ -1248,8 +1267,12 @@ class AudioEditor(tk.Toplevel):
                 for f in fs:
                     x, rate = src.reserva.load(f)
                     pcm = (np.clip(x, -1, 1) * 32767).round().astype(np.int16)
-                    added.append(dst.reserva.add(pcm, rate, os.path.splitext(f)[0], origem=f"reserva {src.reserva.name}"))
-                self.fill(b, added)
+                    g = dst.reserva.add(pcm, rate, os.path.splitext(f)[0], origem=f"reserva {src.reserva.name}")
+                    tags = next((x.tags for x in src.reserva.sons() if x.file == f), [])
+                    if tags:
+                        dst.reserva.set_tags(g, tags)
+                    added.append(g)
+                self._rfill(b, added)
                 return self.msg.configure(text=f"{len(added)} som(ns) copiados para a reserva {dst.reserva.name}.")
             # reserva -> personagem: nome char/<banco>/<nome>, ADPCM mono
             renaming = bool(self.rename_copy.get())
@@ -1297,7 +1320,7 @@ class AudioEditor(tk.Toplevel):
             added.append(dst.reserva.add(pcm, src.bank.rate(i), stem, origem=f"{src.bank_name}: {lab}"))
             moved.add(i)
         if added:
-            self.fill(b, added)
+            self._rfill(b, added)
         if move and moved:
             src.bank = src.bank.rebuilt([i for i in range(len(src.bank.sounds)) if i not in moved])
             src.bank.path = src.path

@@ -220,6 +220,51 @@ class ReservaNoEditor(unittest.TestCase):
         self.ed.copy("A", "B")
         self.assertTrue(self.ed.s["B"].bank.find("char/teste_m/explosao_forte"))
 
+    def test_both_sides_refresh(self):
+        r = self.rs.open_bank("Raios", self.res_root)
+        r.add(_sine(), 22050, "raio")
+        self._open("A", "Raios")
+        self._open("B", "Raios")
+        self.ed.w["A"]["tv"].selection_set("raio.wav")
+        self.ed.remove("A")
+        self.assertEqual(self.ed.w["B"]["tv"].get_children(), ())
+
+    def test_tags_carried_reserve_to_reserve(self):
+        r = self.rs.open_bank("Raios", self.res_root)
+        r.add(_sine(), 22050, "raio")
+        r.set_tags("raio.wav", ["azul"])
+        self._open("A", "Raios")
+        self._open("B", "Vozes")
+        self.ed.w["A"]["tv"].selection_set("raio.wav")
+        self.ed.copy("A", "B")
+        self.assertEqual(self.rs.open_bank("Vozes", self.res_root).sons()[0].tags, ["azul"])
+
+    def test_bad_bank_after_reserve_clears_rows(self):
+        r = self.rs.open_bank("Raios", self.res_root)
+        r.add(_sine(), 22050, "raio")
+        self._open("A", "Raios")
+        bad = os.path.join(self.tmp, "ruim.zsm")
+        with open(bad, "wb") as f:
+            f.write(b"nao e banco")
+        self.ed.load("A", bad)
+        self.assertEqual(self.ed.w["A"]["tv"].get_children(), ())
+        self.ed.play("A")  # não pode estourar com linhas velhas
+
+    def test_export_asks_before_overwrite(self):
+        r = self.rs.open_bank("Raios", self.res_root)
+        r.add(_sine(), 22050, "raio")
+        out = os.path.join(self.tmp, "saida")
+        os.makedirs(out)
+        with open(os.path.join(out, "raio.wav"), "wb") as f:
+            f.write(b"meu arquivo")
+        self._open("A", "Raios")
+        self.ed.w["A"]["tv"].selection_set("raio.wav")
+        mb = self.au.messagebox
+        with mock.patch.object(self.au.filedialog, "askdirectory", lambda **k: out), \
+                mock.patch.object(mb, "askyesno", lambda *a, **k: False):
+            self.ed.export_wav("A")
+        self.assertEqual(open(os.path.join(out, "raio.wav"), "rb").read(), b"meu arquivo")
+
 
 if __name__ == "__main__":
     unittest.main()

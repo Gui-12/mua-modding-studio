@@ -4980,6 +4980,8 @@
   "Etiquetas para {} som(ns), separadas por vírgula\n(ex.: azul, curto, impacto). Vazio tira as etiquetas.": "Tags for {} sound(s), comma separated\n(e.g.: blue, short, impact). Empty removes the tags.",
   "Escolha um personagem (ou abra um .zsm/.zss) de cada lado. Copiar leva o áudio e o registro do som; o nome no banco de destino vira char/<banco>/<nome>. Nada é gravado até 'Salvar banco' (o arquivo anterior vai para os backups). No topo da lista ficam os bancos de reserva: sons guardados fora do jogo para levar a quem quiser.": "Pick a character (or open a .zsm/.zss) on each side. Copy takes the audio and the sound record; the name in the destination bank becomes char/<bank>/<name>. Nothing is written until 'Save bank' (the previous file goes to backups). Reserve banks sit at the top of the list: sounds kept outside the game to give to anyone.",
   "Não foi possível ler (ficaram de fora):\n\n": "Could not read (left out):\n\n",
-  "Abrir a pasta": "Open the folder"
+  "Abrir a pasta": "Open the folder",
+  "{} arquivo(s) já existem nessa pasta ({}).\n\nSubstituir?": "{} file(s) already exist in that folder ({}).\n\nReplace?",
+  "{} arquivo(s) já existem nessa pasta ({} ...).\n\nSubstituir?": "{} file(s) already exist in that folder ({} ...).\n\nReplace?"
  }
 }

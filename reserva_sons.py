@@ -13,7 +13,6 @@ import os
 import re
 import shutil
 import unicodedata
-import wave
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -100,6 +99,38 @@ def delete_bank(r: "Reserva") -> None:
 
 
 # ------------------------------------------------------------------ sons
+_INFO: dict = {}  # (caminho, mtime, tamanho) -> (taxa, canais, quadros): a busca não relê cabeçalhos a cada tecla
+
+
+def wav_info(path: str) -> tuple[int, int, int]:
+    """(taxa, canais, quadros) lendo os blocos do RIFF (aceita float/24 bits, que o módulo wave recusa)."""
+    import struct
+    st = os.stat(path)
+    key = (os.path.normcase(path), st.st_mtime_ns, st.st_size)
+    if key in _INFO:
+        return _INFO[key]
+    rate = ch = frames = 0
+    with open(path, "rb") as f:
+        head = f.read(12)
+        if head[:4] == b"RIFF" and head[8:12] == b"WAVE":
+            block = 0
+            while True:
+                h = f.read(8)
+                if len(h) < 8:
+                    break
+                cid, size = h[:4], struct.unpack("<I", h[4:])[0]
+                if cid == b"fmt ":
+                    fmt = f.read(size)
+                    _tag, ch, rate, _bps, block = struct.unpack_from("<HHIIH", fmt, 0)
+                    size = 0
+                elif cid == b"data":
+                    frames = min(size, st.st_size - f.tell()) // block if block else 0
+                    break
+                f.seek(size + (size & 1), 1)
+    _INFO[key] = (rate, ch, frames)
+    return _INFO[key]
+
+
 @dataclass
 class Som:
     file: str
@@ -122,7 +153,7 @@ class Reserva:
         if not os.path.exists(p):
             return {"sons": {}}
         try:
-            with open(p, encoding="utf-8") as f:
+            with open(p, encoding="utf-8-sig") as f:  # aceita ficha salva à mão com BOM (Bloco de Notas)
                 m = json.load(f)
             if not isinstance(m, dict) or not isinstance(m.get("sons", {}), dict):
                 raise ValueError("formato inesperado")
@@ -152,8 +183,7 @@ class Reserva:
             if not (e.is_file() and e.name.lower().endswith(".wav")):
                 continue
             try:
-                with wave.open(e.path, "rb") as w:
-                    rate, ch, n = w.getframerate(), w.getnchannels(), w.getnframes()
+                rate, ch, n = wav_info(e.path)
             except Exception:
                 rate, ch, n = 0, 0, 0
             info = m.get(e.name, {})
@@ -161,11 +191,12 @@ class Reserva:
                            list(info.get("etiquetas", [])), str(info.get("origem", ""))))
         return out
 
-    def find(self, text: str) -> list[Som]:
+    def find(self, text: str, sons: list[Som] | None = None) -> list[Som]:
+        sons = self.sons() if sons is None else sons
         q = _fold(text.strip())
         if not q:
-            return self.sons()
-        return [s for s in self.sons() if q in _fold(s.name) or any(q in _fold(t) for t in s.tags)]
+            return sons
+        return [s for s in sons if q in _fold(s.name) or any(q in _fold(t) for t in s.tags)]
 
     def load(self, file: str) -> tuple[np.ndarray, int]:
         """float32 mono -1..1 e a taxa do arquivo."""
@@ -201,8 +232,15 @@ class Reserva:
         stem = clean_name(os.path.splitext(new_name)[0] if new_name.lower().endswith(".wav") else new_name)
         if stem + ".wav" == file:
             return file
-        dst = self._free(stem)
-        os.rename(os.path.join(self.path, file), os.path.join(self.path, dst))
+        src = os.path.join(self.path, file)
+        if (stem + ".wav").lower() == file.lower():  # só muda maiúsculas: o Windows vê o mesmo arquivo
+            dst = stem + ".wav"
+            tmp = os.path.join(self.path, f".renomeando_{os.getpid()}.tmp")
+            os.rename(src, tmp)
+            os.rename(tmp, os.path.join(self.path, dst))
+        else:
+            dst = self._free(stem)
+            os.rename(src, os.path.join(self.path, dst))
         m = self._meta()
         if file in m["sons"]:
             m["sons"][dst] = m["sons"].pop(file)

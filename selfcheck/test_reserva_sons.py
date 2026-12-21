@@ -100,6 +100,37 @@ class ReservaSynthetic(unittest.TestCase):
         rs.delete_bank(r2)
         self.assertEqual(rs.list_banks(self.root), [])
 
+    def test_bom_json_is_read(self):
+        r = rs.create_bank("Raios", self.root)
+        r.add(_sine(), 22050, "raio")
+        r.set_tags("raio.wav", ["azul"])
+        p = os.path.join(r.path, "banco.json")
+        data = open(p, encoding="utf-8").read()
+        with open(p, "w", encoding="utf-8-sig") as f:  # salvo à mão no Bloco de Notas
+            f.write(data)
+        self.assertEqual(r.sons()[0].tags, ["azul"])
+        self.assertFalse(os.path.exists(p + ".bak"))
+
+    def test_case_only_rename(self):
+        r = rs.create_bank("Raios", self.root)
+        r.add(_sine(), 22050, "raio")
+        r.set_tags("raio.wav", ["azul"])
+        self.assertEqual(r.rename("raio.wav", "Raio"), "Raio.wav")
+        self.assertEqual([(s.file, s.tags) for s in r.sons()], [("Raio.wav", ["azul"])])
+
+    def test_float_wav_duration(self):
+        import struct
+        r = rs.create_bank("Raios", self.root)
+        n, rate = 22050, 44100
+        data = np.zeros(n * 2, "<f4").tobytes()  # 0,5 s estéreo float (exportação comum de DAW)
+        fmt = struct.pack("<HHIIHH", 3, 2, rate, rate * 8, 8, 32)
+        with open(os.path.join(r.path, "float.wav"), "wb") as f:
+            f.write(b"RIFF" + struct.pack("<I", 4 + 8 + len(fmt) + 8 + len(data)) + b"WAVE" + b"fmt " +
+                    struct.pack("<I", len(fmt)) + fmt + b"data" + struct.pack("<I", len(data)) + data)
+        s = r.sons()[0]
+        self.assertEqual((s.channels, s.rate), (2, 44100))
+        self.assertAlmostEqual(s.seconds, 0.5, places=2)
+
 
 if __name__ == "__main__":
     unittest.main()
