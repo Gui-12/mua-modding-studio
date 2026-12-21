@@ -265,10 +265,10 @@ class AudioEditor(tk.Toplevel):
                   ("Exportar .wav...", lambda k=key: self.export_wav(k)),
                   ("Copiar referência", lambda k=key: self.copy_ref(k)),
                   ("Corrigir nomes", lambda k=key: self.fix_foreign(k)), None,
-                  ("Banco de reserva", [("Etiquetas...", lambda k=key: self.r_tags(k)),
-                                        ("Abrir a pasta do banco", lambda k=key: self.r_open_folder(k)),
-                                        ("Renomear banco...", lambda k=key: self.r_rename_bank(k)),
-                                        ("Apagar banco...", lambda k=key: self.r_delete_bank(k))]), None,
+                  ("Banco de reserva", [("Etiquetas...", lambda k=key: self._guard("Etiquetas", k, self.r_tags, k)),
+                                        ("Abrir a pasta do banco", lambda k=key: self._guard("Abrir a pasta", k, self.r_open_folder, k)),
+                                        ("Renomear banco...", lambda k=key: self._guard("Renomear banco", k, self.r_rename_bank, k)),
+                                        ("Apagar banco...", lambda k=key: self._guard("Apagar banco", k, self.r_delete_bank, k))]), None,
                   ("Marcar todos", lambda k=key: self.select_all(k, True)),
                   ("Desmarcar", lambda k=key: self.select_all(k, False)),
                   ("Remover", lambda k=key: self.remove(k), True)])
@@ -717,7 +717,7 @@ class AudioEditor(tk.Toplevel):
     def copy(self, a, b, move: bool = False):
         src, dst = self.s[a], self.s[b]
         if src.reserva is not None or dst.reserva is not None:
-            return self._copy_reserve(a, b, move)
+            return self._guard("Copiar", a, self._copy_reserve, a, b, move)
         sel = self.picked(a)
         if not sel or src.bank is None:
             return self.msg.configure(text="Selecione os sons de um lado.")
@@ -829,7 +829,7 @@ class AudioEditor(tk.Toplevel):
 
     def rename(self, key):
         if self.s[key].reserva is not None:
-            return self.r_rename(key)
+            return self._guard("Renomear", key, self.r_rename, key)
         side, sel = self.s[key], self.picked(key)
         if not sel or side.bank is None:
             return
@@ -948,7 +948,7 @@ class AudioEditor(tk.Toplevel):
 
     def remove(self, key):
         if self.s[key].reserva is not None:
-            return self.r_remove(key)
+            return self._guard("Remover", key, self.r_remove, key)
         side, sel = self.s[key], self.picked(key)
         if not sel or side.bank is None:
             return
@@ -966,7 +966,7 @@ class AudioEditor(tk.Toplevel):
         import som_ajuste_ui as sau
         side = self.s[key]
         if side.reserva is not None:
-            return self.r_import(key, adjust)
+            return self._guard("Importar", key, self.r_import, key, adjust)
         if side.bank is None:
             return self.msg.configure(text="Escolha um banco primeiro.")
         files = filedialog.askopenfilenames(parent=self, filetypes=sau.AUDIO_TYPES)
@@ -1007,7 +1007,7 @@ class AudioEditor(tk.Toplevel):
         import som_ajuste as sa
         import som_ajuste_ui as sau
         if self.s[key].reserva is not None:
-            return self.r_adjust(key)
+            return self._guard("Ajustar", key, self.r_adjust, key)
         side, sel = self.s[key], self.picked(key)
         if not sel or side.bank is None:
             return self.msg.configure(text="Marque um som para ajustar.")
@@ -1035,7 +1035,7 @@ class AudioEditor(tk.Toplevel):
 
     def export_wav(self, key):
         if self.s[key].reserva is not None:
-            return self.r_export(key)
+            return self._guard("Exportar", key, self.r_export, key)
         side, sel = self.s[key], self.picked(key)
         if not sel or side.bank is None:
             return
@@ -1073,6 +1073,17 @@ class AudioEditor(tk.Toplevel):
         self.msg.configure(text="Copiado para a área de transferência: " + ", ".join(refs) + "   (cole em  sound = ... ; )")
 
     # ---- ações no banco de reserva (gravam na hora) --------------------------------------
+    def _guard(self, title, key, fn, *args):
+        """Ações da reserva mexem em arquivos (podem estar abertos em outro programa, ter sumido...): erro vira aviso
+        na tela e as listas são relidas, em vez de um erro escondido no console."""
+        try:
+            return fn(*args)
+        except Exception as e:  # noqa: BLE001
+            messagebox.showerror(title, f"{type(e).__name__}: {e}", parent=self)
+            for k, side in self.s.items():
+                if side.reserva is not None:
+                    self.fill(k)
+
     def _need_reserve(self, key, files=True):
         side = self.s[key]
         if side.reserva is None:
@@ -1242,27 +1253,34 @@ class AudioEditor(tk.Toplevel):
                 return self.msg.configure(text=f"{len(added)} som(ns) copiados para a reserva {dst.reserva.name}.")
             # reserva -> personagem: nome char/<banco>/<nome>, ADPCM mono
             renaming = bool(self.rename_copy.get())
-            plan = []
-            for f in fs:
-                stem = re.sub(r"[^a-z0-9_+-]+", "_", os.path.splitext(f)[0].lower()).strip("_") or "som"
+            plan, failed = [], []
+            for f in fs:  # converte tudo ANTES de mexer no banco: um arquivo ruim não deixa o banco pela metade
+                stem = re.sub(r"[^a-z0-9_+-]+", "_", rs._fold(os.path.splitext(f)[0])).strip("_") or "som"
+                try:
+                    x, rate = src.reserva.load(f)
+                    out_rate = rate if rate in sa.GAME_RATES else sa.DEFAULT_RATE
+                    pcm = sa.Ajuste(rate=out_rate).render(x, rate)
+                except Exception as e:  # noqa: BLE001
+                    failed.append(f"{f}: {e}")
+                    continue
                 name = self.ask_name(dst, f"Nome de {f} no banco", stem) if renaming else f"char/{dst.bank_name}/{stem}"
                 if name:
-                    plan.append((f, zsnd.pjw_hash(name), name))
-            codes = {c for _, c, _ in plan}
+                    plan.append((stem + ".wav", zsnd.pjw_hash(name), name, pcm, out_rate))
+            if failed:
+                messagebox.showerror("Copiar", "Não foi possível ler (ficaram de fora):\n\n" + "\n".join(failed[:8]), parent=self)
+            codes = {p[1] for p in plan}
             if len(codes) != len(plan):
                 return messagebox.showerror("Copiar", "Dois sons iriam para o mesmo nome no destino; renomeie antes.", parent=self)
             if not plan or not self._make_room(dst, codes, "Copiar"):
                 return
             start = len(dst.bank.sounds)
-            for f, code, name in plan:
-                x, rate = src.reserva.load(f)
-                out_rate = rate if rate in sa.GAME_RATES else sa.DEFAULT_RATE
-                dst.bank.add_pcm(code, sa.Ajuste(rate=out_rate).render(x, rate).tolist(), out_rate, f)
+            for fname, code, name, pcm, out_rate in plan:
+                dst.bank.add_pcm(code, pcm.tolist(), out_rate, fname)
                 dst.names[code] = name
             self.changed(b, range(start, len(dst.bank.sounds)))
             return self.msg.configure(text=f"{len(plan)} som(ns) copiados para {os.path.basename(dst.path)}"
                                            + (" (a reserva mantém os sons)" if move else "") + ": "
-                                           + ", ".join(n for _, _, n in plan[:6]) + (" ..." if len(plan) > 6 else "")
+                                           + ", ".join(p[2] for p in plan[:6]) + (" ..." if len(plan) > 6 else "")
                                            + "   Falta 'Salvar banco'.")
         # personagem -> reserva: WAV com o nome legível; músicas (estéreo) ficam de fora
         sel = self.picked(a)

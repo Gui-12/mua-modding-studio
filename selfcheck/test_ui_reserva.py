@@ -173,6 +173,53 @@ class ReservaNoEditor(unittest.TestCase):
         self.assertEqual(len(r.sons()), 1)
         self.assertIn("mesmo banco", str(self.ed.msg.cget("text")))
 
+    def test_copy_survives_load_failure(self):
+        """Um som que não abre não pode deixar o banco do personagem pela metade."""
+        r = self.rs.open_bank("Raios", self.res_root)
+        r.add(_sine(), 22050, "grito")   # mesmo nome de um som que o banco B já tem
+        r.add(_sine(), 22050, "bom")
+        self._open("A", "Raios")
+        b = self.ed.s["B"].bank
+        old = b.audio(b.find("char/teste_m/grito")[0])
+        real = self.rs.Reserva.load
+
+        def load(res, f):
+            if f == "grito.wav":
+                raise RuntimeError("arquivo sumiu")
+            return real(res, f)
+        tv = self.ed.w["A"]["tv"]
+        tv.selection_set(tv.get_children())
+        with mock.patch.object(self.rs.Reserva, "load", load):
+            self.ed.copy("A", "B")
+        b = self.ed.s["B"].bank
+        self.assertEqual(b.audio(b.find("char/teste_m/grito")[0]), old)  # original intacto
+        self.assertTrue(b.find("char/teste_m/bom"))
+        self.assertTrue(self.ed.s["B"].dirty)
+        self.assertTrue(any("grito.wav" in " ".join(map(str, a)) for a in self.asked))
+
+    def test_reserve_action_errors_are_shown(self):
+        r = self.rs.open_bank("Raios", self.res_root)
+        r.add(_sine(), 22050, "raio")
+        self._open("A", "Raios")
+        self.ed.w["A"]["tv"].selection_set("raio.wav")
+        with mock.patch.object(self.au.simpledialog, "askstring", lambda *a, **k: "novo"), \
+                mock.patch.object(self.rs.os, "rename", mock.Mock(side_effect=PermissionError("em uso"))):
+            self.ed.rename("A")  # não pode estourar
+        self.assertTrue(any("em uso" in " ".join(map(str, a)) for a in self.asked))
+        self.ed.w["A"]["tv"].selection_set("raio.wav")  # o erro relê a lista (seleção some)
+        with mock.patch.object(self.rs.Reserva, "load", mock.Mock(side_effect=RuntimeError("wav ruim"))):
+            self.ed.adjust("A")
+        self.assertTrue(any("wav ruim" in " ".join(map(str, a)) for a in self.asked))
+
+    def test_accents_folded_in_game_name(self):
+        r = self.rs.open_bank("Raios", self.res_root)
+        r.add(_sine(), 22050, "Explosão Forte")
+        self._open("A", "Raios")
+        tv = self.ed.w["A"]["tv"]
+        tv.selection_set(tv.get_children())
+        self.ed.copy("A", "B")
+        self.assertTrue(self.ed.s["B"].bank.find("char/teste_m/explosao_forte"))
+
 
 if __name__ == "__main__":
     unittest.main()
