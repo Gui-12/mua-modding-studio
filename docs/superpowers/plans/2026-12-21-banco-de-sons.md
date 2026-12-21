@@ -36,7 +36,7 @@ Todos os comandos rodam em `D:\Games\Marvel Ultimate Alliance\dc mod\tools\MUASt
 
 ---
 
-### Tarefa 1: Núcleo da reserva (`reserva_sons.py`)
+### Task 1: Núcleo da reserva (`reserva_sons.py`)
 
 **Arquivos:**
 - Criar: `reserva_sons.py`
@@ -67,7 +67,7 @@ Todos os comandos rodam em `D:\Games\Marvel Ultimate Alliance\dc mod\tools\MUASt
 - [ ] **Passo 4:** `python -m unittest selfcheck.test_reserva_sons -v` → todos OK.
 - [ ] **Passo 5:** commit por caminho de `reserva_sons.py`, `selfcheck/test_reserva_sons.py`, `.gitignore` — "Reserva de sons: núcleo (pastas de WAV + ficha)".
 
-### Tarefa 2: Reserva no Editor de áudio (`audio_ui.py`)
+### Task 2: Reserva no Editor de áudio (`audio_ui.py`)
 
 **Arquivos:**
 - Modificar: `audio_ui.py`
@@ -100,7 +100,7 @@ Todos os comandos rodam em `D:\Games\Marvel Ultimate Alliance\dc mod\tools\MUASt
 - [ ] **Passo 4:** `python -m unittest selfcheck.test_ui_reserva selfcheck.test_reserva_sons -v` → OK; `python check_lang.py en` → sem faltas; captura da janela (PrintWindow/ImageGrab topmost) a 1366×768 com reserva aberta: busca e botões visíveis.
 - [ ] **Passo 5:** commit por caminho de `audio_ui.py`, `lang/en.json`, `selfcheck/test_ui_reserva.py` — "Editor de áudio: bancos de reserva (copiar de/para personagem, importar, etiquetas)".
 
-### Tarefa 3: Fechamento
+### Task 3: Fechamento
 
 **Arquivos:** `docs/modulos/` (página do áudio, se existir; senão `docs/modulos/nucleo.md` seção Editor de áudio), `maturidade.json` (entrada `audio.reserva_sons` no mesmo formato de `audio.ajustar_som`).
 
