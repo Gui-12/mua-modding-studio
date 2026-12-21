@@ -10,6 +10,7 @@
   "musicas": {"estado": "experimental", "data": "2026-12-16", "nota": "Troca de música de fase ainda não testada no jogo."},
   "videos": {"estado": "experimental", "data": "2026-12-16", "nota": "Vídeos .sfd gerados ainda não testados no jogo."},
   "audio.ajustar_som": {"estado": "experimental", "data": "2026-12-16", "nota": "Sons ajustados e regravados no banco ainda não testados no jogo."},
+  "audio.reserva_sons": {"estado": "experimental", "data": "2026-12-21", "nota": "Sons levados da reserva para um personagem ainda não testados no jogo."},
   "galeria.mapa_uv": {"estado": "experimental", "data": "2026-12-16", "nota": "Pintura via Mapa UV e edição de parte no Editor de Imagem ainda não testadas no jogo."},
   "galeria.instalar_no_meu_jogo": {"estado": "experimental", "data": "2026-12-16", "nota": "Instalação de personagem de outro jogo: testada só em cópia, não no jogo."}
  }

@@ -5,6 +5,7 @@ Gerado de `maturidade.json` (`python -m maturidade`). **Testado no jogo** = conf
 | Recurso | Estado | Desde | Nota |
 |---|---|---|---|
 | `audio.ajustar_som` | Experimental | 2026-12-16 | Sons ajustados e regravados no banco ainda não testados no jogo. |
+| `audio.reserva_sons` | Experimental | 2026-12-21 | Sons levados da reserva para um personagem ainda não testados no jogo. |
 | `galeria.bolton_no_mannequin` | Testado no jogo | 2026-12-08 | Armas no mannequin funcionam no jogo. |
 | `galeria.instalar_no_meu_jogo` | Experimental | 2026-12-16 | Instalação de personagem de outro jogo: testada só em cópia, não no jogo. |
 | `galeria.mannequin` | Testado no jogo | 2026-11-30 | Pose congelada, tamanho e armas confirmados no jogo. |
