@@ -20,6 +20,18 @@ SOUND_KEYS = {"sound", "deathsound", "xdeathsound", "loopsound", "spawnsound"}
 MOVE_REF_KEYS = {"result", "fallback"}
 MODEL_KEYS = {"model", "modelname"}  # nos arquivos de efeito o model vem em 'modelname' (Model { modelname = ... })
 
+# O jogo lê os nomes de bloco sem diferenciar maiúsculas (ex.: o power5_loop do Quicksilver vanilla é
+# "Fightmove"). O resto do Studio compara pelo nome exato, então a leitura deixa estes na grafia padrão.
+_CANON_BLOCKS = {n.lower(): n for n in ("FightMove", "chain", "trigger", "event", "require", "talent",
+                                         "talentvalue", "talentvalues")}
+
+
+def canon_names(root) -> None:
+    for n in root.walk():
+        c = _CANON_BLOCKS.get(n.name.lower())
+        if c is not None and c != n.name:
+            n.name = c
+
 
 def effect_assets(root) -> list[tuple[str, str]]:
     """[('model'|'texture', valor)] usados num arquivo de efeito. Ignora nós e chaves comentados com '--'."""
@@ -272,6 +284,7 @@ class Project:
         if c and c[0] == mt:
             return c[1]
         node = xmlb.load_file(path)
+        canon_names(node)
         self._cache[path] = (mt, node)
         return node
 
@@ -315,11 +328,37 @@ class Project:
                     if f.lower().endswith((".engb", ".xmlb")) and f.rsplit(".", 1)[0].lower() not in seen:
                         seen.add(f.rsplit(".", 1)[0].lower())
                         try:
-                            c |= talent_vars(self.load(os.path.join(d, f)))
+                            c |= self._file_vars(os.path.join(d, f))
                         except Exception:
                             pass
             self._vars = c
         return c
+
+    def _file_vars(self, path: str) -> set[str]:
+        """Variáveis de um arquivo de talentos; só refaz a conta se o arquivo mudou."""
+        cache = self.__dict__.setdefault("_vars_by_file", {})
+        node, hit = self.load(path), cache.get(path)
+        if hit is None or hit[0] is not node:
+            hit = cache[path] = (node, talent_vars(node))
+        return hit[1]
+
+    def refs_ready(self) -> bool:
+        return getattr(self, "_vars", None) is not None and getattr(self, "_common", None) is not None
+
+    def warm_refs(self):
+        """O mesmo que all_vars() + common_moves(), um arquivo por vez: quem chama decide quando continuar.
+        São centenas de arquivos; lidos de uma vez, a tela congelava ao abrir o primeiro powerstyle."""
+        for sub, read in (("talents", self._file_vars), ("fightstyles", self.load)):
+            d = os.path.join(self.root, "data", sub)
+            for f in sorted(os.listdir(d)) if os.path.isdir(d) else ():
+                if f.lower().endswith((".engb", ".xmlb")):
+                    try:
+                        read(os.path.join(d, f))
+                    except Exception:
+                        pass
+                    yield
+        self.common_moves()
+        self.all_vars()
 
     def owns(self, path: str) -> bool:
         a, b = os.path.normcase(os.path.abspath(path)), os.path.normcase(self.root)

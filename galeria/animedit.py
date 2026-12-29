@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from . import anim
+from . import anim, chao
 from .igb import Reader, IgbError, need, align
 from .igbwrite import Appender, _rename
 
@@ -407,8 +407,9 @@ def _set_list(app: Appender, lst, ids):
     app.patch_int(lst, 4 + s, mem)
 
 
-def _add_animation(app: Appender, A, baked: Baked, new_name: str, fresh: bool = False) -> int:
-    """Clona a animação A (mesmas trilhas, mesma ordem) com as sequências novas; devolve o id da nova."""
+def _add_animation(app: Appender, A, baked: Baked, new_name: str, fresh: bool = False, mode: int | None = None) -> int:
+    """Clona a animação A (mesmas trilhas, mesma ordem) com as sequências novas; devolve o id da nova.
+    mode: 0 = repete, 1 = toca uma vez (None = o da sequência que serviu de modelo)."""
     r = app.r
     s = r.shift
     T = _Seq(r)
@@ -426,7 +427,7 @@ def _add_animation(app: Appender, A, baked: Baked, new_name: str, fresh: bool = 
         for nm in baked.order:
             if nm in baked.tracks:
                 q, v = baked.tracks[nm]
-                seq = _add_seq(app, T, times_ns, q, v, dur_ns)
+                seq = _add_seq(app, T, times_ns, q, v, dur_ns, mode=mode)
                 body = bytearray(app.src[tmpl.start:tmpl.end])
                 o = app.off(tmpl, 3 + s)
                 body[o:o + 4] = struct.pack("<i", seq)
@@ -436,7 +437,7 @@ def _add_animation(app: Appender, A, baked: Baked, new_name: str, fresh: bool = 
         nm = r.node_name(tr)
         if nm in baked.tracks:
             q, v = baked.tracks[nm]
-            seq = _add_seq(app, T, times_ns, q, v, dur_ns)
+            seq = _add_seq(app, T, times_ns, q, v, dur_ns, mode=mode)
             ids.append(app.clone_obj(tr, {3 + s: seq}))
             bits[k] = v is not None
         else:
@@ -482,7 +483,11 @@ def write(data: bytes, original: str, new_name: str, baked: Baked, replace: bool
     db = next(iter(r.of_type("igAnimationDatabase")), None)
     need(db is not None, "O arquivo não tem banco de animações (igAnimationDatabase).")
     _, L = next(_ref_slots(db, r, "igAnimationList"))
-    new_id = _add_animation(app, M, baked, new_name if not replace else original, fresh)
+    # sem isto a sequência herda o modo da que serviu de modelo, e uma corrida congelaria no fim do primeiro ciclo
+    mode = chao.mode(r, A)
+    if not replace and chao.mode_for(new_name) is not None:
+        mode = chao.mode_for(new_name)
+    new_id = _add_animation(app, M, baked, new_name if not replace else original, fresh, mode)
     ids = [x.id for x in r.list_(L)]
     if replace:
         ids = [new_id if i == A.id else i for i in ids]

@@ -14,7 +14,7 @@ if HERE not in sys.path:
 from selfcheck import base  # noqa: E402
 
 BASELINE = os.path.join(HERE, "selfcheck", "baseline_cores.json")
-SKIP_DIRS = {"vendor", "backups", "cache", "__pycache__", "selfcheck", "docs", "historico", "compilados", "criados",
+SKIP_DIRS = {"mua_igb", "vendor", "backups", "cache", "__pycache__", "selfcheck", "docs", "historico", "compilados", "criados",
              "excluidos", "herostat_guardados", "logs", ".git", ".superpowers", "gerados", "guarda_roupa", "lang"}
 SKIP_FILES = {"theme.py"}  # é onde as cores são definidas
 HEX = re.compile(r"#[0-9a-fA-F]{6}\b")

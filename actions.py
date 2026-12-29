@@ -167,6 +167,7 @@ AREA_CARDS = {
         ("asset.igb", "Visualizador de IGB", "Skin, HUD, mannequin e acessórios em 3D, sem o Insight."),
         ("asset.image", "Editor de Imagem", "Estilo Photoshop: .psd com camadas, HUDs, ícones e telas de loading."),
         ("asset.loadscreens", "Loadscreens", "Todas as telas de loading por ato, personagem e zona; editar e criar."),
+        ("asset.logomenu", "Logo do menu", "Trocar o logo do menu principal por qualquer imagem, com prévia e volta ao original."),
         ("asset.musicas", "Músicas do jogo", "Exploração, combate (2 camadas) e ambiente de cada fase e missão: ouvir, trocar, SoundCraft."),
         ("asset.videos", "Vídeos do jogo", "Cinemáticas, finais e briefings (.sfd): assistir, legendas e editar no FilmCraft."),
         ("asset.maptex", "Texturas de mapa", "Texturas de cada mapa: trocar, levar para outros mapas e deixar em movimento."),
@@ -182,7 +183,19 @@ AREA_CARDS = {
         ("create.export", "Compilar / exportar", "Salva o personagem selecionado pronto numa pasta."),
         ("create.mannequin", "Criar mannequin", "Pose (ou animação em loop) do personagem para o menu de seleção."),
         ("create.animation", "Criar animação", "A partir de outra: cortar, fazer loop, velocidade, espelhar e girar."),
+        ("create.convert", "Conversor", "Modelos de DCUO, Injustice 2, DC Unchained, DC Legends e outros viram skins; animações e pesos."),
     ],
+}
+
+
+# ícone de cada cartão das áreas (nomes de theme.I)
+AREA_ICONS = {
+    "game.herostat": "database", "game.npcstat": "ghost", "game.roster": "layout_grid", "game.stage": "box", "game.spawner": "map_pin",
+    "game.dialogos": "message_circle", "game.simulador": "target", "game.lugares": "map", "asset.igb": "box", "asset.image": "picture",
+    "asset.loadscreens": "monitor", "asset.logomenu": "picture", "asset.musicas": "music", "asset.videos": "video", "asset.maptex": "layers",
+    "asset.textures": "layers", "asset.fx": "wand_sparkles", "asset.skinpack": "shirt", "edit.colors": "palette",
+    "create.wizard": "user_plus", "create.clone": "copy", "create.install": "download", "create.export": "package",
+    "create.mannequin": "user", "create.animation": "film", "create.convert": "swap",
 }
 
 
@@ -208,7 +221,11 @@ def register_defaults():
     R(Action("edit.color", "Editar cor da linha", ("app",), lambda a, c: a.edit_color(), "Ctrl+K", menu="Editar"))
     R(Action("edit.colors", "Cores do arquivo...", ("app",), lambda a, c: a.colors_dialog(), "Ctrl+Shift+K", menu="Editar"))
     # ---------------------------------------------------------------- Ver (Tema e Idioma são rádios montados pelo App)
-    R(Action("view.backups", "Abrir pasta de backups", ("app",), lambda a, c: a.open_backups(), menu="Ver", sep=True))
+    R(Action("view.list", "Mostrar ou recolher a lista de personagens", ("app",), lambda a, c: a.toggle_list(), "Ctrl+B", menu="Ver"))
+    R(Action("view.detach", "Abrir a aba atual em nova janela", ("app",), lambda a, c: a.detach_current(), "Ctrl+Shift+N", menu="Ver"))
+    R(Action("view.dock_all", "Trazer todas as janelas para abas", ("app",), lambda a, c: a.dock_all(), menu="Ver"))
+    R(Action("view.restore", "Backups e restauração...", ("app",), lambda a, c: a.open_restore(), menu="Ver", sep=True))
+    R(Action("view.backups", "Abrir pasta de backups", ("app",), lambda a, c: a.open_backups(), menu="Ver"))
     R(Action("view.reload_herostat", "Reler o herostat", ("app",), lambda a, c: a.reload_project(), menu="Ver"))
     for n, (key, label) in enumerate((("chars", "Elenco"), ("game", "Jogo"), ("assets", "Assets"), ("create", "Criar"),
                                       ("files", "Explorar"), ("settings", "Ajustes")), 1):
@@ -219,6 +236,7 @@ def register_defaults():
     R(Action("help.palette", "Buscar ação, personagem ou arquivo...", ("app",), lambda a, c: a.open_palette(), "Ctrl+Shift+P",
              menu="Ajuda", palette=False))
     R(Action("help.start", "Início: primeiros passos e atalhos", ("app",), lambda a, c: a.show_welcome(), menu="Ajuda"))
+    R(Action("help.blender", "Integração com o Blender...", ("app",), lambda a, c: a.blender_setup(), menu="Ajuda"))
     R(Action("help.selfcheck", "Verificar instalação...", ("app",), lambda a, c: a.run_selfcheck(), menu="Ajuda"))
     # ---------------------------------------------------------------- Jogo / Assets / Criar (vão para a barra de atividades na Fase 3)
     R(Action("game.herostat", "Herostat (heróis do jogo)", ("app",), lambda a, c: a.open_herostat(), menu="Jogo"))
@@ -232,6 +250,7 @@ def register_defaults():
     R(Action("asset.igb", "Visualizador de IGB (skin, HUD, mannequin)...", ("app",), _galeria("view_igb"), menu="Assets"))
     R(Action("asset.image", "Editor de Imagem (PSD, HUDs, ícones)...", ("app",), lambda a, c: a.image_editor(), menu="Assets"))
     R(Action("asset.loadscreens", "Loadscreens (telas de loading)...", ("app",), lambda a, c: a.loadscreens(), menu="Assets"))
+    R(Action("asset.logomenu", "Logo do menu principal...", ("app",), lambda a, c: a.logo_menu(), menu="Assets"))
     R(Action("asset.musicas", "Músicas do jogo (fases, combate, simulador, SoundCraft)...", ("app",), lambda a, c: a.musicas(), menu="Assets"))
     R(Action("asset.videos", "Vídeos do jogo (cinemáticas, legendas, FilmCraft)...", ("app",), lambda a, c: a.videos(), menu="Assets"))
     R(Action("asset.maptex", "Texturas de mapa (trocar, copiar, em movimento)...", ("app",), _pick_maptex, menu="Assets"))
@@ -253,9 +272,12 @@ def register_defaults():
              lambda a, c: a.galeria("create_animation", c.char), menu="Criar"))
 
     # ================================================================ personagem (herói, criado, avulso, outro jogo) e NPC
+    R(Action("create.convert", "Converter modelo de outro jogo (DCUO, Injustice, FBX, XPS)...", ("app",), lambda a, c: a.conversor(), menu="Criar"))
     R(Action("char.sheet", "Abrir ficha", ("char",), lambda a, c: a.open_sheet(c.char), default=True))
+    R(Action("char.sheet_window", "Abrir ficha em nova janela", ("char",), lambda a, c: a.open_sheet_window(c.char)))
     R(Action("npc.sheet", "Abrir ficha", ("npc",), lambda a, c: a.open_npcstat(c.char.name), default=True, palette=False))
     R(Action("char.reload", "Reler arquivos", ("char", "npc"), lambda a, c: a.reload_character(c.char)))
+    R(Action("char.restore", "Restaurar de um backup...", ("char", "npc"), lambda a, c: a.open_restore(c.char)))
     R(Action("npc.npcstat", "NPCStat", ("npc",), lambda a, c: a.open_npcstat(c.char.name), group="Abrir"))
     R(Action("char.powerstyle", "Powerstyle", ("char", "npc"), lambda a, c: a.open_file(c.char.powerstyle_path), group="Abrir",
              when=_has("powerstyle_path")))
@@ -301,6 +323,7 @@ def register_defaults():
     R(Action("pw.open_ps", "Abrir no powerstyle", ("power",), lambda a, c: a.open_power(c.char, c.talent, c.move)))
     R(Action("pw.open_talent", "Abrir o talento", ("power",), lambda a, c: a.open_talent(c.talent, c.char)))
     R(Action("pw.colors", "Cores do poder...", ("power",), lambda a, c: a.power_colors(c.char, c.talent)))
+    R(Action("pw.fine", "Ajuste fino (dano, custo, alcance...)...", ("power",), lambda a, c: a.fine_tune(c.char, c.talent)))
     R(Action("pw.fx_remove", "Remover efeitos dos golpes...", ("power",),
              lambda a, c: __import__("fx_remove").open_dialog(a, c.char, c.talent)))
     R(Action("pw.rename", "Renomear / editar descrição...", ("power",), lambda a, c: a.rename_power(c.char, c.talent), "F2"))

@@ -240,12 +240,28 @@ def costume_label(c) -> str:
 
 
 # =============================================================== arquivos do traje
+_LISTING: dict = {}
+
+
+def _listing(d: str) -> dict:
+    """{nome em minúsculas: nome no disco} da pasta; só relê se ela mudou (são centenas de consultas ao abrir a lista)."""
+    mt = os.stat(d).st_mtime_ns
+    hit = _LISTING.get(d)
+    if hit is None or hit[0] != mt:
+        names: dict = {}
+        for f in os.listdir(d):
+            names.setdefault(f.lower(), f)
+        hit = _LISTING[d] = (mt, names)
+    return hit[1]
+
+
 def package_file(proj, name: str, skin: str, suf: str = "") -> str | None:
     """Pacote do traje com o nome como está no disco (os mods costumam usar minúsculas)."""
     d = gpath(proj, "packages/generated/characters")
     want = f"{name}_{skin}{suf}.pkgb".lower()
     try:
-        return next((os.path.join(d, f) for f in os.listdir(d) if f.lower() == want), None)
+        f = _listing(d).get(want)
+        return os.path.join(d, f) if f else None
     except OSError:
         return None
 
@@ -423,6 +439,39 @@ def _save_pkg(proj, path: str, root: Node):
 
 
 # ------------------------------------------------------------- ações de traje
+def reorder_costumes(proj, name: str, order: list[str]) -> bool:
+    """Muda a ordem dos trajes no jogo. 'order' = números de skin na ordem nova (todos os trajes atuais).
+    A ordem do jogo é a dos slots (skin = traje 1, skin_02..skin_06): os slots que existem continuam os mesmos e
+    recebem a skin e o nome na ordem nova. Pacotes, HUDs e skin_filter usam o número da skin, então não mudam."""
+    book = as_book(proj)
+    need(book.writable, book.why_readonly())
+    root = book.root()
+    s = hero(root, name)
+    need(s is not None, f"{name} não está no {book.label}.")
+    cs = costumes(s)
+    need(sorted(order) == sorted(c[1] for c in cs), "A ordem nova precisa ter os mesmos trajes.")
+    if [c[1] for c in cs] == list(order):
+        return False
+    by_skin = {c[1]: c for c in cs}
+    slots = [c[0] for c in cs]
+    first = order[0]
+    for slot, sid in zip(slots, order):
+        nm = by_skin[sid][2]
+        if slot == 1:
+            s.set("skin", sid)
+            if s.get("skin_01"):   # alguns herostats repetem o traje 1 em skin_01
+                s.set("skin_01", sid[-2:])
+        else:
+            s.set(f"skin_{slot:02d}", sid[-2:] if sid[:-2] == first[:-2] else sid)
+        if nm:
+            s.set(f"skin_{slot:02d}_name", nm)
+        else:
+            s.attrs = [a for a in s.attrs if a[0].lower() != f"skin_{slot:02d}_name"]
+    need([c[1] for c in costumes(s)] == list(order), "A ordem nova não conferiu.")
+    book.save(root)
+    return True
+
+
 def rename_costume(proj, name: str, index: int, new_name: str) -> bool:
     book = as_book(proj)
     proj = book.proj

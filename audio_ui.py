@@ -150,8 +150,8 @@ class Side:
 
 
 class AudioEditor(tk.Toplevel):
-    def __init__(self, app, left=None, right=None):
-        super().__init__(app)
+    def __init__(self, app, left=None, right=None, parent=None):
+        super().__init__(parent or app)  # parent: abrir dentro de outra tela (aba do testador de golpes)
         self.app = app
         self.title("Editor de áudio")
         self.configure(bg=PANEL)

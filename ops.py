@@ -2124,3 +2124,92 @@ def bring_files(plan: BringPlan, overwrite: bool = False) -> list[str]:
         written.append(d)
     dst._cache.clear()
     return written
+
+
+# ============================================================ excluir efeitos sem uso
+def effect_deletion_plan(char: Character, refs: list[str]) -> dict:
+    """O que acontece se os efeitos 'refs' (char/<pasta>/<nome>) forem apagados. Confere o jogo inteiro, não só o
+    personagem: o rótulo 'Não usado' da lista só olha o powerstyle e as entidades (o herostat, por exemplo, também
+    cita efeitos, como ability_fly).
+
+    {"delete": {ref: [arquivos]}, "packages": {pacote: [refs]}, "kept": {ref: [onde é usado]}}
+    Pacotes (packages/generated/characters) só pré-carregam o efeito: a entrada sai junto com o arquivo."""
+    proj = char.proj
+    want = {norm(strip_ext(r)): r for r in refs}
+    hits: dict[str, list[str]] = {k: [] for k in want}
+    pkgs: dict[str, list[str]] = {}
+    for p in _data_files(proj):
+        try:
+            root = proj.load(p)
+        except Exception:
+            continue
+        is_pkg = p.lower().endswith(".pkgb")
+        for n in root.walk():
+            for k, v in n.attrs:
+                t = norm(strip_ext(v)) if isinstance(v, str) else ""
+                if t not in want:
+                    continue
+                if is_pkg and n.name == "effect" and k.lower() == "filename":
+                    if want[t] not in pkgs.setdefault(p, []):
+                        pkgs[p].append(want[t])
+                else:   # qualquer atributo com o caminho do efeito conta como uso (herostat, talentos, scripts...)
+                    hits[t].append(proj.rel(p))
+    # efeitos que chamam outros efeitos (deathfxfile, intervalfxfile...) ficam em effects/, fora de data/
+    eff_root = os.path.join(proj.root, "effects")
+    names = {k: k.encode("ascii", "replace") for k in want}
+    targets = {os.path.normcase(os.path.abspath(proj.effect_path(r) or "")) for r in want.values()}
+    for dp, _dn, fn in os.walk(eff_root):
+        for f in fn:
+            if not f.lower().endswith((".xmlb", ".engb")):
+                continue
+            p = os.path.join(dp, f)
+            if os.path.normcase(os.path.abspath(p)) in targets:
+                continue
+            try:
+                with open(p, "rb") as fh:
+                    low = fh.read().lower()
+            except OSError:
+                continue
+            for k, b in names.items():
+                if b in low:
+                    hits[k].append(proj.rel(p))
+    out = {"delete": {}, "packages": {}, "kept": {}}
+    for k, ref in want.items():
+        if hits[k]:
+            out["kept"][ref] = sorted(set(hits[k]))
+            continue
+        p = proj.effect_path(ref)
+        if not p:
+            continue
+        d, base = os.path.dirname(p), os.path.basename(p).rsplit(".", 1)[0].lower()
+        out["delete"][ref] = sorted(os.path.join(d, f) for f in os.listdir(d) if f.lower().startswith(base + "."))
+    for p, rs in pkgs.items():
+        rs = [r for r in rs if r in out["delete"]]
+        if rs:
+            out["packages"][p] = rs
+    return out
+
+
+def delete_effects(char: Character, plan: dict) -> dict:
+    """Aplica effect_deletion_plan: tira as entradas dos pacotes e apaga os arquivos (tudo com backup)."""
+    proj = char.proj
+    gone = {norm(strip_ext(r)) for r in plan["delete"]}
+    n_pkg = 0
+    for p in plan["packages"]:
+        root = proj.load(p).clone()
+        before = len(root.children)
+        root.children = [c for c in root.children
+                         if not (c.name == "effect" and norm(strip_ext(c.get("filename", "") or "")) in gone)]
+        if len(root.children) != before:
+            proj.save(p, root)
+            n_pkg += 1
+    n_files = 0
+    for files in plan["delete"].values():
+        for f in files:
+            if os.path.isfile(f):
+                proj.backup(f)
+                os.remove(f)
+                proj._cache.pop(f, None)
+                n_files += 1
+    _USAGE_CACHE.clear()
+    return {"effects": len(plan["delete"]), "files": n_files, "packages": n_pkg}

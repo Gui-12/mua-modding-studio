@@ -70,6 +70,8 @@ def fit(win, w: int, h: int, key: str | None = None, esc: bool = True, maturity:
     win.geometry(geo)
     if maturity:
         _mark_maturity(win, maturity)
+    import docking
+    docking.offer(win, key)   # módulo aberto pela janela principal: vira aba dela
     if key:
         win.minsize(min(theme.px(900), w), min(theme.px(560), h))
         state = {"job": None}
@@ -77,7 +79,7 @@ def fit(win, w: int, h: int, key: str | None = None, esc: bool = True, maturity:
         def save():
             state["job"] = None
             try:
-                if win.state() != "normal":
+                if getattr(win, "_docked", False) or win.state() != "normal":
                     return
                 cur = theme.read_settings().get("windows") or {}
                 cur[key] = f"{win.winfo_width()}x{win.winfo_height()}+{win.winfo_x()}+{win.winfo_y()}"
@@ -93,6 +95,8 @@ def fit(win, w: int, h: int, key: str | None = None, esc: bool = True, maturity:
         win.bind("<Configure>", moved, add="+")
         if esc:
             def close(_e=None):
+                if getattr(win, "_docked", False):   # numa aba, Esc não fecha: use o x (ou Ctrl+W)
+                    return None
                 try:
                     name = win.wm_protocol("WM_DELETE_WINDOW")
                     win.tk.call(name) if name else win.destroy()
@@ -415,7 +419,7 @@ def delete_created(app, char: pj.Character) -> bool:
     d.configure(bg=PANEL)
     fit(d, 820, 600)
     d.transient(app)
-    ttk.Label(d, text=f"Excluir {char.display}  ({char.name})", font=("Segoe UI", 13, "bold"), padding=(12, 12, 12, 4)).pack(anchor="w")
+    ttk.Label(d, text=f"Excluir {char.display}  ({char.name})", font=(th.UI[0], 13, "bold"), padding=(12, 12, 12, 4)).pack(anchor="w")
     b = ttk.Frame(d, padding=12)
     b.pack(fill="x", side="bottom")
     t = _text(d)
@@ -448,8 +452,7 @@ def delete_created(app, char: pj.Character) -> bool:
             return False
         for tab in list(app.editors()):
             if any(os.path.normcase(tab.path) == os.path.normcase(p) for p in paths[:len(files)]):
-                app.tabs.forget(tab)
-                tab.destroy()
+                app.drop_tab(tab)
     try:
         out = ops.delete_created(char, res["mode"] == "files")
     except Exception as e:
@@ -772,11 +775,11 @@ class CompileDialog(tk.Toplevel):
 
 
 # ================================================================ editor de herostat
-class HerostatTab(ttk.Frame):
+class HerostatTab(tk.Frame):
     """Lista do herostat do jogo: trocar posições, substituir, adicionar e remover personagens."""
 
     def __init__(self, app):
-        super().__init__(app.tabs)
+        super().__init__(app, bg=BG)   # tk.Frame: só ele pode virar janela própria (docking.Floats)
         self.app, self.proj = app, app.proj
         self.store = os.path.join(os.path.dirname(os.path.abspath(__file__)), "herostat_guardados")
         self.dirty = False
@@ -924,7 +927,7 @@ class HerostatTab(ttk.Frame):
         d.configure(bg=PANEL)
         fit(d, 620, 420)
         d.transient(self.app)
-        lb = tk.Listbox(d, bg=BG, fg=FG, selectbackground=SEL, font=("Segoe UI", 10), borderwidth=0, highlightthickness=0, activestyle="none")
+        lb = tk.Listbox(d, bg=BG, fg=FG, selectbackground=SEL, font=(th.UI[0], 10), borderwidth=0, highlightthickness=0, activestyle="none")
         lb.pack(fill="both", expand=True, padx=12, pady=12)
         for label, _ in cands:
             lb.insert("end", label)
@@ -1084,25 +1087,50 @@ class _AnimList:
         kids = self.tv.get_children()
         return [kids.index(i) for i in self.tv.selection()]
 
+    def pick(self, i):
+        iid = self.tv.get_children()[i]
+        self.tv.selection_set(iid)
+        self.tv.see(iid)
+
+
+def _same_path(p, others) -> bool:
+    def norm(x):
+        return os.path.normcase(os.path.abspath(x)) if x else None
+    return bool(p) and norm(p) in [norm(x) for x in others]
+
 
 def theme_px(n):
     return th.px(n)
 
 
 class AnimMixer(tk.Toplevel):
-    def __init__(self, app, left_char=None, right_char=None):
-        super().__init__(app)
+    """Janela Animações, com três abas: Mixer (aqui), Visualizador (galeria/animview.py) e Editor
+    (galeria/animedit_ui.py). O que está escolhido numa aba (`foco`: personagem, conjunto, animação, corpo e traje)
+    vai junto quando se troca de aba.
+
+    A e B valem para a janela toda: A é quem foi aberto primeiro e só muda na coluna da esquerda do Mixer (ou trocando o
+    conjunto do próprio personagem); outro personagem ou conjunto escolhido no Visualizador ou no Editor entra no B."""
+
+    def __init__(self, app, left_char=None, right_char=None, parent=None):
+        super().__init__(parent or app)  # parent: abrir dentro de outra tela (aba do testador de golpes)
         self.app, self.tools = app, app.anim_tools
-        self.title("Mixer de animações")
+        self.title("Animações")
         self.configure(bg=PANEL)
-        fit(self, 1180, 760, key="mixer")
-        th.dialog_header(self, "Mixer de animações", "film", th.OK)
+        fit(self, 1300, 860, key="mixer")
+        th.dialog_header(self, "Animações", "film", th.OK)
         self.transient(app)
         self.chars = app.all_characters() + app.proj.npcs()
         self.labels = [f"{c.display}   ({c.name})" + ("      [NPC]" if c.is_npc else "" if c.proj is app.proj else f"      [{c.proj.label}]")
                        for c in self.chars]
         self.side = {}
-        body = ttk.Frame(self, padding=12)
+        self.loaded: list[dict] = []   # conjuntos carregados do computador (valem nas três abas)
+        self.foco = None              # o que está escolhido: dict(paths, path, name, owner, body, skin)
+        self._lado = "A"              # lado em uso (o que o Visualizador e o Editor estão mostrando)
+        self._foco_lado: dict[str, dict] = {}   # última escolha de cada lado (animação, corpo e traje)
+        self.viewer = self.editor = None
+        self._resume = None
+        page = self._build_tabs()
+        body = ttk.Frame(page, padding=12)
         body.pack(fill="both", expand=True)
         body.columnconfigure(0, weight=1)
         body.columnconfigure(2, weight=1)
@@ -1128,20 +1156,22 @@ class AnimMixer(tk.Toplevel):
             bar = th.ActionBar(pane.body)
             bar.pack(fill="x", pady=(6, 0))
             bar.secondary("Visualizar", lambda k=key: self.preview(k), tip="Toca a animação escolhida (ou duplo clique)")
+            bar.secondary("Editar", lambda k=key: self.edit(k), tip="Abre a animação escolhida na aba Editor")
             bar.secondary("Renomear...", lambda k=key: self.rename(k))
             bar.more([("Extrair para pasta...", lambda k=key: self.extract(k)),
                       ("Remover do set", lambda k=key: self.delete(k), True)])
             bar.set_enabled(False)
             lb.tv.bind("<<TreeviewSelect>>", lambda e, b=bar, l=lb: b.set_enabled(bool(l.curselection())), add="+")
+            lb.tv.bind("<<TreeviewSelect>>", lambda e, k=key: self._focus_side(k), add="+")
             lb.tv.bind("<Double-1>", lambda e, k=key: self.preview(k))
             self.side[key] = {"char": cb, "set": sb_, "list": lb, "sets": [], "names": [], "pane": pane, "ext": None}
-            cb.bind("<<ComboboxSelected>>", lambda e, k=key: self.char_changed(k))
-            sb_.bind("<<ComboboxSelected>>", lambda e, k=key: self.fill(k))
+            cb.bind("<<ComboboxSelected>>", lambda e, k=key: (self.char_changed(k), self._focus_set(k)))
+            sb_.bind("<<ComboboxSelected>>", lambda e, k=key: (self.fill(k), self._focus_set(k)))
         mid = ttk.Frame(body, padding=10)
         mid.grid(row=0, column=1)
         th.Button(mid, text="Copiar  >>", style="Accent.TButton", command=lambda: self.copy("A", "B")).pack(pady=6)
         th.Button(mid, text="<<  Copiar", command=lambda: self.copy("B", "A")).pack(pady=6)
-        self.msg = ttk.Label(self, style="Dim.TLabel", padding=(12, 0, 12, 10), wraplength=1140, justify="left", text=(
+        self.msg = ttk.Label(page, style="Dim.TLabel", padding=(12, 0, 12, 10), wraplength=1140, justify="left", text=(
             "Escolha um personagem e um set de cada lado. Cada operação remonta o set numa pasta temporária, confere que nenhuma "
             "animação sumiu e só então troca o arquivo (o original vai para os backups). O jogo só reconhece nomes que estão na shared_anims."))
         self.msg.pack(anchor="w", side="bottom", before=body)
@@ -1151,6 +1181,260 @@ class AnimMixer(tk.Toplevel):
             if char_index(self.chars, ch) >= 0:
                 self.side[key]["char"].current(char_index(self.chars, ch))
                 self.char_changed(key)
+
+        self.protocol("WM_DELETE_WINDOW", self.close)
+
+    # ---- abas -----------------------------------------------------------------------------
+    def _build_tabs(self):
+        """Devolve o quadro da aba Mixer. Sem o módulo galeria a janela fica só com o Mixer."""
+        try:
+            import galeria
+            self.tabs = galeria.anim_tabs(self)
+        except Exception:  # noqa: BLE001
+            self.tabs = None
+            f = ttk.Frame(self)
+            f.pack(fill="both", expand=True)
+            return f
+        self.tabs.bar.pack(fill="x", padx=12)
+        self.tabs.area.pack(fill="both", expand=True)
+        self.pages = {k: self.tabs.add(ttk.Frame(self), t)
+                      for k, t in (("mixer", "Mixer"), ("view", "Visualizador"), ("edit", "Editor"))}
+        self.tabs.select(self.pages["mixer"])
+        self.tabs.on_select = self._tab_shown
+        return self.pages["mixer"].widget
+
+    def _tab_shown(self, pg):
+        kind = next(k for k, p in self.pages.items() if p is pg)
+        for k, w in (("view", self.viewer), ("edit", self.editor)):   # escondida não fica tocando
+            if w is not None and k != kind and w.view.playing:
+                w.view.stop()
+                self._resume = k
+        if kind == "mixer":
+            return self._show_in_mixer(self.foco)
+        w = self._ensure(kind)
+        if w is None:
+            return
+        f = self.foco or self._default_focus()   # antes de reler: a releitura toca (e escolhe) a que já estava lá
+        w.refresh()
+        if f and not self._shows(kind, f) and not (kind == "edit" and w.touched):
+            self._open_in(kind, f)
+        elif self._resume == kind and not w.view.playing:
+            w.view.toggle_play()
+        if self._resume == kind:
+            self._resume = None
+
+    def _ensure(self, kind):
+        """Monta a aba na primeira vez que ela é usada."""
+        name = "viewer" if kind == "view" else "editor"
+        if getattr(self, name) is None:
+            page = self.pages[kind].widget
+            try:
+                import galeria
+                if kind == "view":
+                    self.viewer = galeria.anim_viewer(page, self)
+                    self.viewer.pack(fill="both", expand=True)
+                else:
+                    self.editor = galeria.anim_editor(page, self)
+                    self.editor.on_saved = self._edited
+            except Exception as e:  # noqa: BLE001
+                for w in page.winfo_children():
+                    w.destroy()
+                ttk.Label(page, text=f"Não consegui abrir esta aba: {e}", padding=20).pack(anchor="w")
+        return getattr(self, name)
+
+    def _shows(self, kind, f) -> bool:
+        """A aba já está com essa animação?"""
+        if kind == "view":
+            a, src = self.viewer.view.cur, self.viewer.paths
+            ok = a is not None and _same_path(f["path"], src) and a.name == f["name"]
+        else:
+            ok = _same_path(f["path"], [self.editor.set_path]) and self.editor.cur_name() == f["name"]
+        w = self.viewer if kind == "view" else self.editor
+        return ok and (f["body"] is None or self._same(f["body"], w.body)) and f["skin"] in (None, w.cur_skin())
+
+    def _open_in(self, kind, f):
+        self.busy(True)
+        try:
+            if kind == "view":
+                self.viewer.open(f["paths"], f["name"], f["owner"], f["body"], f["skin"])
+            else:
+                who = f["owner"] or f["body"]
+                sets = self.sets_of(who) if who is not None else []
+                best = self.best_set(who) if who is not None else []
+                self.editor.open(f["path"], f["name"], who, best + sets, imported=f["owner"] is None,
+                                 body=f["body"], skin=f["skin"])
+        except Exception as e:  # noqa: BLE001
+            messagebox.showerror("Animações", f"Não consegui abrir a animação: {e}", parent=self)
+        finally:
+            self.busy(False)
+
+    def _go(self, kind):
+        if self.tabs is None:
+            return self.msg.configure(text="O visualizador e o editor precisam do módulo galeria (Pillow e numpy).")
+        self.tabs.select(self.pages[kind])
+
+    def set_focus(self, paths, path, name, owner=None, body=None, skin=None, lado=None):
+        """skin: número do traje (None: o que já estava escolhido, se o corpo é o mesmo).
+        lado: A ou B; None (veio de outra aba): o Mixer já recebe o conjunto no lado certo."""
+        if skin is None and self.foco and self._same(self.foco["body"], body):
+            skin = self.foco["skin"]
+        self.foco = {"paths": list(paths), "path": path, "name": name, "owner": owner, "body": body, "skin": skin}
+        if lado is None:
+            self._show_in_mixer(self.foco)
+        else:
+            self._lado = lado
+        if self._has(self._lado, self.foco):
+            self._foco_lado[self._lado] = self.foco
+        if self.viewer is not None:
+            self.viewer.show_sides()
+
+    def _has(self, key, f) -> bool:
+        """O conjunto de `f` é o que está aberto neste lado?"""
+        s = self.side[key]
+        return _same_path(f["path"], s["ext"]["paths"] if s["ext"] else [self._set(key) or ""])
+
+    def side_label(self, key) -> str:
+        """Texto do lado para o Visualizador: personagem e conjunto ("" se está vazio)."""
+        s, c, p = self.side[key], self._char(key), self._set(key)
+        if not p:
+            return ""
+        return s["ext"]["label"] if s["ext"] else f"{c.display}  ·  {os.path.basename(p)}"
+
+    def view_side(self, key):
+        """Mostra no Visualizador o que está neste lado, como ficou da última vez."""
+        if not self._set(key) or not self.side[key]["names"]:
+            return
+        f = self._foco_lado.get(key)
+        if f and self._has(key, f) and f["name"] in self.side[key]["names"]:
+            self.foco, self._lado = f, key
+        else:
+            self._focus_set(key)
+        self._open_in("view", self.foco)
+
+    def send(self) -> str:
+        """Copia a animação que está no Visualizador para o conjunto do outro lado; devolve o que dizer na tela."""
+        src, f = self._lado, self.foco
+        dst = "B" if src == "A" else "A"
+        if not f or not self._has(src, f):
+            return "Escolha uma animação para enviar."
+        if not self._set(dst):
+            return f"O lado {dst} está vazio. Escolha outro personagem em \"Animações de\"."
+        antes = self.msg.cget("text")
+        self.msg.configure(text="")
+        self.copy(src, dst, [f["name"]])
+        txt = self.msg.cget("text")
+        if not txt:
+            self.msg.configure(text=antes)
+        return txt
+
+    def _same(self, a, b) -> bool:
+        return a is b or (a is not None and b is not None and self.char_pos(a) == self.char_pos(b) >= 0)
+
+    def _focus_side(self, key):
+        """A animação marcada neste lado passa a ser a escolhida."""
+        names = self.picked(key)
+        if names:
+            self._focus_name(key, names[0])
+
+    def _focus_set(self, key):
+        """Trocou o personagem ou o conjunto deste lado: as outras abas acompanham, na mesma animação se ela existir."""
+        names, old = self.side[key]["names"], (self.foco or {}).get("name")
+        if names:
+            self._focus_name(key, old if old in names else "idle" if "idle" in names else names[0])
+
+    def _focus_name(self, key, name):
+        sp, s, c, f = self._src(key, name), self.side[key], self._char(key), self.foco
+        if not sp:
+            return
+        # corpo escolhido no Visualizador ou no Editor continua valendo enquanto o personagem do conjunto é o mesmo
+        if f and f["body"] is not None and (c is None or self._same(f["owner"], c)):
+            body = f["body"]
+        else:
+            body = c or self._char("B" if key == "A" else "A")
+        self.set_focus(s["ext"]["paths"] if s["ext"] else [sp], sp, name, c, body, lado=key)
+
+    def _show_in_mixer(self, f):
+        """Mostra no Mixer o conjunto e a animação escolhidos nas outras abas (no lado que já tem o conjunto ou o
+        personagem; senão no B, para o A nunca se perder)."""
+        if not f:
+            return
+        keys = [self._lado, "B" if self._lado == "A" else "A"]
+        livre = "B" if self._set("A") else "A"
+        key = next((k for k in keys if self._has(k, f)), None)
+        if key is None and f["owner"] is None:
+            got = next((x for x in self.loaded if _same_path(f["path"], x["paths"])), None)
+            if got is None:       # .igb importado no Editor
+                src = {n: p for p in reversed(f["paths"]) for n in self.tools.names(p)}
+                got = {"paths": f["paths"], "src": src, "label": os.path.basename(f["path"]), "note": ""}
+                self.loaded.append(got)
+            key = livre
+            self._put_external(key, got)
+        elif key is None:
+            i = self.char_pos(f["owner"])
+            if i < 0:
+                return
+            key = next((k for k in keys if self._same(self._char(k), f["owner"])), livre)
+            s = self.side[key]
+            if not self._same(self._char(key), f["owner"]):
+                s["char"].current(i)
+                self.char_changed(key)
+            j = next((j for j, p in enumerate(s["sets"]) if _same_path(f["path"], [p])), None)
+            if j is None:
+                return
+            if j != s["set"].current():
+                s["set"].current(j)
+                self.fill(key)
+        self._lado = key
+        names = self.side[key]["names"]
+        if f["name"] in names and f["name"] not in self.picked(key):
+            self.side[key]["list"].pick(names.index(f["name"]))
+
+    def _default_focus(self):
+        """Nada escolhido ainda: o conjunto que estiver aberto no Mixer."""
+        for key in ("A", "B"):
+            if self._set(key) and self.side[key]["names"]:
+                self._focus_set(key)
+                return self.foco
+        return None
+
+    def open_editor(self, set_path, name, owner):
+        """Vai para a aba Editor com este conjunto (name None: a primeira animação)."""
+        if name is None:
+            names = self.side["A"]["names"] if _same_path(set_path, [self._set("A") or ""]) else self.tools.names(set_path)
+            name = "idle" if "idle" in names else next(iter(names), None)
+        self.set_focus([set_path], set_path, name, owner, owner)
+        self._go("edit")
+
+    def edit_current(self):
+        """Botão Editar: leva a animação escolhida para o editor (pergunta antes se há edição não gravada)."""
+        f = self.foco
+        self._go("edit")
+        if self.editor is not None and f and not self._shows("edit", f):
+            self._open_in("edit", f)
+
+    def _edited(self):
+        """O editor gravou: a lista do Mixer que mostra esse conjunto é relida."""
+        for k in ("A", "B"):
+            if _same_path(self.editor.target_path, [self._set(k) or ""]):
+                self.fill(k)
+
+    def close(self):
+        if self.editor is not None and self.editor.touched:
+            self._go("edit")
+            if not self.editor.leave_ok():
+                return
+        self.destroy()
+
+    # ---- personagens e conjuntos (usado pelas três abas) ----------------------------------------
+    def char_pos(self, c) -> int:
+        return char_index(self.chars, c)
+
+    def sets_of(self, c) -> list[str]:
+        return self.tools.char_sets(c)
+
+    def best_set(self, c) -> list[str]:
+        """O conjunto principal (o maior), numa lista; vazia se não tem."""
+        return sorted(self.sets_of(c), key=os.path.getsize, reverse=True)[:1]
 
     def _char(self, key):
         i = self.side[key]["char"].current()
@@ -1181,12 +1465,13 @@ class AnimMixer(tk.Toplevel):
             return True
         return False
 
-    def load_external(self, key):
-        """Carregar conjunto: um set .igb de qualquer pasta, ou vários .igb de animação solta (viram um conjunto só)."""
+    def ask_external(self) -> dict | None:
+        """Carregar conjunto: um set .igb de qualquer pasta, ou vários .igb de animação solta (viram um conjunto só).
+        Devolve {paths, src: nome -> arquivo, label, note} e guarda em `loaded`."""
         paths = filedialog.askopenfilenames(parent=self, title="Conjunto de animações (.igb) - pode escolher vários soltos",
                                             filetypes=[("Animações IGB", "*.igb"), ("Todos os arquivos", "*.*")])
         if not paths:
-            return
+            return None
         paths = [os.path.abspath(p) for p in paths]
         src: dict[str, str] = {}
         bad, dup = [], []
@@ -1208,23 +1493,40 @@ class AnimMixer(tk.Toplevel):
         finally:
             self.busy(False)
         if not src:
-            return messagebox.showerror("Carregar conjunto", "Nenhuma animação lida.\n\n" + "\n".join(bad), parent=self)
+            messagebox.showerror("Carregar conjunto", "Nenhuma animação lida.\n\n" + "\n".join(bad), parent=self)
+            return None
         used = [p for p in paths if p in src.values()]
         label = (os.path.basename(used[0]) if len(used) == 1
                  else f"{len(used)} arquivos soltos  ({os.path.basename(os.path.dirname(used[0]))})")
-        s = self.side[key]
-        s["ext"] = {"paths": used, "src": src, "label": label}
-        s["sets"] = []
-        s["char"].set("")
-        s["set"].configure(values=["[do computador] " + label])
-        s["set"].current(0)
-        self.fill(key)
         note = f"Carregado: {label} ({len(src)} animações, só leitura)."
         if dup:
             note += "  Nomes repetidos ignorados: " + ", ".join(dup[:6]) + ("..." if len(dup) > 6 else "")
         if bad:
             note += "  Não lidos: " + "; ".join(bad[:4])
-        self.msg.configure(text=note)
+        got = {"paths": used, "src": src, "label": label, "note": note}
+        self.loaded = [x for x in self.loaded if x["paths"] != used] + [got]
+        return got
+
+    def load_external(self, key):
+        got = self.ask_external()
+        if not got:
+            return
+        if self.foco is None:
+            self._default_focus()     # guarda o corpo que estava aqui para mostrar o conjunto carregado
+        self._put_external(key, got)
+        self._focus_set(key)
+        self.msg.configure(text=got["note"])
+
+    def _put_external(self, key, got):
+        s = self.side[key]
+        s["ext"] = got
+        s["sets"] = []
+        s["char"].set("")
+        s["set"].configure(values=["[do computador] " + got["label"]])
+        s["set"].current(0)
+        self.fill(key)
+        if self.viewer is not None:
+            self.viewer.show_sides()
 
     def char_changed(self, key):
         s, c = self.side[key], self._char(key)
@@ -1297,17 +1599,17 @@ class AnimMixer(tk.Toplevel):
         return [s["names"][i] for i in s["list"].curselection()]
 
     def preview(self, key):
-        """Abre a animação escolhida tocando (no corpo do dono do set ou do personagem do outro lado)."""
-        names = self.picked(key)
-        sp = self._src(key, names[0]) if names else None
-        if not names or not sp:
+        """Toca a animação escolhida na aba Visualizador (no corpo do dono do set ou do personagem do outro lado)."""
+        if not self.picked(key):
             return self.msg.configure(text="Escolha uma animação na lista para visualizar.")
-        other = self._char("B" if key == "A" else "A")
-        try:
-            import galeria
-            galeria.preview_anim(self.app, sp, names[0], self._char(key), other)
-        except Exception as e:
-            messagebox.showerror("Prévia de animação", f"Não consegui abrir a prévia: {e}", parent=self)
+        self._focus_side(key)
+        self._go("view")
+
+    def edit(self, key):
+        if not self.picked(key):
+            return self.msg.configure(text="Escolha uma animação na lista para editar.")
+        self._focus_side(key)
+        self.edit_current()
 
     def valid_name(self, key, name: str) -> bool:
         c = self._char(key) or self.app
@@ -1335,10 +1637,10 @@ class AnimMixer(tk.Toplevel):
                 self.fill(k)
         return True
 
-    def copy(self, src, dst):
+    def copy(self, src, dst, names=None):
         if self._ext_refuse(dst):
             return
-        names, ssp, dsp = self.picked(src), self._set(src), self._set(dst)
+        names, ssp, dsp = names or self.picked(src), self._set(src), self._set(dst)
         if not names or not ssp or not dsp:
             return self.msg.configure(text="Selecione as animações de um lado e um set do outro.")
         if ssp == dsp:
@@ -1408,7 +1710,7 @@ class AnimMixer(tk.Toplevel):
 
 
 # ================================================================ editor de npcstat
-class NpcstatTab(ttk.Frame):
+class NpcstatTab(tk.Frame):
     """Lista e formulário do data/npcstat: editar, duplicar, criar NPC a partir de um herói, remover."""
     FIELDS = (("charactername", "Nome exibido", ""), ("skin", "Skin", "número do .igb em actors/"),
               ("characteranims", "Animações", "um set só; NPC não usa _4_combat"), ("powerstyle", "Powerstyle", "vazio = não luta"),
@@ -1423,7 +1725,7 @@ class NpcstatTab(ttk.Frame):
                        ("fightstyle_villain", "1"), ("villain_resistances", "1"))
 
     def __init__(self, app):
-        super().__init__(app.tabs)
+        super().__init__(app, bg=BG)   # tk.Frame: só ele pode virar janela própria (docking.Floats)
         self.app, self.proj = app, app.proj
         self.path = self.proj.resolve("data/npcstat")
         self.dirty = False
@@ -1462,7 +1764,7 @@ class NpcstatTab(ttk.Frame):
         self._snap = None  # estado do formulário logo depois de mostrado (para saber se foi editado)
         body.add(lf, weight=3)
         rf = ttk.Frame(body, padding=(12, 0, 0, 0))
-        self.title_lbl = ttk.Label(rf, font=("Segoe UI", 13, "bold"), text="Selecione um NPC")
+        self.title_lbl = ttk.Label(rf, font=(th.UI[0], 13, "bold"), text="Selecione um NPC")
         self.title_lbl.grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 6))
         self.vars: dict[str, tk.StringVar] = {}
         for i, (key, label, hint) in enumerate(self.FIELDS, 1):
@@ -1692,7 +1994,7 @@ class NpcstatTab(ttk.Frame):
             d.configure(bg=PANEL)
             fit(d, 460, 480)
             d.transient(self.app)
-            lb = tk.Listbox(d, bg=BG, fg=FG, selectbackground=SEL, font=("Segoe UI", 10), borderwidth=0, highlightthickness=0, activestyle="none")
+            lb = tk.Listbox(d, bg=BG, fg=FG, selectbackground=SEL, font=(th.UI[0], 10), borderwidth=0, highlightthickness=0, activestyle="none")
             lb.pack(fill="both", expand=True, padx=12, pady=12)
             for c in heroes:
                 lb.insert("end", f"{c.display}   ({c.name})")

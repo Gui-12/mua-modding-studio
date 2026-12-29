@@ -7,7 +7,7 @@ com barras mostrando "% do original"; e no criador de poderes do Freedom Force: 
 from __future__ import annotations
 
 import tkinter as tk
-from tkinter import ttk
+from tkinter import ttk, messagebox
 
 import theme as th
 import extras
@@ -27,24 +27,37 @@ def _lbl(parent, text="", kind="fg", font=None, **kw):
 class ScaleRow(tk.Frame):
     """Barra de 25% a 300% do original, com o valor e a prévia ao lado (ajuste fino estilo BT3)."""
 
-    def __init__(self, parent, label, explain, value: float, on_change, preview=None, lo=25, hi=300):
+    def __init__(self, parent, label, explain, value: float, on_change, preview=None, lo=25, hi=300, compact=False):
         super().__init__(parent, bg=th.PANEL)
         self.on_change, self.preview = on_change, preview
         top = tk.Frame(self, bg=th.PANEL)
         top.pack(fill="x")
-        _lbl(top, label, "strong", th.UI_B, width=22).pack(side="left")
-        self.slider = th.ctk.CTkSlider(top, from_=lo, to=hi, number_of_steps=(hi - lo) // 5, width=th.px(260) / th.SCALE,
+        _lbl(top, label, "strong", th.UI_B, **({} if compact else {"width": 22})).pack(side="left")
+        bar = top
+        if compact:   # coluna estreita (inspetor da Ficha): a barra vai para a linha de baixo
+            bar = tk.Frame(self, bg=th.PANEL)
+            bar.pack(fill="x", pady=(2, 0))
+        self.slider = th.ctk.CTkSlider(bar, from_=lo, to=hi, number_of_steps=(hi - lo) // 5, width=th.px(260) / th.SCALE,
                                        button_color=th.C("ACCENT"), button_hover_color=th.C("ACCENT_HOVER"),
                                        progress_color=th.C("ACCENT"), fg_color=th.C("SURFACE"), bg_color=th.T(th.PANEL),
                                        command=self._moved)
         self.slider.set(round(value * 100))
-        self.slider.pack(side="left", padx=(0, 10))
         self.pct = _lbl(top, "", "accent", th.UI_B, width=6)
-        self.pct.pack(side="left")
-        th.Button(top, text="100%", command=lambda: (self.slider.set(100), self._moved(100))).pack(side="left", padx=6)
+        back = th.Button(bar, text="100%", command=lambda: (self.slider.set(100), self._moved(100)))
+        if compact:
+            self.pct.configure(anchor="e")
+            self.pct.pack(side="right")
+            back.pack(side="right", padx=(6, 0))
+            self.slider.pack(side="left", fill="x", expand=True)
+        else:
+            self.slider.pack(side="left", padx=(0, 10))
+            self.pct.pack(side="left")
+            back.pack(side="left", padx=6)
         self.prev = _lbl(self, "", "dim", th.MONO_S)
         self.prev.pack(fill="x", padx=(4, 0))
-        _lbl(self, explain, "faint", th.UI_XS).pack(fill="x", padx=(4, 0))
+        ex = _lbl(self, explain, "faint", th.UI_XS)
+        ex.pack(fill="x", padx=(4, 0))
+        self.bind("<Configure>", lambda e: [x.configure(wraplength=max(120, e.width - 8)) for x in (ex, self.prev)])
         self._show(value)
 
     def _show(self, k):
@@ -56,6 +69,71 @@ class ScaleRow(tk.Frame):
         k = round(float(v)) / 100
         self._show(k)
         self.on_change(k)
+
+
+def _opt_label(opts, v):
+    return next((b for a, b in opts if a == v), v)
+
+
+def fine_rows(inner, d, s, set_scale, set_field, reset=None, compact=False):
+    """Monta as barras de ajuste fino de um poder em 'inner' (Criador e Ficha do personagem).
+    d = PowerData, s = PowerSlot com os ajustes; set_scale(dict, chave, k) e set_field(chave, valor ou None).
+    compact=True: coluna estreita (rótulo em cima, controle embaixo)."""
+    th.section_title(inner, "Valores por nível (talento)", bg=th.PANEL, pady=(8, 6))
+    any_var = False
+    for i, var, lab, exp, vals in d.variables():
+        if lab == "Nível para liberar":
+            continue
+        any_var = True
+        ScaleRow(inner, lab, exp + f"   ({var})", s.var_scale.get(i, 1.0),
+                 lambda k, i=i: set_scale(s.var_scale, i, k),
+                 preview=lambda k, vals=vals: P.preview_values(vals, k), compact=compact).pack(fill="x", pady=(0, 10), padx=4)
+    if not any_var:
+        _lbl(inner, "Este poder não tem valores por nível.", "dim").pack(fill="x", padx=4)
+    fields = d.fields()
+    th.section_title(inner, "Golpe e projétil (powerstyle e entidades)", bg=th.PANEL, pady=(12, 6))
+    if not fields:
+        _lbl(inner, "Nada simples para ajustar aqui (o poder não tem golpe, área ou projétil com valores fixos).",
+             "dim", wraplength=th.px(330 if compact else 560)).pack(fill="x", padx=4)
+    for key in P.FIELDS:
+        if key not in fields:
+            continue
+        lab, exp, kind = P.FIELDS[key]
+        cur = sorted(set(fields[key]))
+        if kind in ("choice_dmg", "choice_kb"):
+            opts = P.DAMAGE_TYPES if kind == "choice_dmg" else P.KNOCKBACK
+            row = tk.Frame(inner, bg=th.PANEL)
+            row.pack(fill="x", pady=(0, 10), padx=4)
+            _lbl(row, lab, "strong", th.UI_B, width=22).pack(side="top" if compact else "left", anchor="w")
+            labels = ["(manter: " + ", ".join(_opt_label(opts, v) for v in cur) + ")"] + [b for _, b in opts]
+            cb = ttk.Combobox(row, values=labels, state="readonly", width=28)
+            val = s.fields.get(key)
+            cb.current(1 + [a for a, _ in opts].index(val) if val in [a for a, _ in opts] else 0)
+            cb.pack(side="left")
+            cb.bind("<<ComboboxSelected>>", lambda e, cb=cb, key=key, opts=opts: set_field(key, None if cb.current() == 0 else opts[cb.current() - 1][0]))
+            _lbl(inner, exp, "faint", th.UI_XS, wraplength=th.px(330 if compact else 560)).pack(fill="x", padx=8, pady=(0, 10))
+            row.pack_configure(pady=(0, 2))
+        elif kind == "scale":
+            ScaleRow(inner, lab, exp, s.field_scale.get(key, 1.0), lambda k, key=key: set_scale(s.field_scale, key, k),
+                     preview=lambda k, cur=cur, key=key: "atual: " + ", ".join(P.scale_value(v, k, key in ("maxrange", "speed"))
+                                                                             if abs(k - 1) > 1e-6 else v for v in cur), compact=compact).pack(fill="x", pady=(0, 10), padx=4)
+        elif kind == "bool":
+            v = tk.BooleanVar(value=(s.fields.get(key, "true" if "true" in cur else "false") == "true"))
+            th.Check(inner, text=f"{lab}   (atual: {', '.join(cur)})", variable=v,
+                     command=lambda v=v, key=key: set_field(key, "true" if v.get() else "false")).pack(anchor="w", padx=4, pady=(0, 10))
+        elif kind == "int":
+            row = tk.Frame(inner, bg=th.PANEL)
+            row.pack(fill="x", pady=(0, 10), padx=4)
+            _lbl(row, lab, "strong", th.UI_B, width=22).pack(side="left")
+            v = tk.StringVar(value=s.fields.get(key, cur[0] if len(cur) == 1 else ""))
+            ttk.Spinbox(row, from_=1, to=30, textvariable=v, width=6).pack(side="left")
+            _lbl(row, f"atual: {', '.join(cur)}", "dim", th.UI_S).pack(side="left", padx=10)
+            _lbl(inner, exp, "faint", th.UI_XS, wraplength=th.px(330 if compact else 560)).pack(fill="x", padx=8, pady=(0, 10))
+            row.pack_configure(pady=(0, 2))
+            v.trace_add("write", lambda *a, v=v, key=key, cur=cur: set_field(
+                key, v.get().strip() if v.get().strip().isdigit() and v.get().strip() not in (cur if len(cur) == 1 else []) else None))
+    if reset is not None:
+        th.Button(inner, text="Voltar todos os ajustes ao original", command=reset).pack(anchor="w", padx=4, pady=(6, 12))
 
 
 class PowersPanel(tk.Frame):
@@ -365,60 +443,7 @@ class PowersPanel(tk.Frame):
         s, d = self.cur, self.data
         if not d:
             return
-        th.section_title(inner, "Valores por nível (talento)", bg=th.PANEL, pady=(8, 6))
-        any_var = False
-        for i, var, lab, exp, vals in d.variables():
-            if lab == "Nível para liberar":
-                continue
-            any_var = True
-            ScaleRow(inner, lab, exp + f"   ({var})", s.var_scale.get(i, 1.0),
-                     lambda k, i=i: self._set_scale(s.var_scale, i, k),
-                     preview=lambda k, vals=vals: P.preview_values(vals, k)).pack(fill="x", pady=(0, 10), padx=4)
-        if not any_var:
-            _lbl(inner, "Este poder não tem valores por nível.", "dim").pack(fill="x", padx=4)
-        fields = d.fields()
-        th.section_title(inner, "Golpe e projétil (powerstyle e entidades)", bg=th.PANEL, pady=(12, 6))
-        if not fields:
-            _lbl(inner, "Nada simples para ajustar aqui (o poder não tem golpe, área ou projétil com valores fixos).",
-                 "dim").pack(fill="x", padx=4)
-        for key in P.FIELDS:
-            if key not in fields:
-                continue
-            lab, exp, kind = P.FIELDS[key]
-            cur = sorted(set(fields[key]))
-            if kind in ("choice_dmg", "choice_kb"):
-                opts = P.DAMAGE_TYPES if kind == "choice_dmg" else P.KNOCKBACK
-                row = tk.Frame(inner, bg=th.PANEL)
-                row.pack(fill="x", pady=(0, 10), padx=4)
-                _lbl(row, lab, "strong", th.UI_B, width=22).pack(side="left")
-                labels = ["(manter: " + ", ".join(self._opt_label(opts, v) for v in cur) + ")"] + [b for _, b in opts]
-                cb = ttk.Combobox(row, values=labels, state="readonly", width=28)
-                val = s.fields.get(key)
-                cb.current(1 + [a for a, _ in opts].index(val) if val in [a for a, _ in opts] else 0)
-                cb.pack(side="left")
-                cb.bind("<<ComboboxSelected>>", lambda e, cb=cb, key=key, opts=opts: self._set_field(key, None if cb.current() == 0 else opts[cb.current() - 1][0]))
-                _lbl(inner, exp, "faint", th.UI_XS).pack(fill="x", padx=8, pady=(0, 10))
-                row.pack_configure(pady=(0, 2))
-            elif kind == "scale":
-                ScaleRow(inner, lab, exp, s.field_scale.get(key, 1.0), lambda k, key=key: self._set_scale(s.field_scale, key, k),
-                         preview=lambda k, cur=cur, key=key: "atual: " + ", ".join(P.scale_value(v, k, key in ("maxrange", "speed"))
-                                                                                 if abs(k - 1) > 1e-6 else v for v in cur)).pack(fill="x", pady=(0, 10), padx=4)
-            elif kind == "bool":
-                v = tk.BooleanVar(value=(s.fields.get(key, "true" if "true" in cur else "false") == "true"))
-                th.Check(inner, text=f"{lab}   (atual: {', '.join(cur)})", variable=v,
-                         command=lambda v=v, key=key: self._set_field(key, "true" if v.get() else "false")).pack(anchor="w", padx=4, pady=(0, 10))
-            elif kind == "int":
-                row = tk.Frame(inner, bg=th.PANEL)
-                row.pack(fill="x", pady=(0, 10), padx=4)
-                _lbl(row, lab, "strong", th.UI_B, width=22).pack(side="left")
-                v = tk.StringVar(value=s.fields.get(key, cur[0] if len(cur) == 1 else ""))
-                ttk.Spinbox(row, from_=1, to=30, textvariable=v, width=6).pack(side="left")
-                _lbl(row, f"atual: {', '.join(cur)}", "dim", th.UI_S).pack(side="left", padx=10)
-                _lbl(inner, exp, "faint", th.UI_XS).pack(fill="x", padx=8, pady=(0, 10))
-                row.pack_configure(pady=(0, 2))
-                v.trace_add("write", lambda *a, v=v, key=key, cur=cur: self._set_field(
-                    key, v.get().strip() if v.get().strip().isdigit() and v.get().strip() not in (cur if len(cur) == 1 else []) else None))
-        th.Button(inner, text="Voltar todos os ajustes ao original", command=self._reset_fine).pack(anchor="w", padx=4, pady=(6, 12))
+        fine_rows(inner, d, s, self._set_scale, self._set_field, self._reset_fine)
         self.fine.top()
 
     @staticmethod
@@ -491,3 +516,114 @@ class PowersPanel(tk.Frame):
             self.cur.var_scale, self.cur.fields, self.cur.field_scale = {}, {}, {}
             self._fill_fine()
             self._changed()
+
+
+class FinePanel(tk.Frame):
+    """Ajuste fino de um poder de um personagem que já existe: barras + 'Aplicar'. 100% = como o poder está agora;
+    'Aplicar' grava talento/powerstyle/entidades (com backup) usando a mesma regra do Criador.
+    slot: ajustes ainda não gravados que a Ficha guarda ao trocar de poder; inline=True: sem rolagem própria."""
+
+    def __init__(self, parent, app, char, talent: str, on_done=None, slot=None, on_change=None, inline=False):
+        super().__init__(parent, bg=th.PANEL)
+        self.app, self.char, self.talent, self.on_done, self.on_change = app, char, talent, on_done, on_change
+        self.inline = inline
+        self.data = P.PowerData(char, talent)
+        self.slot = slot if slot is not None else P.PowerSlot(src=char, talent=talent)
+        self.bar = bar = tk.Frame(self, bg=th.PANEL)
+        bar.pack(side="top" if inline else "bottom", fill="x", padx=0 if inline else 14, pady=10)   # na Ficha fica em cima, sempre à vista
+        self.count = _lbl(bar, "", "dim", th.UI_S)
+        self.count.pack(side="top" if inline else "left", anchor="w", pady=(0, 6) if inline else 0)
+        self.apply_b = th.Button(bar, text="Aplicar (com backup)", style="Accent.TButton", command=self.apply)
+        self.apply_b.pack(side="right")
+        if inline:
+            self.back_b = th.Button(bar, text="Voltar ao original", command=self._reset)
+            self.back_b.pack(side="left")
+            self.rows = tk.Frame(self, bg=th.PANEL)
+            self.rows.pack(fill="both", expand=True)
+        else:
+            sf = th.ScrollFrame(self, bg=th.PANEL)
+            sf.pack(fill="both", expand=True, padx=10)
+            self.rows = sf.inner
+        self._fill()
+
+    def _fill(self):
+        for w in self.rows.winfo_children():
+            w.destroy()
+        fine_rows(self.rows, self.data, self.slot, self._set_scale, self._set_field, None if self.inline else self._reset,
+                  compact=self.inline)
+        self._changed()
+
+    def _set_scale(self, d: dict, key, k):
+        if abs(k - 1) < 1e-6:
+            d.pop(key, None)
+        else:
+            d[key] = k
+        self._changed()
+
+    def _set_field(self, key, val):
+        if val is None:
+            self.slot.fields.pop(key, None)
+        else:
+            self.slot.fields[key] = val
+        self._changed()
+
+    def _reset(self):
+        self.slot.var_scale, self.slot.fields, self.slot.field_scale = {}, {}, {}
+        self._fill()
+
+    def _changed(self):
+        n = self.slot.changes()
+        self.count.configure(text=f"{n} ajuste(s)" if n else "Nenhum ajuste ainda", fg=th.ACCENT if n else th.DIM)
+        self.apply_b.state(["!disabled"] if n else ["disabled"])
+        if self.inline:
+            self.back_b.state(["!disabled"] if n else ["disabled"])
+        if self.on_change:
+            self.on_change(self.slot)
+
+    def apply(self):
+        import os
+        c, top = self.char, self.winfo_toplevel()
+        files = [p for p in [c.talents_path, c.powerstyle_path, *c.entity_paths] if p]
+        bad = [t for t in getattr(self.app, "editors", lambda: [])()
+               if t.modified and os.path.normcase(t.path) in {os.path.normcase(p) for p in files}]
+        if bad:
+            return messagebox.showwarning("Salve antes", "Estes arquivos estão abertos com alterações não salvas:\n\n"
+                                          + "\n".join(os.path.basename(t.path) for t in bad), parent=top)
+        try:
+            written = P._apply_to_power(c, self.talent, self.slot)
+        except Exception as e:  # noqa: BLE001
+            return messagebox.showerror("Ajuste fino", f"Nada foi alterado.\n\n{e}", parent=top)
+        if not written:
+            return messagebox.showinfo("Ajuste fino", "Nada mudou nos arquivos (os campos escolhidos usam variáveis "
+                                       "ou não existem neste poder).", parent=top)
+        if self.on_done:
+            self.on_done(written)
+
+
+class FineTuneDialog:
+    """O mesmo ajuste fino numa janela, para quando a Ficha do personagem não está aberta."""
+
+    def __init__(self, app, char, talent: str, on_done=None):
+        import extras
+        self.win = win = tk.Toplevel(app)
+        win.configure(bg=th.PANEL)
+        win.transient(app)
+        extras.fit(win, 660, 640, key="ajuste_fino")
+
+        def done(written):
+            win.destroy()
+            if on_done:
+                on_done(written)
+        try:
+            self.panel = FinePanel(win, app, char, talent, on_done=done)
+        except Exception:
+            win.destroy()
+            raise
+        name = self.panel.data.descname or talent
+        win.title(f"Ajuste fino - {name}")
+        _lbl(win, f"AJUSTE FINO  ·  {name}", "accent", th.UI_SB).pack(fill="x", padx=14, pady=(12, 0))
+        _lbl(win, f"{char.display} · {talent}.  100% = como o poder está agora. As barras multiplicam os valores "
+                  "atuais (dano, custo, duração, alcance...). O nível para liberar não muda aqui.",
+             "dim", th.UI_S, wraplength=th.px(600)).pack(fill="x", padx=14, pady=(2, 8))
+        th.Button(self.panel.bar, text="Cancelar", command=win.destroy).pack(side="right", padx=(0, 8))
+        self.panel.pack(fill="both", expand=True)

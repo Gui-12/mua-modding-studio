@@ -1,4 +1,4 @@
-MUA STUDIO  v2.2.2
+MUA STUDIO  v2.3.0
 ================
 IDE desktop para editar os arquivos de personagem do Marvel Ultimate Alliance (mod DC).
 Abre os binarios do jogo (.engb / .xmlb / .pkgb) direto como texto, valida a sintaxe,
@@ -88,6 +88,21 @@ Para adicionar uma traducao: escreva o texto em portugues no codigo e a versao e
 em lang_en.py (o que nao estiver la continua em portugues).
 
 
+NOVIDADES 2.3.0
+---------------
+- Conversor (modulo novo): modelos de DCUO, Injustice 2 Mobile, DC Unchained, Justice
+  League Superhero, Marvel Future Fight, DC Legends, XPS e outros viram skins do MUA;
+  animacoes FBX e .kf do Freedom Force; ajuste de pesos e boltons.
+  Grava o .igb com o addon mua_igb, do UltraMegaMagnus (ja vem junto).
+- Logo do menu (modulo novo): troca o logo do menu principal por qualquer imagem.
+- Interface nova: modulos em abas, ao lado ou em janela; ficha com skin 3D, HUD e animacao.
+- Backups e restauracao, assistente de primeiro uso, registro de erros, verificar instalacao.
+- Animacoes: mixer, visualizador e editor na mesma janela; velocidade no chao.
+- Testador de golpes em abas, copiar e colar eventos, excluir efeitos sem uso.
+- Mapa UV, transparencia de modelos, editor de imagem com presets e Corresponder cor.
+- Bancos de reserva de sons; mapa do Simulations gira e inclina.
+Detalhes no README.md.
+
 NOVIDADES 2.2.2
 ---------------
 - Corrigido: mannequin invisivel no jogo quando a skin nao tem cena (igSceneInfo);
@@ -144,7 +159,8 @@ CREDITOS
 --------
 - nikita488        ferramentas de animacao do MUA (Animation Creation Tool e version hack do Alchemy)
 - ak2yny           Animation Creation Tool do MUA, ferramentas e pesquisa da comunidade
-- UltraMegaMagnus  conhecimento e contribuicoes compartilhados com a comunidade
+- UltraMegaMagnus  autor do addon de Blender mua_igb (pasta mua_igb), que grava os .igb do Conversor;
+                   conhecimento e contribuicoes compartilhados com a comunidade
 - Folv             Folv's MUA Mod Manager 2.0 (o modulo Galeria adapta as ideias e as regras de IGB)
 - Pessoal do ArtCraft  pelo trabalho e pelas ferramentas para a comunidade
 - Outsider e JZS   pelos tutoriais

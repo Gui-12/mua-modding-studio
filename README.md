@@ -2,7 +2,7 @@
 
 ### The All-in-One Modding IDE for Marvel: Ultimate Alliance (2006)
 
-**Version 2.2.2** · **Versão 2.2.2**
+**Version 2.3.0** · **Versão 2.3.0**
 
 An integrated modding environment designed to simplify, accelerate, and centralize the creation of mods and boosters for **Marvel: Ultimate Alliance (2006)**.
 
@@ -23,6 +23,85 @@ The goal is to bring together all the essential tools needed for game modificati
 With MUA Modding Studio, you can transfer powers between characters, assign abilities to NPCs, copy fightmoves, edit character configurations, manage animations, and experiment with new gameplay possibilities.
 
 Instead of switching between multiple utilities and manually editing different game files, you can perform many of these tasks directly within one environment.
+
+## 🆕 What's New in Version 2.3.0 — Model converter, menu logo and new interface
+
+### Model and animation Converter (new module)
+
+*Create › Convert a model from another game*, or `Run Conversor.bat`. Turns models from other games into MUA `.igb` skins. The `.igb` file is written by the **`mua_igb` add-on by UltraMegaMagnus**, which is included.
+
+- **Games with a ready profile**: DC Universe Online (`.psk`), Injustice 2 Mobile (`.xps`), DC Unchained, Justice League Superhero, Marvel Future Fight and DC Legends (`.fbx`), plus XPS/XNALara models.
+- **Any other model** (FBX, GLB, OBJ, PSK, XPS): if the Studio doesn't know the skeleton, you link the bones yourself. It suggests links from the bone names, mirrors one side to the other and saves a template for the next models from the same game.
+- **Automatic transparency for XPS**: hair, lace, cut-out fabric and glass come out transparent, as declared by the model itself. The preview shows each part as it will be converted.
+- **Parts**: turn each part on or off, change its texture, attach capes and weapons to the right bone and reduce the mesh. Weapons are saved to a separate file.
+- **Base skeletons**: male, female, large and others. You can add your own skin as a base.
+- **Animations**: FBX from DC Unchained, Justice League Superhero and Marvel Future Fight, and **Freedom Force `.kf`** (no Blender needed for these). Saved as loose files or as a complete set.
+  - Choose whether each one **loops** or plays once.
+  - **Mark all** and **Unmark all** buttons.
+  - Feet are locked to the ground, and walk and run already match the game's speed.
+- **Adjust weights**: 3ds Max style vertex selection (rectangle, circle, lasso, brush, whole part), exact weight, weight brush, smooth, copy one side to the other and undo.
+- **Boltons**: move, rotate and resize an existing bolton, apply the same change to several, or create a new one in place of another. It can also stand creatures and projectiles upright when they are released into the world.
+- **Blender**: needed for FBX, GLB and OBJ, and to reduce heavy meshes (version 4.5 or newer). Light PSK and XPS models and `.kf` files work without it. *Help › Blender integration* explains it, finds the program and tests it.
+
+### Menu logo (new module)
+
+*Assets › Menu logo*, or `Run Logo do menu.bat`. Replaces the main menu logo with any image: drag and resize it in the preview, write it to the game or save it to a folder. The original logo is kept, and one button puts it back.
+
+### New interface
+
+- **Modules in tabs**: each tool opens as a tab in the main window, at the side, or in its own window (right-click the tab). The Studio remembers where you put each one.
+- **Character sheet** with the 3D skin, HUD, animation preview and power fine-tuning on the same screen.
+- **Redesigned look**: new screens, icons and fonts, in light and dark themes.
+- **Faster**: screens are built only when shown and buttons are drawn only once.
+- **Fixed**: the Studio could close by itself when opening a module as a tab (the Audio editor, for example).
+
+### Safety and first run
+
+- **Backups and restore** (*View* menu): see every moment the Studio saved files, compare with what is in the game and restore everything or only some files. Restoring also makes a backup first.
+- **First-run setup**: game folder, language, theme and dependencies.
+- **Verify installation** (*Help*, or `Run Selfcheck.bat`): checks the program and only reads the game folder.
+- **Error log** in the `logs\` folder, with a *Copy report* button. Personal paths are hidden and nothing is sent over the internet.
+- **Experimental / Tested in-game badge** on each module. The list is in `docs/MATURIDADE.md`.
+
+### Animations
+
+- **A single window** with Mixer, Viewer and Editor tabs. Clicking an animation plays it.
+- **Two sides, A and B**: compare two characters or sets and send an animation from one to the other.
+- **Ground speed**: set how far the character moves when walking, running and sprinting, with the option to speed up the legs too.
+- **Loop or play once** can be set when saving the animation.
+- In the 3D preview, the **middle mouse button moves the view**.
+
+### Powers
+
+- **Move tester in tabs**: the power's move code, powerstyle, talent, entities, effects, sounds, colours and icons in the same window.
+- **Copy and paste events** between moves and characters (`Ctrl+C` / `Ctrl+V`).
+- **Character references**: a list of effects and models to insert into the code, with a warning when the file doesn't exist.
+- **Copying a power** also brings moves called by triggers (a failed grab, for example) and lets you choose each move's name in the destination.
+- **Delete unused effects**: checks the whole game before deleting, with backup.
+
+### Gallery and textures
+
+- **UV map**: click a part of the model to find it on the texture and edit only that part.
+- **Transparency** for `.igb` models (accessories, constructs and projectiles).
+- **HUDs, textures, icons and loading screens** accept PNG, JPG, DDS, TGA, BMP, GIF, WEBP, TIF, ICO, PSD or an `.igb` with a single image.
+
+### Image Editor
+
+- **Channel mixer** and **Match color** (applies the tone of another image to yours).
+- **Presets** for every adjustment, filter and effect.
+- Dragging and transforming layers is much lighter.
+
+### Sound, Simulations and Character Creator
+
+- **Reserve banks** in the Audio editor: keep tagged sounds outside the game and copy them to any character.
+- **The Simulations map** (also in the NPC Spawner and Places) rotates and tilts: drag with the right button or use the compass.
+- **Character creator**: *Standard* source, with the 50 official characters that have files in the folder, to copy powers from or use as a base. The roster also has an *Original MUA* filter.
+
+### Still experimental
+
+- **Converter**: skins made with the same method already worked in-game (Cheetah, Captain Cold, Jiraiya), but not every model was tested. Freedom Force animations were only checked in the Studio's preview.
+- **Adjust weights** and sounds copied from the reserve banks have not been tested in-game yet.
+- **Menu logo**: the still logo was confirmed in-game; the fly-in option was not.
 
 ## 🆕 What's New in Version 2.2.2
 
@@ -250,6 +329,7 @@ Before using MUA Modding Studio, make sure the following dependencies are instal
 | **Python** | Required to run the application. |
 | **Tkinter** | Required for the graphical interface. Usually included with standard Python installations. |
 | **Alchemy** | Required to open, view, and edit `.igb` files used by Marvel: Ultimate Alliance. |
+| **Blender 4.5+** (optional) | Only for the Converter: opens FBX, GLB and OBJ and reduces heavy meshes. The `mua_igb` add-on is already included. |
 
 ### Important Notes
 
@@ -327,7 +407,7 @@ MUA Modding Studio stands on the work and research of the MUA modding community.
 
 - **nikita488** – animation tools for MUA (Animation Creation Tool and the Alchemy version hack used by the Animation Mixer).
 - **ak2yny** – Animation Creation Tool for MUA and community tools and research.
-- **UltraMegaMagnus** – knowledge and contributions shared with the community.
+- **UltraMegaMagnus** – author of the **`mua_igb`** Blender add-on (MUA1 IGB Importer / Exporter), included in the `mua_igb/` folder: the Converter uses it to write the `.igb` files. Also for the knowledge and contributions shared with the community.
 - **Folv** – *Folv's MUA Mod Manager 2.0*; the Gallery module (IGB viewer, roster and installer) adapts its ideas and IGB reading rules.
 - **The ArtCraft team** – for their work and tools for the community.
 - **Outsider** and **JZS** – for the tutorials that taught a lot of what is automated here.
@@ -359,6 +439,85 @@ A proposta é reunir todas as ferramentas essenciais para modificação do jogo 
 Com o MUA Modding Studio, você pode transferir poderes entre personagens, atribuir habilidades a NPCs, copiar fightmoves, editar configurações de personagens, gerenciar animações e experimentar novas possibilidades de gameplay.
 
 Em vez de alternar entre diversos utilitários e editar manualmente diferentes arquivos do jogo, você pode realizar várias dessas tarefas diretamente em um único ambiente.
+
+## 🆕 Novidades da Versão 2.3.0 — Conversor de modelos, logo do menu e interface nova
+
+### Conversor de modelos e animações (módulo novo)
+
+*Criar › Converter modelo de outro jogo*, ou `Run Conversor.bat`. Transforma modelos de outros jogos em skins `.igb` do MUA. O arquivo `.igb` é gravado pelo addon **`mua_igb`, do UltraMegaMagnus**, que já vem junto.
+
+- **Jogos com perfil pronto**: DC Universe Online (`.psk`), Injustice 2 Mobile (`.xps`), DC Unchained, Justice League Superhero, Marvel Future Fight e DC Legends (`.fbx`), além de modelos XPS/XNALara.
+- **Qualquer outro modelo** (FBX, GLB, OBJ, PSK, XPS): se o Studio não conhece o esqueleto, você liga os ossos na tela **Ligar ossos**. Ele sugere as ligações pelos nomes, espelha um lado para o outro e salva como template para os próximos modelos do mesmo jogo.
+- **Transparência automática no XPS**: cabelo, renda, malha recortada e vidro já saem transparentes, conforme o próprio modelo declara. A prévia mostra cada peça como ela vai sair.
+- **Peças**: ligar e desligar cada parte, trocar a textura, prender capa e armas no osso certo e reduzir a malha. As armas saem num arquivo à parte.
+- **Esqueletos base**: masculino, feminino, grande e outros. Dá para adicionar a sua própria skin como base.
+- **Animações**: FBX de DC Unchained, Justice League Superhero e Marvel Future Fight, e **`.kf` do Freedom Force** (este sem precisar do Blender). Saem soltas ou num conjunto pronto.
+  - Escolha em cada uma se ela **repete (loop)** ou toca uma vez.
+  - Botões **Marcar todas** e **Desmarcar todas**.
+  - O pé fica preso no chão, e andar e correr já saem com a velocidade do jogo.
+- **Ajustar pesos**: seleção de vértices no estilo do 3ds Max (retângulo, círculo, laço, pincel, peça inteira), peso exato, pincel de peso, suavizar, copiar um lado para o outro e desfazer.
+- **Boltons**: mover, girar e redimensionar um bolton pronto, aplicar o mesmo ajuste a vários, ou criar um novo no lugar de outro. Também põe criaturas e projéteis em pé quando são soltos no mundo.
+- **Blender**: necessário para FBX, GLB e OBJ, e para reduzir malha pesada (versão 4.5 ou mais nova). PSK e XPS leves e os `.kf` funcionam sem ele. *Ajuda › Integração com o Blender* explica, procura o programa e testa.
+
+### Logo do menu (módulo novo)
+
+*Assets › Logo do menu*, ou `Run Logo do menu.bat`. Troca o logo do menu principal por qualquer imagem: arraste e redimensione na prévia, grave no jogo ou salve numa pasta. O logo original fica guardado, e um botão põe ele de volta.
+
+### Interface nova
+
+- **Módulos em abas**: cada ferramenta abre como aba da janela principal, ao lado, ou em janela própria (botão direito na aba). O Studio lembra o lugar de cada uma.
+- **Ficha do personagem** com skin 3D, HUD, prévia de animação e ajuste fino dos poderes na própria tela.
+- **Visual refeito**: telas, ícones e fontes novos, nos temas claro e escuro.
+- **Mais rápido**: telas montadas só quando aparecem e botões desenhados uma vez só.
+- **Corrigido**: o Studio podia fechar sozinho ao abrir um módulo como aba (por exemplo, o Editor de áudio).
+
+### Segurança e primeiro uso
+
+- **Backups e restauração** (menu *Ver*): veja cada momento em que o Studio guardou arquivos, compare com o que está no jogo e ponha de volta tudo ou só alguns arquivos. Restaurar também faz backup antes.
+- **Assistente de primeiro uso**: pasta do jogo, idioma, tema e dependências.
+- **Verificar instalação** (*Ajuda*, ou `Run Selfcheck.bat`): confere o programa e só lê a pasta do jogo.
+- **Registro de erros** na pasta `logs\`, com botão *Copiar relatório*. Os caminhos pessoais são escondidos e nada é enviado pela internet.
+- **Selo Experimental / Testado no jogo** em cada módulo. A lista está em `docs/MATURIDADE.md`.
+
+### Animações
+
+- **Uma janela só**, com abas Mixer, Visualizador e Editor. Clicar numa animação já toca.
+- **Dois lados, A e B**: compare dois personagens ou conjuntos e envie a animação de um para o outro.
+- **Velocidade no chão**: ajuste quanto o personagem anda ao caminhar, correr e correr com turbo, com a opção de acelerar as pernas junto.
+- **Repetir ou tocar uma vez** pode ser definido ao gravar a animação.
+- Na prévia 3D, o **botão do meio do mouse move a vista**.
+
+### Poderes
+
+- **Testador de golpes em abas**: código do golpe, powerstyle, talento, entidades, efeitos, sons, cores e ícones do poder na mesma janela.
+- **Copiar e colar eventos** entre golpes e personagens (`Ctrl+C` / `Ctrl+V`).
+- **Referências do personagem**: lista de efeitos e models para inserir no código, com aviso quando o arquivo não existe.
+- **Copiar poder** traz também os golpes chamados por gatilhos (por exemplo, a falha de um agarrão) e deixa escolher o nome de cada golpe no destino.
+- **Excluir efeitos sem uso**: confere o jogo inteiro antes de apagar, com backup.
+
+### Galeria e texturas
+
+- **Mapa UV**: clique numa parte do modelo para achar na textura e editar só ela.
+- **Transparência** de modelos `.igb` (acessórios, construtos e projéteis).
+- **HUDs, texturas, ícones e telas de loading** aceitam PNG, JPG, DDS, TGA, BMP, GIF, WEBP, TIF, ICO, PSD ou um `.igb` com uma única imagem.
+
+### Editor de Imagem
+
+- **Misturador de canais** e **Corresponder cor** (passa o tom de outra imagem para a sua).
+- **Presets** em todos os ajustes, filtros e efeitos.
+- Arrastar e transformar camadas ficou bem mais leve.
+
+### Som, Simulations e Criador
+
+- **Bancos de reserva** no Editor de áudio: guarde sons com etiquetas fora do jogo e copie para qualquer personagem.
+- **O mapa do Simulations** (e o do Trocador de NPC e de Lugares) gira e inclina: arraste com o botão direito ou use a bússola.
+- **Criador de personagem**: origem *Padrão*, com os 50 personagens oficiais que têm arquivos na pasta, para copiar poderes ou servir de base. O elenco também ganhou o filtro *MUA original*.
+
+### O que ainda é experimental
+
+- **Conversor**: skins feitas com o mesmo método já funcionaram no jogo (Cheetah, Captain Cold, Jiraiya), mas nem todo modelo foi testado. As animações do Freedom Force foram conferidas só na prévia do Studio.
+- **Ajustar pesos** e os sons levados dos bancos de reserva ainda não foram testados no jogo.
+- **Logo do menu**: o logo parado foi confirmado no jogo; a opção de entrar voando ainda não.
 
 ## 🆕 Novidades da Versão 2.2.2
 
@@ -584,6 +743,7 @@ Antes de utilizar o MUA Modding Studio, certifique-se de que as seguintes depend
 | **Python** | Necessário para executar a aplicação. |
 | **Tkinter** | Necessário para a interface gráfica. Geralmente já acompanha as instalações padrão do Python. |
 | **Alchemy** | Necessário para abrir, visualizar e editar arquivos `.igb` utilizados pelo Marvel: Ultimate Alliance. |
+| **Blender 4.5+** (opcional) | Só para o Conversor: abre FBX, GLB e OBJ e reduz malha pesada. O addon `mua_igb` já vem junto. |
 
 ### Observações Importantes
 
@@ -661,7 +821,7 @@ O MUA Modding Studio se apoia no trabalho e na pesquisa da comunidade de modding
 
 - **nikita488** – ferramentas de animação do MUA (Animation Creation Tool e o version hack do Alchemy usado pelo Mixer de animações).
 - **ak2yny** – Animation Creation Tool do MUA e ferramentas e pesquisa da comunidade.
-- **UltraMegaMagnus** – conhecimento e contribuições compartilhados com a comunidade.
+- **UltraMegaMagnus** – autor do addon de Blender **`mua_igb`** (MUA1 IGB Importer / Exporter), que vem na pasta `mua_igb/`: é ele que o Conversor usa para gravar os arquivos `.igb`. Também pelo conhecimento e pelas contribuições compartilhados com a comunidade.
 - **Folv** – *Folv's MUA Mod Manager 2.0*; o módulo Galeria (visualizador de IGB, roster e instalador) adapta as ideias e as regras de leitura de IGB dele.
 - **Pessoal do ArtCraft** – pelo trabalho e pelas ferramentas para a comunidade.
 - **Outsider** e **JZS** – pelos tutoriais que ensinaram muito do que é automatizado aqui.

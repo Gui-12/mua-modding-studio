@@ -70,6 +70,7 @@ class Skeleton:
         n = len(infos)
         tm = r.mem(r.f(sk, 3 + s))
         out.trans = np.frombuffer(r.b, "<f4", n * 3, tm.start).reshape(n, 3).astype(float)
+        out.trans[~(np.abs(out.trans) < 1e6).all(1)] = 0.0   # a raiz sem nome de muitas skins vem com lixo de memória (0xCDCDCDCD)
         jc = r.f(sk, 6 + s)
         im = r.ref(r.f(sk, 5 + s))
         out.inv = np.frombuffer(r.b, "<f4", jc * 16, im.start).reshape(jc, 4, 4).astype(float) if (jc and im is not None) \

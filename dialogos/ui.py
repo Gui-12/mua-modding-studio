@@ -159,6 +159,7 @@ class DialogWindow(tk.Toplevel):
         self.title_lbl.pack(fill="x", padx=10, pady=(8, 0))
         self.where_lbl = _lbl(mid, "", "dim", th.UI_S)
         self.where_lbl.pack(fill="x", padx=10)
+        self.where_lbl.bind("<Configure>", lambda e: self.where_lbl.configure(wraplength=max(th.px(200), e.width - 4)))
         bar = self.bar = th.ActionBar(mid)
         bar.pack(fill="x", padx=10, pady=(6, 2))
         self.save_btn = bar.primary("Salvar  (Ctrl+S)", self.save)

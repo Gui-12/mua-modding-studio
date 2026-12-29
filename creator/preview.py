@@ -85,7 +85,7 @@ class PowerPreview(tk.Frame):
         th.tooltip(self.restart_btn, "Volta o golpe para o começo e toca de novo")
         th.Check(top, text="Repetir", variable=self.repeat).pack(side="left", padx=(6, 0))
 
-        th.tooltip(self.play_btn, "Tocar / pausar o golpe (arraste na prévia para girar, roda do mouse para zoom)")
+        th.tooltip(self.play_btn, "Tocar / pausar o golpe (arraste na prévia para girar, roda do mouse para zoom, botão do meio para mover)")
         th.tooltip(self.full_btn, "Abre o Testar golpe completo (linha do tempo, sons, edição dos eventos)")
         self.msg = _lbl(self, "Escolha um poder para ver o personagem executando o golpe.", "dim", th.UI_S,
                         wraplength=th.px(420))

@@ -1,0 +1,269 @@
+{
+ "tipos": {
+  "b_HarleyQuinn": "F",
+  "b_PoisonLvy": "F",
+  "h_Batgirl": "F",
+  "h_Batgirl_MC_1": "F",
+  "h_Batgirl_bs": "F",
+  "h_CatWoman": "F",
+  "h_Hawkgirl": "F",
+  "h_Raven": "F",
+  "h_Supergirl": "F",
+  "h_WonderWoman": "F",
+  "m_hb_GangWomanLord": "F",
+  "m_my_DarkWitch": "F",
+  "m_my_GeminiWitch": "F",
+  "m_my_SummonWitch": "F",
+  "m_my_Succubi_1": "F",
+  "m_my_gemini": "F",
+  "m_pvp_5v5_b02": "F",
+  "m_pvp_5v5_r02": "F",
+  "m_pvp_new03_b": "F",
+  "m_pvp_new03_r": "F",
+  "b_AlphaTrench": "G",
+  "b_Doomsday2": "G",
+  "b_Grodd": "G",
+  "b_KillerCroc": "G",
+  "b_Luthor": "G",
+  "kingshark_1": "G",
+  "m_hg_gorilla01": "G",
+  "m_hg_gorilla02": "G",
+  "m_jn_Werag": "G",
+  "m_js_IronSoldierLord": "G",
+  "m_my_EvilClawRage": "G",
+  "m_my_demon": "G",
+  "m_pvp_TrenchQueen": "G",
+  "m_tq_pontifex": "G"
+ },
+ "ajustes": {
+  "h_Lobo": {},
+  "h_BlueBeetle": {
+   "fixo": {
+    "Bone001": [
+     "Bip001 Spine1",
+     "Spine2"
+    ],
+    "Bone002": [
+     "Bip001 Spine1",
+     "Spine2"
+    ],
+    "Bone003": [
+     "Bip001 L Forearm",
+     "L Forearm"
+    ],
+    "Bone007": [
+     "Bip001 R Forearm",
+     "R Forearm"
+    ]
+   },
+   "nome": {
+    "Bone001": "asa_l",
+    "Bone002": "asa_r",
+    "Bone003": "canhao_l",
+    "Bone007": "canhao_r"
+   }
+  },
+  "h_SwampThing": {
+   "capa": [],
+   "fixo": {
+    "Bone001": [
+     "Bip001 Spine1",
+     "Spine2"
+    ],
+    "Bone001(mirrored)": [
+     "Bip001 Spine1",
+     "Spine2"
+    ],
+    "Bone007": [
+     "Bip001 Head",
+     "Head"
+    ],
+    "Bone008": [
+     "Bip001 R Forearm",
+     "R Forearm"
+    ]
+   },
+   "nome": {
+    "Bone001": "asa_r",
+    "Bone001(mirrored)": "asa_l",
+    "Bone007": "cabeca_extra",
+    "Bone008": "cipo"
+   }
+  },
+  "h_WonderWoman": {
+   "fixo": {
+    "Bone001": [
+     "Bip001 L Forearm",
+     "L Forearm"
+    ]
+   },
+   "nome": {
+    "Bone001": "escudo",
+    "Bip001 Prop1": "espada"
+   }
+  },
+  "m_my_EvilShield": {
+   "arma": [
+    "Bone017"
+   ],
+   "corpo": [
+    "Bone001",
+    "Bone005",
+    "Bone009",
+    "Bone013"
+   ],
+   "nome": {
+    "Bone017": "escudo"
+   }
+  },
+  "m_my_EvilStaff": {
+   "nome": {
+    "Bone021": "cajado"
+   }
+  },
+  "m_my_EvilSword": {
+   "nome": {
+    "Bone021": "espada"
+   }
+  },
+  "h_joker": {
+   "arma": [
+    "bishou",
+    "shouqiang",
+    "shoulei",
+    "fuzi",
+    "paotong",
+    "zhayao"
+   ],
+   "nome": {
+    "bishou": "faca",
+    "shouqiang": "pistola",
+    "shoulei": "granada",
+    "fuzi": "machado",
+    "paotong": "bazuca",
+    "zhayao": "bomba"
+   }
+  },
+  "b_Joker": {
+   "arma": [
+    "Bone001"
+   ],
+   "nome": {
+    "Bone001": "carta",
+    "Bip001 Prop1": "bengala"
+   }
+  },
+  "h_YL_Batman_Gundam_show": {
+   "corpo": [
+    "Bone016",
+    "Bone027"
+   ]
+  },
+  "m_hb_MotoTakeo": {
+   "tira": [
+    "Bone008",
+    "m_hb_MotoTakeo",
+    "Bone014",
+    "Bone012",
+    "Bone010"
+   ],
+   "corpo": [],
+   "arma": [
+    "Bone006"
+   ],
+   "gruda": {
+    "Bone004": "Bip001 Spine1"
+   },
+   "nome": {
+    "Bone004": "bazuca",
+    "Bone006": "arma_r"
+   }
+  },
+  "m_my_Succubi_1": {
+   "capa": []
+  },
+  "m_hg_WaterDemon": {
+   "sobe": 73
+  },
+  "m_hg_WaterDemonLord": {
+   "sobe": 94
+  },
+  "h_GreenLantern": {
+   "nome": {
+    "h_GreenLantern_show3": "lanterna"
+   }
+  },
+  "b_Steppenwolf": {
+   "nome": {
+    "Bone004": "espada",
+    "Bone005": "machado"
+   }
+  },
+  "h_Aquaman": {
+   "nome": {
+    "Bip001 Prop1": "tridente"
+   }
+  },
+  "h_Hawkman": {
+   "nome": {
+    "Bip001 Prop1": "maca"
+   }
+  },
+  "h_Hawkgirl": {
+   "nome": {
+    "Bip001 Prop1": "maca"
+   }
+  },
+  "m_pvp_new01_b": {
+   "fixo": {
+    "Bone001": [
+     "Bip001 L Forearm",
+     "L Forearm"
+    ]
+   },
+   "nome": {
+    "Bone001": "escudo",
+    "Bone003": "espada"
+   }
+  },
+  "m_pvp_new01_r": {
+   "fixo": {
+    "Bone001": [
+     "Bip001 L Forearm",
+     "L Forearm"
+    ]
+   },
+   "nome": {
+    "Bone001": "escudo",
+    "Bone003": "espada"
+   }
+  },
+  "m_my_DarkWitch": {
+   "perna": -4.8
+  },
+  "m_my_GeminiWitch": {
+   "perna": -4.8
+  },
+  "m_my_SummonWitch": {
+   "perna": -4.8
+  },
+  "m_my_EvilClawRage": {
+   "perna": -7
+  },
+  "m_pvp_TrenchQueen": {
+   "perna": -5
+  }
+ },
+ "impacto": {
+  "h_Flash": {
+   "attack_1": 11.5,
+   "attack_2": 12,
+   "attack_3": 12.2
+  },
+  "h_third_Flash": {
+   "attack_1": 11.5,
+   "attack_2": 12,
+   "attack_3": 12.2
+  }
+ }
+}

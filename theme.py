@@ -17,6 +17,9 @@ _VENDOR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vendor", "py
 if os.path.isdir(_VENDOR) and _VENDOR not in sys.path:
     sys.path.insert(0, _VENDOR)
 import customtkinter as ctk  # noqa: E402
+import desenho  # noqa: E402
+
+desenho.install()   # fundos arredondados em imagem pronta (antes de qualquer widget)
 
 # ------------------------------------------------------------------ cores (tema escuro / claro)
 # A escolha fica em settings.json (chave "theme") e vale a partir da próxima abertura,
@@ -101,19 +104,19 @@ def save_mode(mode: str):
 
 _DARK = dict(
     # perfil "Developer Tool / IDE" (redesenho fase 2)
-    BG="#0f172a", PANEL="#131b2e", SURFACE="#1b2336", LINE="#24304a", HOVER="#1e293b", CHROME="#0b1120",
+    BG="#0b1220", PANEL="#182234", SURFACE="#223046", LINE="#2f3e55", HOVER="#2b3b54", CHROME="#080e19",
     CTRL_BORDER="#475569", FOCUS="#fefefe",
-    FG="#f8fafc", DIM="#94a3b8", FAINT="#94a3b8", STRONG="#ffffff",
-    ACCENT="#3b82f6", ACCENT_HOVER="#60a5fa", ACCENT_PRESS="#2563eb", SEL="#1e3a5f", SEL_FG="#ffffff",
-    PRIMARY="#22c55e", PRIMARY_HOVER="#16a34a", ON_PRIMARY="#0f172a",
-    SCROLL="#334155", SCROLL_HOVER="#4b5a70",
+    FG="#f1f5f9", DIM="#a3b1c6", FAINT="#a3b1c6", STRONG="#ffffff",
+    ACCENT="#3b82f6", ACCENT_HOVER="#60a5fa", ACCENT_PRESS="#2563eb", SEL="#1f4384", SEL_FG="#ffffff",
+    PRIMARY="#2d6ce0", PRIMARY_HOVER="#2560cc", ON_PRIMARY="#fffffd",
+    SCROLL="#3d4c63", SCROLL_HOVER="#4b5a70",
     SYN_BLOCK="#e0a45c", SYN_KEY="#7fb4f0", SYN_VAR="#d98ee0", SYN_NUM="#9bd88f", SYN_PATH="#e6d27a",
     SYN_COMMENT="#7a9a6a", SYN_PUNCT="#7c8799",
     ERR="#ef4444", ERR_SOFT="#f87171", ERR_BG="#3a1d26",
     WARN="#e0b040", WARN_SOFT="#f0c869", WARN_BG="#2c2a1f",
     OK="#34d399", OK_SOFT="#a7f3d0", OK_BG="#10302b",
     PINK="#f472b6", PURPLE="#c084fc", AMBER="#fbbf24",
-    CURLINE="#131d33", FOUND_BG="#4a3f14", BLOCKSEL_BG="#3a3216", SHEET_FG="#fcd34d",
+    CURLINE="#121c30", FOUND_BG="#4a3f14", BLOCKSEL_BG="#3a3216", SHEET_FG="#fcd34d",
     INFO_FG="#a9c7ff", PURPLE_FG="#d8b4fe", RED_FG="#fca5a5", BANNER_WARN_FG="#f3dc9b", BANNER_INFO_FG="#bcd3ff",
     # status dos personagens (forma + cor): no jogo ● · fora ○ · outro jogo ■ · criado ◆
     ST_GAME="#22c55f", ST_OUT="#94a3b9", ST_OTHER="#f59e0b", ST_CREATED="#a78bfa", ST_NONCOMBAT="#3b9cf7",
@@ -123,7 +126,7 @@ _LIGHT = dict(
     CTRL_BORDER="#a7b0be", FOCUS="#1d4ed9",
     FG="#0f172a", DIM="#475569", FAINT="#475569", STRONG="#0b0d10",
     ACCENT="#2563eb", ACCENT_HOVER="#3b82f6", ACCENT_PRESS="#1d4ed8", SEL="#d6e4ff", SEL_FG="#0b0d10",
-    PRIMARY="#15803c", PRIMARY_HOVER="#166534", ON_PRIMARY="#ffffff",
+    PRIMARY="#2564e8", PRIMARY_HOVER="#1d4fd7", ON_PRIMARY="#fffffd",
     SCROLL="#c3cbd6", SCROLL_HOVER="#a3aebd",
     SYN_BLOCK="#b45309", SYN_KEY="#1d5fb8", SYN_VAR="#a21caf", SYN_NUM="#15803d", SYN_PATH="#8a6a00",
     SYN_COMMENT="#5f7f4f", SYN_PUNCT="#6b7280",
@@ -139,6 +142,10 @@ MODE = read_mode()
 _P = _LIGHT if MODE == "light" else _DARK
 globals().update(_P)
 WHITE = "#fffffe"   # texto sobre o azul de destaque (igual nos dois temas)
+# ferramentas do Conversor desenhadas sobre a prévia 3D (iguais nos dois temas)
+EIXOS = {"x": "#f87171", "y": "#4ade80", "z": "#60a5fa"}
+FAIXA_VISTA, FAIXA_MOVER, FAIXA_GIRAR, FAIXA_TAMANHO = "#475569", "#1d4ed8", "#b45309", "#6d28d9"   # faixa do modo (texto branco)
+SEL_SOMA, SEL_TIRA, SEL_PINCEL, SEL_CONTORNO = "#4ade80", "#fb7185", "#fbbf24", "#0b1220"
 ctk.set_appearance_mode(MODE)
 
 CHAR_COLORS = ("#ef4444", "#facc15", "#f59e0b", "#10b981", "#3b82f6", "#a855f7",
@@ -162,21 +169,131 @@ ICON_S = ("Segoe MDL2 Assets", 8)
 ICON_L = ("Segoe MDL2 Assets", 13)
 HAS_ICONS = False
 
-# Segoe Fluent Icons / Segoe MDL2 Assets
+# Ícones Lucide (fonte em fontes/lucide.ttf, licença ISC): nome usado no Studio -> caractere da fonte
 I = {
-    "save": "", "bolt": "", "swap": "", "palette": "", "card": "",
-    "help": "", "bulb": "", "search": "", "close": "", "right": "",
-    "down": "", "warn": "", "error": "", "shield": "", "check": "",
-    "star": "", "up_arrow": "", "down_arrow": "", "film": "", "people": "",
-    "copy": "", "folder": "", "doc": "", "code": "", "settings": "",
-    "robot": "", "package": "", "list": "", "more": "", "edit": "",
-    "sliders": "", "info": "", "tree": "",
+    "save": "\uE151", "bolt": "\uE1B4", "swap": "\uE24A", "palette": "\uE1DD", "card": "\uE61C", "help": "\uE082",
+    "bulb": "\uE1C2", "search": "\uE155", "close": "\uE1B2", "right": "\uE073", "down": "\uE071", "warn": "\uE193",
+    "error": "\uE088", "shield": "\uE1FF", "check": "\uE070", "star": "\uE17A", "up_arrow": "\uE04E",
+    "down_arrow": "\uE046", "film": "\uE0D4", "people": "\uE1A4", "copy": "\uE0A2", "folder": "\uE0DC",
+    "doc": "\uE0D0", "code": "\uE097", "settings": "\uE158", "robot": "\uE1BB", "package": "\uE12D", "list": "\uE10C",
+    "more": "\uE0BA", "edit": "\uE1F9", "sliders": "\uE29A", "info": "\uE0FE", "tree": "\uE40D", "sun": "\uE17C",
+    "moon": "\uE122", "play": "\uE140", "game": "\uE0E2", "picture": "\uE0F9", "add": "\uE141", "sync": "\uE149",
+    "columns_2": "\uE09C", "external_link": "\uE0BD", "undo_2": "\uE2A1", "download": "\uE0B6", "upload": "\uE19E",
+    "music": "\uE126", "video": "\uE1A5", "map": "\uE114", "map_pin": "\uE115", "message_circle": "\uE11A",
+    "target": "\uE184", "layout_grid": "\uE105", "database": "\uE0B1", "ghost": "\uE20E", "trash_2": "\uE18E",
+    "history": "\uE1F5", "monitor": "\uE121", "box": "\uE065", "audio_lines": "\uE55F", "wand_sparkles": "\uE35B",
+    "house": "\uE0F8", "shirt": "\uE1CA", "lock": "\uE10F", "lock_open": "\uE110", "files": "\uE0D3",
+    "crosshair": "\uE0B0", "folder_open": "\uE247", "rotate_ccw": "\uE14C", "user": "\uE19F", "user_plus": "\uE1A2",
+    "scan": "\uE257", "camera": "\uE068", "grid_3x3": "\uE0EC", "pause": "\uE132", "git_compare": "\uE35D",
+    "blend": "\uE5A1", "layers": "\uE104", "panel_left_close": "\uE21C", "app_window": "\uE42B",
 }
-I.update(sun="", moon="")
-I.update(play="\uE768", game="\uE7FC", picture="\uE8B9", add="\uE710")
-I.update(sync="\uE895")
 GLYPH_FALLBACK = {"close": "✕", "right": "›", "down": "▾", "warn": "!", "error": "×", "check": "✓",
                   "up_arrow": "↑", "down_arrow": "↓", "search": "⌕", "sync": "⟳"}
+
+
+FONTS_DIR = os.path.join(_HERE, "fontes")
+LOGO = os.path.join(_HERE, "marca", "logo.png")
+LOGO_ICO = os.path.join(_HERE, "marca", "logo.ico")
+
+
+def _load_fonts():
+    """Registra as fontes da pasta fontes/ só para este processo (nada é instalado no Windows)."""
+    if sys.platform != "win32" or not os.path.isdir(FONTS_DIR):
+        return
+    for f in sorted(os.listdir(FONTS_DIR)):
+        if f.lower().endswith(".ttf"):
+            try:
+                ctypes.windll.gdi32.AddFontResourceExW(os.path.join(FONTS_DIR, f), 0x10, 0)  # 0x10 = FR_PRIVATE
+            except Exception:  # noqa: BLE001  sem a fonte o Studio usa as do sistema
+                pass
+
+
+_logo_cache: dict = {}
+_logo_root = None
+
+
+def _own_images():
+    """As imagens pertencem à janela raiz: se ela foi trocada por outra, as guardadas não valem mais."""
+    global _logo_root
+    root = getattr(tk, "_default_root", None)
+    if root is not _logo_root:
+        _logo_cache.clear()
+        _logo_root = root
+
+
+def logo(size: int = 24, color: str | None = None):
+    """Logo do Studio na cor pedida (padrão: a cor forte do tema), ou None sem Pillow/arquivo."""
+    _own_images()
+    color = color or STRONG
+    key = (px(size), color)
+    if key not in _logo_cache:
+        try:
+            from PIL import Image, ImageTk
+            a = Image.open(LOGO).convert("RGBA").getchannel("A").resize((key[0], key[0]), Image.LANCZOS)
+            im = Image.new("RGBA", a.size, color)
+            im.putalpha(a)
+            _logo_cache[key] = ImageTk.PhotoImage(im)
+            _logo_cache[key]._mua_alpha = a
+        except Exception:  # noqa: BLE001
+            return None
+    return _logo_cache[key]
+
+
+def icon_image(name: str, size: int = 16, color: str = "FG"):
+    """Ícone Lucide como CTkImage (claro/escuro), para os botões; None se faltar Pillow ou a fonte."""
+    _own_images()
+    key = ("ctk", name, size, color)
+    if key not in _logo_cache:
+        try:
+            from PIL import Image, ImageDraw, ImageFont
+            ch, big = I[name], size * 4
+            font = ImageFont.truetype(os.path.join(FONTS_DIR, "lucide.ttf"), big)
+            both = []
+            for pal in (_LIGHT, _DARK):
+                im = Image.new("RGBA", (big, big), (0, 0, 0, 0))
+                ImageDraw.Draw(im).text((big / 2, big / 2), ch, font=font, fill=pal.get(color, color), anchor="mm")
+                both.append(im)
+            _logo_cache[key] = ctk.CTkImage(both[0], both[1], size=(size, size))
+        except Exception:  # noqa: BLE001
+            return None
+    return _logo_cache[key]
+
+
+def icon_photo(name: str, size: int = 16, color: str | None = None):
+    """Ícone Lucide como PhotoImage (para abas e listas ttk), com uma folga à direita."""
+    _own_images()
+    color = color or DIM
+    key = ("tk", name, px(size), color)
+    if key not in _logo_cache:
+        try:
+            from PIL import Image, ImageDraw, ImageFont, ImageTk
+            n = px(size)
+            im = Image.new("RGBA", (n * 4 + px(6) * 4, n * 4), color + "00")
+            ImageDraw.Draw(im).text((n * 2, n * 2), I[name], font=ImageFont.truetype(os.path.join(FONTS_DIR, "lucide.ttf"), n * 4),
+                                    fill=color, anchor="mm")
+            _logo_cache[key] = ImageTk.PhotoImage(im.resize((n + px(6), n), Image.LANCZOS))
+        except Exception:  # noqa: BLE001
+            return dot(color, 14, 7)
+    return _logo_cache[key]
+
+
+# ícone do botão pelo verbo do texto (os textos não mudam; botão já com símbolo no texto fica como está)
+_BTN_ICONS = (("salvar", "save"), ("gravar", "save"), ("aplicar", "check"), ("desfazer", "undo_2"), ("exportar", "upload"),
+              ("importar", "download"), ("trazer", "download"), ("excluir", "trash_2"), ("remover", "trash_2"),
+              ("apagar", "trash_2"), ("tocar", "play"), ("ouvir", "play"), ("assistir", "play"), ("testar", "crosshair"),
+              ("executar", "play"), ("copiar", "copy"), ("duplicar", "copy"), ("trocar", "swap"), ("substituir", "swap"),
+              ("editar", "edit"), ("renomear", "edit"), ("restaurar", "history"), ("voltar", "rotate_ccw"),
+              ("recarregar", "sync"), ("reler", "sync"), ("atualizar", "sync"), ("verificar", "shield"),
+              ("adicionar", "add"), ("novo", "add"), ("nova", "add"), ("criar", "add"), ("instalar", "download"),
+              ("abrir a pasta", "folder_open"), ("mostrar na pasta", "folder_open"), ("buscar", "search"),
+              ("procurar", "search"), ("save", "save"), ("apply", "check"), ("undo", "undo_2"), ("export", "upload"),
+              ("import", "download"), ("delete", "trash_2"), ("remove", "trash_2"), ("play", "play"), ("copy", "copy"),
+              ("edit", "edit"), ("restore", "history"), ("add", "add"), ("new", "add"))
+
+
+def button_icon(text: str) -> str | None:
+    t = (text or "").strip().lower()
+    return next((ic for k, ic in _BTN_ICONS if t.startswith(k) and not t[len(k):len(k) + 1].isalpha()), None)
 
 
 def glyph(name: str) -> str:
@@ -255,8 +372,20 @@ def char_color(name: str) -> str:
 
 
 # ------------------------------------------------------------------ janela escura (Windows 10/11)
+def app_icon(root):
+    """Logo do Studio na janela e na barra de tarefas (vale também para as janelas abertas depois)."""
+    if sys.platform != "win32" or not os.path.exists(LOGO_ICO):
+        return
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("MUA.Studio")
+        root._iconbitmap_method_called = True   # o CustomTkinter não troca pelo ícone dele depois
+        root.tk.call("wm", "iconbitmap", root._w, "-default", LOGO_ICO)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def dark_titlebar(win: tk.Misc):
-    if sys.platform != "win32" or getattr(win, "_mua_dark", False):
+    if sys.platform != "win32" or getattr(win, "_mua_dark", False) or getattr(win, "_docked", False):   # aba não tem barra
         return
     try:
         win.update_idletasks()
@@ -270,7 +399,7 @@ def dark_titlebar(win: tk.Misc):
         def colorref(c):
             return ctypes.c_int(int(c[5:7], 16) << 16 | int(c[3:5], 16) << 8 | int(c[1:3], 16))
 
-        for attr, c in ((35, PANEL), (34, LINE), (36, FG)):  # legenda, borda, texto (Windows 11)
+        for attr, c in ((35, CHROME), (34, LINE), (36, FG)):  # legenda, borda, texto (Windows 11)
             v = colorref(c)
             dwm.DwmSetWindowAttribute(hwnd, attr, ctypes.byref(v), ctypes.sizeof(v))
         win._mua_dark = True
@@ -358,6 +487,22 @@ def _shape(kind: str, color: str, size: int, d: int) -> tk.PhotoImage:
     return _imgs[key]
 
 
+def portrait_img(kind: str, rgba=None, w: int = 34, h: int = 26) -> tk.PhotoImage:
+    """Símbolo de status + retrato (numpy RGBA do cartão do HUD) numa imagem só, para as linhas da lista de personagens.
+    Sem retrato fica um quadro neutro do mesmo tamanho, para os nomes não pularem quando ele chega."""
+    st = status_img(kind)
+    sw = st.width()
+    img = tk.PhotoImage(width=sw + px(w) + px(6), height=px(h))
+    if rgba is None:
+        img.put(SURFACE, to=(sw + px(2), 0, sw + px(2) + px(w), px(h)))
+    else:
+        from PIL import Image, ImageTk
+        pic = ImageTk.PhotoImage(Image.fromarray(rgba).convert("RGB").resize((px(w), px(h)), Image.LANCZOS))
+        img.tk.call(img, "copy", str(pic), "-to", sw + px(2), 0)
+    img.tk.call(img, "copy", str(st), "-to", 0, max(0, (px(h) - st.height()) // 2))
+    return img
+
+
 def dot(color: str, size: int = 14, d: int = 8) -> tk.PhotoImage:
     """Bolinha colorida centrada numa imagem size x size (ícone de personagem/aba)."""
     return _shape("dot", color, size, d)
@@ -389,6 +534,16 @@ def _repaint_images(conv):
         new.setdefault(key, img)
     _imgs.clear()
     _imgs.update(new)
+    for key, img in list(_logo_cache.items()):   # o logo no cabeçalho e no Início: branco sumia no tema claro
+        a = getattr(img, "_mua_alpha", None)
+        nc = conv(key[1]) if a is not None else None
+        if nc and nc != key[1]:
+            from PIL import Image
+            im = Image.new("RGBA", a.size, nc)
+            im.putalpha(a)
+            img.paste(im)
+            _logo_cache.pop(key)
+            _logo_cache[(key[0], nc)] = img
 
 
 def _fill(img, color, w, h, x0=0, y0=0):
@@ -414,20 +569,21 @@ def setup(root: tk.Tk):
             return _orig_heading(self, column, option, **kw)
         ttk.Treeview.heading = _heading
         ttk.Treeview._th_heading = True
+    _load_fonts()
     fams = set(tkfont.families(root))
 
     def pick(*cands):
         return next((c for c in cands if c in fams), cands[-1])
 
-    sans = pick("IBM Plex Sans", "Segoe UI Variable Text", "Segoe UI", "Arial")
-    head = pick("Segoe UI Variable Display", "Segoe UI Semibold", sans)
+    sans = pick("InterStudio", "Segoe UI Variable Text", "Segoe UI", "Arial")
+    head = pick("InterStudio", "Segoe UI Variable Display", sans)
     mono = pick("JetBrains Mono", "Cascadia Mono", "Consolas", "Courier New")
-    icons = pick("Segoe Fluent Icons", "Segoe MDL2 Assets", "")
+    icons = pick("lucide", "")
     HAS_ICONS = bool(icons)
     UI, UI_B, UI_S, UI_SB, UI_XS = (sans, 10), (sans, 10, "bold"), (sans, 9), (sans, 9, "bold"), (sans, 9)
     H1, H2, H3 = (head, 20, "bold"), (sans, 9, "bold"), (head, 12, "bold")
     CODE, MONO, MONO_S, MONO_XS = (mono, 10), (mono, 10), (mono, 9), (mono, 9)
-    ICON, ICON_S, ICON_L = (icons or sans, 10), (icons or sans, 8), (icons or sans, 13)
+    ICON, ICON_S, ICON_L = (icons or sans, 11), (icons or sans, 9), (icons or sans, 15)
     for name in ("TkDefaultFont", "TkTextFont", "TkMenuFont"):
         try:
             tkfont.nametofont(name).configure(family=sans, size=10)
@@ -436,6 +592,7 @@ def setup(root: tk.Tk):
 
     _style(root)
     dark_titlebar(root)
+    app_icon(root)
     root.bind_class("Toplevel", "<Map>", lambda e: dark_titlebar(e.widget) if isinstance(e.widget, tk.Toplevel) else None, add="+")
     return ttk.Style(root)
 
@@ -499,12 +656,15 @@ def _style(root):
             img.blank()
         return img
 
+    # do tamanho de uma aba grande: o ttk repete a imagem para cobrir a aba, e uma de 12 px virava centenas de
+    # cópias a cada redesenho (300 ms na Ficha). Os elementos pedem width/height pequenos, então a aba não cresce.
+    tw, tt = px(420), px(64)
+
     def tab_img(name, fill, top=None):
-        s12 = px(12)
-        img = named(name, s12, s12)
-        _fill(img, fill, s12, s12)
+        img = named(name, tw, tt)
+        _fill(img, fill, tw, tt)
         if top:
-            _fill(img, top, s12, max(2, px(2)))
+            _fill(img, top, tw, max(2, px(2)))
         return img
 
     def x_img(name, color):
@@ -516,39 +676,37 @@ def _style(root):
                 img.put(color, (s16 - 1 - i + t, i))
         return img
 
-    root._tab_imgs = (tab_img("etab_n", PANEL), tab_img("etab_h", mix(PANEL, SURFACE, .6)),
-                      tab_img("etab_s", BG, ACCENT), x_img("tab_x", FAINT), x_img("tab_x_hot", ERR))
+    root._tab_imgs = (tab_img("etab_n", CHROME), tab_img("etab_h", mix(CHROME, SURFACE, .6)),
+                      tab_img("etab_s", SURFACE, ACCENT), x_img("tab_x", FAINT), x_img("tab_x_hot", ERR))
     for args, kw in ((("Editor.tab", "image", "etab_n", ("selected", "etab_s"), ("active", "etab_h")),
-                      dict(border=(3, 3, 3, 2), sticky="nswe")),
+                      dict(border=(3, 3, 3, 2), sticky="nswe", width=px(12), height=px(12))),
                      (("tabclose", "image", "tab_x", ("active", "tab_x_hot")), dict(border=4, sticky=""))):
         try:
             st.element_create(*args, **kw)
         except tk.TclError:
             pass  # já existe (troca de tema): as imagens têm o mesmo nome e já foram refeitas
     st.layout("Closable.TNotebook", st.layout("TNotebook"))
-    st.configure("Closable.TNotebook", background=PANEL, tabmargins=(6, 6, 6, 0), bordercolor=PANEL,
+    st.configure("Closable.TNotebook", background=CHROME, tabmargins=(px(4), px(4), px(4), 0), bordercolor=CHROME,
                  lightcolor=BG, darkcolor=BG)
     st.layout("Closable.TNotebook.Tab", [("Editor.tab", {"sticky": "nswe", "children": [
         ("Notebook.padding", {"side": "top", "sticky": "nswe", "children": [
             ("Notebook.label", {"side": "left", "sticky": ""}),
             ("Notebook.tabclose", {"side": "left", "sticky": ""})]})]})])
-    st.configure("Closable.TNotebook.Tab", padding=(10, 6, 4, 5), foreground=DIM, font=MONO_S, background=PANEL)
+    st.configure("Closable.TNotebook.Tab", padding=(px(10), px(7), px(4), px(6)), foreground=DIM, font=UI_S, background=CHROME)
 
     # abas da ficha: texto simples, aba ativa com traço azul embaixo (2 px)
     def tab_img_bottom(name, fill, bottom=None):
-        s12 = px(12)
-        img = named(name, s12, s12)
-        _fill(img, fill, s12, s12)
+        img = named(name, tw, tt)
+        _fill(img, fill, tw, tt)
         if bottom:
-            hb = max(2, px(2))
-            _fill(img, bottom, s12, s12, 0, s12 - hb)
+            _fill(img, bottom, tw, tt, 0, tt - max(2, px(2)))
         return img
 
     root._sheet_imgs = (tab_img_bottom("stab_n", BG), tab_img_bottom("stab_h", mix(BG, HOVER, .7)),
                         tab_img_bottom("stab_s", BG, ACCENT))
     try:
         st.element_create("Sheet.tab", "image", "stab_n", ("selected", "stab_s"), ("active", "stab_h"),
-                          border=(3, 2, 3, 3), sticky="nswe")
+                          border=(3, 2, 3, 3), sticky="nswe", width=px(12), height=px(12))
     except tk.TclError:
         pass
     st.layout("Sheet.TNotebook", st.layout("TNotebook"))
@@ -560,9 +718,12 @@ def _style(root):
     st.configure("Sheet.TNotebook.Tab", padding=(px(8), px(8)), foreground=DIM, font=UI, background=BG)
     st.map("Sheet.TNotebook.Tab", foreground=[("selected", STRONG), ("active", FG)], expand=[("selected", (0, 0, 0, 0))],
            background=[("selected", BG)])
+    st.configure("Chars.Treeview", rowheight=px(31))   # lista de personagens com retrato
     # lista de poderes: linhas de 40 px
     st.configure("Powers.Treeview", background=PANEL, fieldbackground=PANEL, rowheight=px(40), font=UI)
     st.map("Powers.Treeview", background=[("selected", SEL)], foreground=[("selected", SEL_FG)])
+    for s in ("Closable.TNotebook.Tab", "Sheet.TNotebook.Tab", "TNotebook.Tab"):   # a aba ativa não "desce" em relação às outras
+        st.map(s, padding=[("selected", st.lookup(s, "padding"))])
     st.map("Closable.TNotebook.Tab", foreground=[("selected", STRONG), ("active", FG)],
            expand=[("selected", (0, 0, 0, 0))], background=[("selected", BG)])
 
@@ -813,16 +974,21 @@ class ToolButton(ctk.CTkFrame):
         super().__init__(parent, fg_color=self._n, bg_color=base, border_width=0 if kind == "ghost" else 1,
                          border_color=border, corner_radius=7)
         row_pad = (max(1, pady - 1), max(1, pady - 1))
+
+        def lab(txt, f, color):   # tk.Label simples: um CTkLabel são três widgets, e há dezenas destes botões na tela
+            f = cfont(f)
+            w = tk.Label(self, text=txt, font=(f[0], -abs(px(f[1]))) + tuple(f[2:]), fg=self._now(color), bg=self._now(self._n),
+                         borderwidth=0, padx=0, pady=0)
+            w._mua_fg = color
+            return w
         if icon:
-            il = ctk.CTkLabel(self, text=glyph(icon), font=cfont(ICON), text_color=T(icon_color) if icon_color else fg,
-                              fg_color="transparent", width=0, height=0)
-            il.pack(side="left", padx=(padx, 0 if text else padx), pady=row_pad)
+            il = lab(glyph(icon), ICON, T(icon_color) if icon_color else fg)
+            il.pack(side="left", padx=(px(padx), 0 if text else px(padx)), pady=px(row_pad[0]))
             self._parts.append(il)
         self.label = None
         if text:
-            tl = ctk.CTkLabel(self, text=text, font=cfont(font or (UI_B if kind in ("accent", "primary") else UI)), text_color=fg,
-                              fg_color="transparent", width=0, height=0)
-            tl.pack(side="left", padx=(6 if icon else padx, padx if not kbd else 4), pady=row_pad)
+            tl = lab(text, font or (UI_B if kind in ("accent", "primary") else UI), fg)
+            tl.pack(side="left", padx=(px(6 if icon else padx), px(padx if not kbd else 4)), pady=px(row_pad[0]))
             self._parts.append(tl)
             self.label = tl
         if kbd:
@@ -850,10 +1016,22 @@ class ToolButton(ctk.CTkFrame):
             except (tk.TclError, ValueError, AttributeError):
                 pass
 
+    def _now(self, c):
+        return self._apply_appearance_mode(c)
+
+    def _set_appearance_mode(self, mode_string):
+        super()._set_appearance_mode(mode_string)
+        for w in self._parts:
+            if not isinstance(w, ctk.CTkBaseClass):
+                w.configure(bg=self._now(self._n), fg=self._now(w._mua_fg))
+
     def _paint(self, c, fg=None):
         self.configure(fg_color=c)
+        for w in self._parts:
+            if not isinstance(w, ctk.CTkBaseClass):
+                w.configure(bg=self._now(c))
         if fg and self._kind == "ghost" and self.label is not None:
-            self.label.configure(text_color=fg)
+            self.label.configure(fg=self._now(fg))
 
     def _enter(self, _e=None):
         self._paint(self._h, C("FG"))
@@ -877,7 +1055,7 @@ class ToolButton(ctk.CTkFrame):
 class ActivityBar(tk.Frame):
     """Barra vertical de áreas (Elenco, Jogo, Assets, Criar, Explorar) com Ajustes no rodapé.
 
-    Área ativa: barra azul de 3 px à esquerda + fundo HOVER. Tab foca, Enter/Espaço escolhe, dica com o nome."""
+    Área ativa: fundo azul cheio. Tab foca, Enter/Espaço escolhe, dica com o nome."""
 
     def __init__(self, parent, on_pick):
         super().__init__(parent, bg=CHROME, width=px(72))
@@ -924,14 +1102,14 @@ class ActivityBar(tk.Frame):
     def _paint(self, key, hover=False):
         it = self.items[key]
         on = key == self.active
-        bg = HOVER if (on or hover) else CHROME
-        fg = STRONG if on else (FG if hover else DIM)
+        bg = PRIMARY if on else HOVER if hover else CHROME
+        fg = WHITE if on else (FG if hover else DIM)
         for w in (it["f"], it["body"], it["icon"], it["label"]):
             w.configure(bg=bg)
         it["f"].configure(highlightbackground=bg)
-        it["icon"].configure(fg=ACCENT if on else fg)
+        it["icon"].configure(fg=fg)
         it["label"].configure(fg=fg)
-        it["bar"].configure(bg=ACCENT if on else bg)
+        it["bar"].configure(bg=bg)
 
 
 def area_title(parent, text, bg=PANEL):
@@ -1200,18 +1378,46 @@ class Button(_StateMixin, ctk.CTkButton):
             w = tkfont.Font(font=f).measure(text) / max(SCALE, 0.01) + 26
         except tk.TclError:
             w = len(text) * 7 + 26
+        ic = button_icon(text) if "image" not in kw else None
+        img = icon_image(ic, 15, WHITE if self._accent else "FG") if ic else None
+        if img is not None:
+            kw["image"] = img
+            w += 20
+        self._icon = ic
         super().__init__(master, text=text, command=command, font=cfont(f), corner_radius=7, height=32, width=int(w),
                          border_width=0 if self._accent else 1, border_color=C("CTRL_BORDER"), bg_color=T(_bg_of(master)),
                          text_color_disabled=C("FAINT"), **kw)
         self._paint_kind()
+        if img is not None:
+            tk.Misc.bind(self, "<Configure>", self._fit_icon, add="+")   # do botão, não das partes dele
         self.reason_from = None
         self._reason = None
         keyboard(self, lambda: self.cget("state") != "disabled" and self.invoke(),
                  lambda: self.configure(border_color=C("FOCUS"), border_width=2),
                  lambda: self.configure(border_color=C("CTRL_BORDER"), border_width=0 if self._accent else 1))
 
+    def _fit_icon(self, e):
+        """Botão espremido pelo lugar onde está: sai o ícone, para o texto não cortar."""
+        lab, txt = self._image_label, self._text_label
+        if lab is None or txt is None or e.width < 10 or e.width >= txt.winfo_reqwidth() + lab.winfo_reqwidth() + px(14):
+            return
+        self._icon = self._image = self._image_label = None
+        lab.destroy()
+        self._create_grid()
+        self._draw()
+
+    def set_accent(self, on: bool):
+        """Destaca (ou não) depois de criado: botão que mostra qual opção está em uso."""
+        self._accent = on
+        self.configure(font=cfont(UI_B if on else UI), border_width=0 if on else 1)
+        if self._icon:
+            self.configure(image=icon_image(self._icon, 15, WHITE if on else "FG"))
+        self._paint_kind()
+
     def _paint_kind(self):
         dis = self.cget("state") == "disabled"
+        if self._accent and self._icon and self._image is not None:   # ícone branco sumia no botão desativado do tema claro
+            self.configure(image=icon_image(self._icon, 15, "FAINT" if dis else WHITE))
         if self._accent and not dis:
             self.configure(fg_color=C("ACCENT"), hover_color=C("ACCENT_HOVER"), text_color=(WHITE, WHITE))
         else:
@@ -1344,7 +1550,9 @@ class IconButton(tk.Label):
     """Ícone clicável pequeno (fechar, anterior, próximo)."""
 
     def __init__(self, parent, icon, command=None, bg=PANEL, fg=DIM, hot=FG, hover_bg=SURFACE, font=None, tip=None):
-        super().__init__(parent, text=glyph(icon), font=font or ICON_S, bg=bg, fg=fg, padx=5, pady=3, cursor="hand2")
+        super().__init__(parent, text=glyph(icon), font=font or ICON_S, bg=bg, fg=fg, padx=px(6), pady=px(4), cursor="hand2")
+        if tip:
+            tooltip(self, tip)
         self._c = (bg, fg, hover_bg, hot)
         self.command = command
         self.bind("<Enter>", lambda e: self.configure(bg=hover_bg, fg=hot))
@@ -1468,34 +1676,36 @@ def panel_header(parent, title, right=None, icon=None, icon_color=DIM, bg=PANEL)
 
 
 class Header(tk.Frame):
-    """Cabeçalho: logo, menus escuros, caminho do arquivo aberto e o selo de backup."""
+    """Cabeçalho: logo, menus, caminho do que está aberto e, à direita, busca, backups e ajustes."""
 
-    def __init__(self, parent, menus: list[tuple[str, tk.Menu]], on_backup=None):
+    def __init__(self, parent, menus: list[tuple[str, tk.Menu]], on_backup=None, on_search=None, on_settings=None):
         super().__init__(parent, bg=CHROME)
         row = tk.Frame(self, bg=CHROME)
-        row.pack(fill="x", padx=8, pady=3)
-        logo = tk.Frame(row, bg=CHROME)
-        logo.pack(side="left", padx=(2, 10))
-        tk.Label(logo, text="M", font=(UI_B[0], 9, "bold"), bg=ACCENT, fg=WHITE, width=2).pack(side="left")
-        tk.Label(logo, text="MUA Studio", font=UI_B, bg=CHROME, fg=STRONG).pack(side="left", padx=(6, 0))
+        row.pack(fill="x", padx=px(10), pady=px(6))
+        lg = tk.Frame(row, bg=CHROME)
+        lg.pack(side="left", padx=(px(2), px(12)))
+        img = logo(24)
+        if img is not None:
+            tk.Label(lg, image=img, bg=CHROME).pack(side="left")
+        tk.Label(lg, text="MUA Studio", font=(UI_B[0], 11, "bold"), bg=CHROME, fg=STRONG).pack(side="left", padx=(px(8), 0))
         self.menu_btns = []
         for label, menu in menus:
-            b = ToolButton(row, text=label, kind="ghost", bg=CHROME, padx=7, pady=1, font=UI_S)
+            b = ToolButton(row, text=label, kind="ghost", bg=CHROME, padx=7, pady=2, font=UI_S)
             b.command = lambda b=b, m=menu: m.tk_popup(b.winfo_rootx(), b.winfo_rooty() + b.winfo_height() + 2)
             b.pack(side="left", padx=1)
             self.menu_btns.append(b)
         self.badge = tk.Frame(row, bg=CHROME)
         self.badge.pack(side="right")
-        bd = chip(self.badge, f"{glyph('shield')}", "ok", font=ICON_S, padx=4)
-        bd.pack(side="left")
-        bt = chip(self.badge, "Backup automático ativo  ", "ok", font=UI_XS, padx=0, pady=2)
-        bt.pack(side="left")
-        for w in (bd, bt):
-            w.configure(cursor="hand2")
-            if on_backup:
-                w.bind("<Button-1>", lambda e: on_backup())
-        self.crumb = tk.Frame(row, bg=BG, highlightthickness=1, highlightbackground=LINE)
-        self.crumb.pack(side="top", pady=1)
+        if on_search:
+            s = ToolButton(self.badge, "Buscar", "search", on_search, bg=CHROME)
+            s.pack(side="left", padx=(0, px(8)))
+            tooltip(s, "Buscar ação, personagem ou arquivo (Ctrl+Shift+P)")
+        for icon, fn, tip in (("shield", on_backup, "Backup automático ativo. Clique para ver e restaurar"),
+                              ("settings", on_settings, "Ajustes")):
+            if fn:
+                IconButton(self.badge, icon, fn, bg=CHROME, hover_bg=SURFACE, font=ICON, tip=tip).pack(side="left", padx=px(2))
+        self.crumb = tk.Frame(row, bg=CHROME)
+        self.crumb.pack(side="top", pady=px(5))
         self.set_path([])
         hline(self)
 
@@ -1503,19 +1713,11 @@ class Header(tk.Frame):
         for w in self.crumb.winfo_children():
             w.destroy()
         items = ([first] if first else []) + list(parts)
-        if not items:
-            tk.Label(self.crumb, text="nenhum arquivo aberto", font=UI_XS, bg=BG, fg=FAINT, padx=8).pack(side="left", pady=1)
-            return
         for i, p in enumerate(items):
             if i:
-                tk.Label(self.crumb, text=glyph("right"), font=(ICON_S[0], 7), bg=BG, fg=FAINT).pack(side="left")
+                tk.Label(self.crumb, text=glyph("right"), font=(ICON_S[0], 8), bg=CHROME, fg=FAINT).pack(side="left")
             last = i == len(items) - 1
-            if i == 0 and first:
-                f, c = UI_SB, ACCENT
-            else:
-                f, c = (MONO_XS[0], 9, "bold") if last else MONO_XS, FG if last else DIM
-            tk.Label(self.crumb, text=p, font=f, bg=BG, fg=c, padx=3).pack(side="left", pady=1,
-                                                                         padx=(5 if i == 0 else 0, 5 if last else 0))
+            tk.Label(self.crumb, text=p, font=UI_SB if last else UI_S, bg=CHROME, fg=STRONG if last else DIM, padx=px(4)).pack(side="left")
 
 
 def ask_unsaved(parent, body: str, save_label: str = "Salvar e compilar", title: str = "Alterações não salvas") -> str:
@@ -1564,8 +1766,10 @@ class StatusBar(tk.Frame):
     def __init__(self, parent, textvariable: tk.StringVar, on_hint=None):
         super().__init__(parent, bg=CHROME)
         hline(self, side="top")
+        self.actions = tk.Frame(self, bg=CHROME)   # ações principais, sempre no mesmo canto
+        self.actions.pack(side="right", fill="x", expand=True, padx=px(10), pady=px(6))
         row = tk.Frame(self, bg=CHROME)
-        row.pack(fill="x", padx=10, pady=2)
+        row.pack(side="left", padx=px(12), pady=px(2))
         self.dot = tk.Label(row, image=dot(OK, 12, 7), bg=CHROME)
         self.dot.pack(side="left")
         # fixo: projeto e personagens; depois os arquivos não salvos; por último a mensagem da última ação
@@ -1576,13 +1780,17 @@ class StatusBar(tk.Frame):
         self.msg = tk.Label(row, textvariable=textvariable, font=UI_S, bg=CHROME, fg=DIM, anchor="w")
         self.msg.pack(side="left", padx=(px(12), 0))
         self.hint = tk.Label(row, text="F12: Ir para definição", font=MONO_XS, bg=CHROME, fg=ACCENT, cursor="hand2")
-        self.hint.pack(side="right")
         if on_hint:
             self.hint.bind("<Button-1>", lambda e: on_hint())
         self.ftype = tk.Label(row, font=MONO_XS, bg=CHROME, fg=DIM)
-        self.ftype.pack(side="right", padx=14)
         self.cursor = tk.Label(row, font=MONO_XS, bg=CHROME, fg=DIM)
-        self.cursor.pack(side="right")
+
+    def show_editor(self, on: bool):
+        """Posição do cursor, tipo do arquivo e a dica do F12: só com um arquivo de texto na frente."""
+        for w in (self.hint, self.ftype, self.cursor):
+            w.pack_forget()
+            if on:
+                w.pack(side="right", padx=(px(12), 0))
 
     def set_kind(self, kind: str):
         self.dot.configure(image=dot({"ok": OK, "warn": WARN, "err": ERR}.get(kind, OK), 12, 7))
@@ -1659,7 +1867,9 @@ class ScrollFrame(tk.Frame):
         self.canvas = tk.Canvas(self, bg=bg, highlightthickness=0, borderwidth=0)
         vsb = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
         self.inner = tk.Frame(self.canvas, bg=bg)
-        self._win = self.canvas.create_window(0, 0, window=self.inner, anchor="nw")
+        # largura definida desde já: numa aba ainda não mostrada, a coluna seguiria os textos e os textos (que quebram pela
+        # largura) seguiriam a coluna, num vaivém sem fim. O <Configure> abaixo põe a largura real quando aparece.
+        self._win = self.canvas.create_window(0, 0, window=self.inner, anchor="nw", width=px(320))
         self.canvas.configure(yscrollcommand=vsb.set)
         vsb.pack(side="right", fill="y")
         self.canvas.pack(side="left", fill="both", expand=True)
@@ -1839,9 +2049,12 @@ def tree_tooltips(tree: ttk.Treeview, delay=450):
             return
         st["key"] = key
         cancel()
-        if not iid:
+        if not iid or not col:
             return
-        box = tree.bbox(iid, col)
+        try:
+            box = tree.bbox(iid, col)
+        except tk.TclError:  # coluna fora do intervalo (ex.: área vazia à direita / árvore sendo reconstruída)
+            return
         if not box:
             return
         if col == "#0":
@@ -1868,6 +2081,7 @@ def tree_tooltips(tree: ttk.Treeview, delay=450):
 
 def dialog_header(win, title, icon=None, color=ACCENT):
     """Faixa de título no topo de um diálogo (ícone + título + linha)."""
+    color = ACCENT   # um azul só em todos os módulos
     bg = mix(PANEL, BG, .4)
     f = tk.Frame(win, bg=bg)
     f.pack(fill="x", side="top")
@@ -1880,7 +2094,7 @@ def dialog_header(win, title, icon=None, color=ACCENT):
     return f
 
 
-def section_title(parent, text, bg=BG, color=SYN_BLOCK, pady=(18, 8)):
+def section_title(parent, text, bg=BG, color=DIM, pady=(18, 8)):
     lbl = tk.Label(parent, text=text.upper(), font=H2, bg=bg, fg=color, anchor="w")
     lbl.pack(fill="x", pady=pady)
     return lbl
@@ -2041,7 +2255,7 @@ class ActionBar(tk.Frame):
         None para separador. As perigosas vão para o fim, em vermelho."""
         self._menu_items = list(items)
         import i18n
-        b = self._more_btn = Button(self._flow, text=i18n.tr(text) + "  " + glyph("down"), command=self._open_more)
+        b = self._more_btn = Button(self._flow, text=i18n.tr(text) + "  ▾", command=self._open_more)
         self._flow.add(b)
         return b
 
@@ -2104,7 +2318,7 @@ class DetailPane(tk.Frame):
         self.empty = tk.Frame(self, bg=bg)
         box = tk.Frame(self.empty, bg=bg)
         box.place(relx=.5, rely=.40, anchor="center")
-        tk.Label(box, text=glyph(icon), font=("Segoe MDL2 Assets", 30), bg=bg, fg=FAINT).pack()
+        tk.Label(box, text=glyph(icon), font=(ICON[0], 30), bg=bg, fg=FAINT).pack()
         self.empty_title = tk.Label(box, text=title, font=H3, bg=bg, fg=STRONG)
         self.empty_title.pack(pady=(10, 4))
         self.empty_text = tk.Label(box, text=text, font=UI, bg=bg, fg=DIM, justify="center", wraplength=px(420))

@@ -685,9 +685,9 @@ class SimWindow(tk.Toplevel):
         vp.add(mapf, weight=3)
         tabf = tk.Frame(vp, bg=th.PANEL)
         vp.add(tabf, weight=1)
-        self.map_info = _lbl(mapf, "Escolha um personagem à direita e clique num ponto (ou no chão: ponto novo). Arraste "
+        self.map_info = _autowrap(_lbl(mapf, "Escolha um personagem à direita e clique num ponto (ou no chão: ponto novo). Arraste "
                                    "um ponto para mudar o lugar. Roda = zoom · botão direito = mais opções.",
-                             "dim", th.UI_XS, wraplength=th.px(700))
+                             "dim", th.UI_XS))
         self.map_info.pack(side="bottom", fill="x", padx=6, pady=(0, 2))
         self.mapc = automap_ui.MapCanvas(mapf, on_click=self._map_click, on_menu=self._map_menu,
                                          on_double=self._map_double, on_drop=self._map_drop)

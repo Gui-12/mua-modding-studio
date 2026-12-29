@@ -72,7 +72,7 @@ def check_character(host, name, book=None):
     return CheckWindow(host, name, book)
 
 
-def open_icons(host, name, book=None, talent=None):
+def open_icons(host, name, book=None, talent=None, parent=None):
     """Folha de ícones do personagem. Com talent, já abre com esse poder escolhido para trocar o ícone dele."""
     from .ui import IconsDialog
     from . import core
@@ -80,7 +80,7 @@ def open_icons(host, name, book=None, talent=None):
     if not isinstance(name, str):
         char = name
         book, name = core.book_for(name), name.name
-    return IconsDialog(host, name, book, talent=talent, char=char)
+    return IconsDialog(host, name, book, talent=talent, char=char, parent=parent)
 
 
 def test_move(host, target=None, move: str | None = None):
@@ -101,10 +101,22 @@ def edit_textures(host, path: str):
     return IgbTexturesDialog(host, host, path)
 
 
-def preview_anim(host, set_path: str, anim_name: str, owner=None, other=None):
-    """Toca a animação 'anim_name' do conjunto set_path no corpo do dono (ou do outro personagem)."""
-    from .ui import preview_animation
-    return preview_animation(host, set_path, anim_name, owner, other)
+def anim_tabs(ctl):
+    """Janela Animações (extras.AnimMixer): barra de abas."""
+    from .tabs import TabHost
+    return TabHost(ctl)
+
+
+def anim_viewer(parent, ctl):
+    """Aba Visualizador da janela Animações."""
+    from .animview import AnimViewer
+    return AnimViewer(parent, ctl)
+
+
+def anim_editor(parent, ctl):
+    """Aba Editor da janela Animações (vazio: chame .open())."""
+    from .animedit_ui import AnimEditor
+    return AnimEditor(ctl.app, "", master=parent, ctl=ctl)
 
 
 def make_mannequin(host, target=None, book=None):
@@ -153,6 +165,12 @@ def create_animation(host, target=None):
             sets = core.anim_sets(core.book_for(target), target.name)
         except Exception:  # noqa: BLE001
             sets = []
+        if sets and hasattr(host, "anim_mixer"):   # janela Animações, já na aba do editor
+            d = host.anim_mixer(target)
+            if d.char_pos(target) >= 0:
+                d.open_editor(sets[0], None, target)
+                return d
+            d.destroy()
         if sets:
             return open_editor(host, sets[0], None, owner=target, sets=sets)
         messagebox.showinfo("Criar animação", f"Não achei o conjunto de animações de {target.name}: escolha os arquivos.",

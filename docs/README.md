@@ -28,7 +28,9 @@ Guias de uso para jogadores/modders: `../README.md` e `../INSTALL.md`.
 - [Simulations](modulos/simulador.md): `simulador/`
 - [Trocador de NPC](modulos/spawner.md): `spawner/`
 - [Lugares](modulos/lugares.md): `lugares/`
+- [Conversor](modulos/conversor.md): `conversor/`
 - [Loadscreens](modulos/loadscreens.md): `loadscreens/`
+- [Logo do menu](modulos/logomenu.md): `logomenu/`
 - [Vídeos](modulos/videos.md): `videos/`
 - [Músicas](modulos/musicas.md): `musicas/`
 - [Áudio, bancos de som e minimapas](modulos/audio_mapas.md): `audio_ui.py`, `som_ajuste*.py`, `zsnd.py`, `automap*.py`, `maptex*.py`

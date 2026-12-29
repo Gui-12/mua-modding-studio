@@ -1,0 +1,263 @@
+[
+ {
+  "nome": "Cheetah (DCUO)",
+  "perfil": "dcuo",
+  "arquivo": "convert:DC NPC/Cheetah VU (DCHRNPCICOVIL321)/Cheetah VU (DCHRNPCICOVIL321)/CHRNPCICOVIL321_SKMESH.psk",
+  "pronto": "pronto:Cheetah VU/2136.igb",
+  "molde": "feminino",
+  "nota": "PSK do umodel. As texturas não têm o nome da personagem, por isso foram escolhidas à mão.",
+  "so": [
+   "VIL321"
+  ],
+  "pecas": {
+   "VIL321": {
+    "textura": "NPC25_202.dds"
+   }
+  }
+ },
+ {
+  "nome": "Superman (DCUO)",
+  "perfil": "dcuo",
+  "arquivo": "dcuo:HERO/DCHRNPCICOHER101/CHRNPCICOHER101_SKMESH.psk",
+  "pronto": "pronto:Herois DCUO/DCHRNPCICOHER101/CHRNPCICOHER101.igb",
+  "molde": "masculino",
+  "nota": "PSK com a capa em outro arquivo: ela é achada e presa sozinha.",
+  "pecas": {
+   "HAIR": {
+    "textura": "CHRNPCICOHER101_DIFFUSE.dds"
+   }
+  }
+ },
+ {
+  "nome": "Captain Cold (Injustice 2 Mobile)",
+  "perfil": "injustice2",
+  "arquivo": "convert:DC NPC/Injustice2_IOS_MultiverseCaptainCold/Multiverse Captain Cold/Multiverse Captain Cold/generic_item.mesh",
+  "pronto": "pronto:XPS/Captain Cold (Injustice 2)/3935.igb",
+  "molde": "masculino",
+  "nota": "XPS simples: uma textura só, nenhuma peça para acertar."
+ },
+ {
+  "nome": "Captain Cold (DC Legends)",
+  "perfil": "legends",
+  "arquivo": "convert:DC NPC/CaptainCold_C_Legendary/CaptainCold_C_Legendary/CaptainCold_C_Legendary.fbx",
+  "pronto": "pronto:Captain Cold Legends/3932.igb",
+  "molde": "masculino_frio",
+  "nota": "FBX com cor e luz separadas; a pistola vem desligada."
+ },
+ {
+  "nome": "Guy Gardner (DC Legends)",
+  "perfil": "legends",
+  "arquivo": "convert:DC NPC/guygardner_1_legendary/guygardner_1_legendary.fbx",
+  "pronto": "pronto:Guy Gardner Legends/4318.igb",
+  "molde": "masculino_frio",
+  "nota": "Usa o esqueleto do Captain Cold, que ficou melhor que o da skin original."
+ },
+ {
+  "nome": "Hawkgirl (DC Legends)",
+  "perfil": "legends",
+  "arquivo": "convert:DC NPC/Hawkgirl Champion of Thanagar (Hawkgirl_S_Legendary)/Hawkgirl_S_Legendary.fbx",
+  "pronto": "pronto:Femininas Legends e Terra/11014.igb",
+  "molde": "feminino",
+  "nota": "Corpo e armadura; as asas ficam de fora porque a skin do jogo já tem as dela.",
+  "so": [
+   "Armor",
+   "Body"
+  ]
+ },
+ {
+  "nome": "Kilowog (DC Legends)",
+  "perfil": "legends",
+  "arquivo": "convert:DC NPC/Kilowog/kilowog_1_legendary/kilowog_1_legendary.fbx",
+  "pronto": "pronto:Grandes Legends e DCUO/2535.igb",
+  "molde": "grande",
+  "nota": "Corpo grande: usa o molde Grande."
+ },
+ {
+  "nome": "Sinestro (DC Unchained)",
+  "perfil": "unchained",
+  "arquivo": "convert:DC UNCHAINED MODLS/Sinestro/Sinestro.fbx",
+  "pronto": "pronto:DC Unchained/Personagens/Sinestro/Sinestro.igb",
+  "molde": "masculino",
+  "nota": "FBX com animações: abra também na aba Animações."
+ },
+ {
+  "nome": "Superman (Justice League Superhero)",
+  "perfil": "liga",
+  "arquivo": "convert:DC NPC/DC Justice league superhero models/Heroes/h_Superman/h_Superman.fbx",
+  "pronto": "pronto:DC Justice League/Heroes/h_Superman/h_Superman.igb",
+  "molde": "masculino",
+  "nota": "Capa separada e 15 animações prontas para converter."
+ },
+ {
+  "nome": "Blue Beetle (Justice League Superhero)",
+  "perfil": "liga",
+  "arquivo": "convert:DC NPC/DC Justice league superhero models/Heroes/h_BlueBeetle/h_BlueBeetle.fbx",
+  "pronto": "pronto:DC Justice League/Heroes/h_BlueBeetle/h_BlueBeetle.igb",
+  "molde": "masculino",
+  "nota": "Asas e canhões viram segments: saem duas versões, sem e com armas."
+ },
+ {
+  "nome": "Jiraiya (XPS)",
+  "perfil": "xps",
+  "arquivo": "convert:(SSLW) Jiraiya/Jiraiya/Generic_Item.mesh.ascii",
+  "pronto": "pronto:XPS/Jiraiya (SSLW)/jiraiya.igb",
+  "molde": "masculino",
+  "perna": 1.3,
+  "nota": "Os pés ficavam flutuando: a opção Baixar os pés em 1,3 resolveu."
+ },
+ {
+  "nome": "Harley Quinn New 52 (XPS pesado)",
+  "perfil": "xps",
+  "arquivo": "convert:DC NPC/Harley Quinn (New 52 - Suicide Squad)/Harley Quinn (New 52 - Suicide Squad)/Harley Quinn (New 52 - Suicide Squad)/generic_item.mesh",
+  "pronto": "pronto:XPS/Harley Quinn (New 52)/harley.igb",
+  "molde": "feminino",
+  "nota": "95 mil triângulos: cada peça é reduzida em separado e a pele escondida sob a roupa sai.",
+  "pecas": {
+   "hairh": {
+    "usar": false
+   },
+   "hairk": {
+    "usar": false
+   },
+   "hairn": {
+    "usar": false
+   },
+   "hairq": {
+    "usar": false
+   },
+   "hairr": {
+    "usar": false
+   },
+   "hairz": {
+    "usar": false
+   },
+   "hair": {
+    "reducao": 0.45,
+    "limiar": 70
+   },
+   "22_ArmLegs": {
+    "reducao": 0.45
+   },
+   "22_ArmFingers": {
+    "reducao": 0.5
+   },
+   "22_Body": {
+    "reducao": 0.45
+   },
+   "24_Head": {
+    "reducao": 0.6
+   },
+   "Eye": {
+    "reducao": 0.3
+   },
+   "Nails": {
+    "reducao": 0.25
+   },
+   "Corset": {
+    "reducao": 0.6
+   },
+   "Tights": {
+    "reducao": 0.8,
+    "alfa": "opaco"
+   },
+   "Cape": {
+    "reducao": 0.7
+   },
+   "Short1": {
+    "reducao": 0.6
+   },
+   "Cuffs": {
+    "reducao": 0.45
+   },
+   "Ribbons": {
+    "reducao": 0.45
+   },
+   "HairItem": {
+    "reducao": 0.45
+   }
+  },
+  "corta": [
+   [
+    "ArmLegs",
+    -9,
+    61
+   ],
+   [
+    "22_Body_",
+    79,
+    113
+   ]
+  ]
+ },
+ {
+  "nome": "Rose Wilson (XPS pesado, com espadas)",
+  "perfil": "xps",
+  "arquivo": "convert:DC NPC/Rose Wilson/xps.xps",
+  "pronto": "pronto:XPS/Rose Wilson (Ravager)/7316.igb",
+  "molde": "feminino",
+  "nota": "83 mil triângulos, com as espadas das costas e das mãos como segments.",
+  "pecas": {
+   "eyeen": {
+    "usar": false
+   },
+   "hair": {
+    "reducao": 0.33
+   },
+   "Gloves": {
+    "reducao": 0.2
+   },
+   "Torso|B.a1.material01": {
+    "reducao": 0.35
+   },
+   "Metals": {
+    "reducao": 0.35
+   },
+   "24_Torso": {
+    "reducao": 0.4
+   },
+   "24_eyes": {
+    "reducao": 0.4
+   },
+   "24_+Legs": {
+    "reducao": 0.7
+   },
+   "24_+Arms": {
+    "reducao": 0.6
+   },
+   "24_boot": {
+    "reducao": 0.6
+   },
+   "HolsterBack": {
+    "reducao": 0.35,
+    "papel": "rigida",
+    "osso": "Spine2"
+   },
+   "SwordBackL": {
+    "reducao": 0.35,
+    "papel": "segment",
+    "osso": "Spine2",
+    "segment": "sword_l_back"
+   },
+   "SwordBackR": {
+    "reducao": 0.35,
+    "papel": "segment",
+    "osso": "Spine2",
+    "segment": "sword_r_back"
+   },
+   "-SwordLeft": {
+    "usar": true,
+    "reducao": 0.35,
+    "papel": "segment",
+    "osso": "L Hand",
+    "segment": "sword_l_hand"
+   },
+   "-SwordRight": {
+    "usar": true,
+    "reducao": 0.35,
+    "papel": "segment",
+    "osso": "R Hand",
+    "segment": "sword_r_hand"
+   }
+  }
+ }
+]

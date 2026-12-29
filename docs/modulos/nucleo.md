@@ -26,7 +26,10 @@ Não há suíte de testes automática: teste por script chamando os `*_plan` ([F
   `LEIAME` editável; `changed_files` só copia o que mudou desde o último registro.
 - **Clonar:** `suggest_clone` → `clone_plan` → `clone_apply`; cria skins/pacotes/set de animação/banco de som renomeados.
   O Criador de Personagem reaproveita esse plano como esqueleto.
-- **Copiar poder:** `transfer.build_plan(src, dst, replace=...)`; `make_xtreme` transforma em Xtreme do destino.
+- **Copiar poder:** `transfer.build_plan(src, dst, replace=..., rename={move: nome})`; `make_xtreme` transforma em Xtreme do destino.
+  Os blocos do poder vêm de `PowerInfo._graph`: segue `transfer.MOVE_EDGES` (chain `result`, `fallback`/`inherit` do
+  FightMove, `fail_node`/`combatnode`/`othernode`/`startnode`/`nodename` dos triggers) e aceita laços entre blocos.
+  `Project.load` normaliza a grafia dos blocos (`Fightmove` → `FightMove`; o jogo não diferencia maiúsculas).
 - **Backups:** `Project.backup` guarda o estado do **início da sessão** por arquivo; não sobrescreve se já existe.
 
 ## Onde mexer para...

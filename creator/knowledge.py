@@ -156,7 +156,7 @@ FAQ: list[tuple[str, str, str]] = [
      "ou de um personagem do seu jogo - como vai ficar quando o poder for para o seu personagem. 'Abrir no testador' abre "
      "o Testar golpe completo (só para personagens do seu jogo e das abas)."),
     ("HUD e menu", "Não tenho HUD nem mannequin para a skin nova. E agora?",
-     "Na etapa Skins, o ícone de paleta no campo HUD cria o HUD a partir de uma imagem (PNG/JPG): ela vai por cima do HUD "
+     "Na etapa Skins, o ícone de paleta no campo HUD cria o HUD a partir de uma imagem (PNG, JPG, DDS, TGA...): ela vai por cima do HUD "
      "do personagem-base. Na etapa Menu, 'Criar da skin 1' faz o mannequin com a própria skin na pose do menu, de frente; "
      "se a skin não aceitar mudar de pose (algumas do jogo original), usa a pose de repouso. Depois de criar o personagem, "
      "Skins e HUDs > Criar mannequin deixa escolher a pose à mão."),

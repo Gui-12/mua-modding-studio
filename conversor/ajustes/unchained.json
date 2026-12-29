@@ -1,0 +1,137 @@
+{
+ "tipos": {
+  "Artemis": "F",
+  "Artemis_Requiem": "F",
+  "Blackfire": "F",
+  "Bleez": "F",
+  "Bleez_Havania": "F",
+  "CatWoman": "F",
+  "Cheetah": "F",
+  "Cheetah_AmeComi": "F",
+  "Circe": "F",
+  "Enchantress": "F",
+  "Grail": "F",
+  "Granny": "F",
+  "HarleyQuinn": "F",
+  "HarleyQuinn_Classic": "F",
+  "Mera": "F",
+  "Mera_Aquaman": "F",
+  "Poisonivy": "F",
+  "QueenBee": "F",
+  "Silverbanshee": "F",
+  "Siren": "F",
+  "Siren_Bombshell": "F",
+  "Starfire": "F",
+  "Starsapphire": "F",
+  "Starsapphire_Classic": "F",
+  "Supergirl": "F",
+  "Supergirl_Darkseid": "F",
+  "WonderWoman": "F",
+  "WonderWoman_Agent": "F",
+  "Zatanna": "F",
+  "InterGangSpeed": "F",
+  "Darkseid": "G",
+  "Doomsday": "G",
+  "Doomsday_Containmentsuit": "G",
+  "Grodd": "G",
+  "Kalibak": "G"
+ },
+ "ajustes": {
+  "Sinestro": {
+   "deitado": 1,
+   "tira": [
+    "Bip001 (Du_arm|fing|thumb).*"
+   ]
+  },
+  "MartianManhunter": {
+   "tira": [
+    "[lr]_cheetos.*"
+   ]
+  },
+  "HarleyQuinn_Classic": {
+   "tira": [
+    "Glove_B.*"
+   ]
+  },
+  "InterGangSpeed": {
+   "tira": [
+    "Plate00"
+   ]
+  },
+  "Zatanna": {
+   "tira": [
+    "Card.*"
+   ]
+  },
+  "Lobo": {
+   "fixo": {
+    "chain01": [
+     "Bip001 L Forearm",
+     "L Forearm"
+    ]
+   }
+  },
+  "MutantPower": {
+   "mao": {
+    "RIGHTCLAVICLE": [
+     -11.6,
+     8,
+     156.7
+    ],
+    "RIGHTSHOULDER": [
+     -22,
+     8,
+     151
+    ],
+    "RIGHTELBOW": [
+     -40,
+     8,
+     128
+    ],
+    "RIGHTWRIST": [
+     -58,
+     6,
+     108
+    ]
+   }
+  },
+  "MutantSpeed": {
+   "mao": {
+    "LEFTWRIST": [
+     62,
+     10,
+     113
+    ],
+    "RIGHTWRIST": [
+     -62,
+     10,
+     113
+    ]
+   }
+  },
+  "JustifiersPower": {
+   "arma": [
+    "Shield"
+   ]
+  },
+  "JustifiersPowerUnmask": {
+   "arma": [
+    "Shield"
+   ]
+  },
+  "JustifiersPowerWinter": {
+   "arma": [
+    "Shield"
+   ]
+  },
+  "ParademonEnergy": {
+   "peca": 0.2
+  },
+  "ParademonPower": {
+   "peca": 0.2
+  },
+  "ParademonSpeed": {
+   "peca": 0.175
+  }
+ }
+}

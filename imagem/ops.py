@@ -177,6 +177,68 @@ def channel_mixer_swap(img, order="rgb"):
     return o
 
 
+def channel_mixer(img, rows, mono=False):
+    """rows: 3 linhas (saída R, G, B) de (% de R, % de G, % de B, constante %). mono: a 1ª linha vale para os três."""
+    m = np.array(rows, np.float32) / 100
+    if mono:
+        m = np.repeat(m[:1], 3, 0)
+    return _out(img, _f(img) @ m[:, :3].T + m[:, 3])
+
+
+# ------------------------------------------------------------------ corresponder cor (média e desvio em Lab, D65)
+_XYZ = np.array([[0.4124564, 0.3575761, 0.1804375], [0.2126729, 0.7151522, 0.0721750], [0.0193339, 0.1191920, 0.9503041]], np.float32)
+_WHITE = _XYZ.sum(1)
+_XYZ_INV = np.linalg.inv(_XYZ)
+_LIN = np.array([v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4 for v in np.arange(256) / 255], np.float32)
+
+
+def rgb_to_lab(img) -> np.ndarray:
+    """Pixels uint8 RGB(A) -> Lab float32."""
+    xyz = _LIN[img[..., :3]] @ _XYZ.T / _WHITE
+    f = np.where(xyz > 0.008856, np.cbrt(xyz), 7.787 * xyz + 16 / 116)
+    return np.stack([116 * f[..., 1] - 16, 500 * (f[..., 0] - f[..., 1]), 200 * (f[..., 1] - f[..., 2])], -1)
+
+
+def lab_to_rgb(lab) -> np.ndarray:
+    """Lab -> RGB 0..1 (o que sai da faixa é cortado)."""
+    fy = (lab[..., 0] + 16) / 116
+    f = np.stack([fy + lab[..., 1] / 500, fy, fy - lab[..., 2] / 200], -1)
+    xyz = np.where(f > 0.206893, f ** 3, (f - 16 / 116) / 7.787) * _WHITE
+    lin = np.clip(xyz @ _XYZ_INV.T, 0, 1)
+    return np.where(lin <= 0.0031308, lin * 12.92, 1.055 * lin ** (1 / 2.4) - 0.055)
+
+
+def lab_hex(lab) -> str:
+    return rgb_hex(lab_to_rgb(np.array(lab, np.float32)) * 255 + 0.5)
+
+
+def color_stats(img, sel=None, lab=None) -> dict | None:
+    """Média e desvio das cores em Lab. Transparência (e o que está fora de sel) não conta; None se não sobrar nada."""
+    w = img[..., 3].astype(np.float64)
+    if sel is not None:
+        w = w * sel / 255
+    total = w.sum()
+    if total <= 0:
+        return None
+    lab = rgb_to_lab(img) if lab is None else lab
+    mean = np.einsum("yx,yxc->c", w, lab) / total
+    var = np.einsum("yx,yxc->c", w, (lab - mean) ** 2) / total
+    return {"mean": [round(float(v), 4) for v in mean], "std": [round(float(v), 4) for v in np.sqrt(var)]}
+
+
+def match_color(img, src: dict, dst: dict, lum=100, color=100, fade=0, neutralize=False, lab=None):
+    """Leva o tom de src (color_stats da origem) para img, cujas cores atuais são dst. lum/color em %, fade 0..100."""
+    lab = rgb_to_lab(img) if lab is None else lab
+    ms, md = np.array(src["mean"], np.float32), np.array(dst["mean"], np.float32)
+    # imagem quase lisa: limita o ganho para não transformar ruído em manchas
+    k = np.minimum(np.array(src["std"], np.float32) / np.maximum(np.array(dst["std"], np.float32), 1e-3), 4)
+    if neutralize:
+        ms[1:] = 0
+    out = ((lab - md) * k + ms) * np.array([lum, color, color], np.float32) / 100
+    f = fade / 100
+    return _out(img, lab_to_rgb(out) * (1 - f) + _f(img) * f)
+
+
 # ====================================================================== filtros (PIL, cuidando do alfa)
 def _premul_filter(img, flt):
     """Aplica um filtro PIL em RGBA sem "sangrar" cor de pixels transparentes."""
@@ -474,10 +536,11 @@ def sel_feather(m, r):
 def sel_bbox(m):
     if m is None:
         return None
-    ys, xs = np.nonzero(m > 0)
-    if len(xs) == 0:
+    ys = np.flatnonzero(m.any(axis=1))
+    if len(ys) == 0:
         return None
-    return int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
+    xs = np.flatnonzero(m[ys[0]:ys[-1] + 1].any(axis=0))
+    return int(xs[0]), int(ys[0]), int(xs[-1]) + 1, int(ys[-1]) + 1
 
 
 def sel_from_alpha(img_canvas):

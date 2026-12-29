@@ -18,8 +18,8 @@ ROW = 40
 
 
 class PowerColorsDialog(tk.Toplevel):
-    def __init__(self, app, char: pj.Character, talent: str | None = None):
-        super().__init__(app)
+    def __init__(self, app, char: pj.Character, talent: str | None = None, parent=None):
+        super().__init__(parent or app)  # parent: abrir dentro de outra tela (aba do testador de golpes)
         self.app, self.char = app, char
         self.title("Cores do poder")
         self.configure(bg=th.PANEL)

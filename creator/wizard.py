@@ -12,6 +12,7 @@ import tkinter as tk
 import webbrowser
 from tkinter import ttk, filedialog, messagebox
 
+import imgload
 import theme as th
 import extras
 import project as pj
@@ -65,7 +66,7 @@ def _lbl(parent, text="", kind="fg", font=None, **kw):
 class FileField(tk.Frame):
     """Campo de arquivo .igb: entrada + Escolher + Ver (Insight) + Limpar, com uma dica do valor padrão."""
 
-    def __init__(self, parent, win: "CreatorWindow", label: str, default_hint=lambda: "", on_change=None, width=46,
+    def __init__(self, parent, win: "CreatorWindow", label: str, default_hint=lambda: "", on_change=None, width=36,
                  extra=()):
         super().__init__(parent, bg=th.PANEL)
         self.win = win
@@ -148,7 +149,7 @@ class SkinRow(tk.Frame):
         self.skin.var.set(slot.igb)
         self.skin.pack(fill="x", pady=(4, 0))
         self.hud = FileField(self, win, "   HUD (cabeça):", lambda: dflt("hud"), win.changed,
-                             extra=(("palette", "Criar o HUD a partir de uma imagem (PNG/JPG)...", lambda: win.make_hud(self)),))
+                             extra=(("palette", "Criar o HUD a partir de uma imagem (PNG, JPG, DDS, TGA...)...", lambda: win.make_hud(self)),))
         self.hud.var.set(slot.hud)
         self.hud.pack(fill="x", pady=(2, 0))
         self.patch_lbl = _lbl(self, "", "dim", th.UI_XS)
@@ -775,7 +776,7 @@ class CreatorWindow(tk.Toplevel):
     def make_hud(self, row: "SkinRow"):
         """HUD a partir de uma imagem: a imagem vai por cima de um HUD existente (o desta skin, senão o do personagem-base)."""
         img_path = filedialog.askopenfilename(parent=self, title="Imagem do HUD (o rosto aparece no círculo)",
-                                              filetypes=[("Imagem", "*.png;*.jpg;*.jpeg")], initialdir=self.last_dir or None)
+                                              filetypes=imgload.TYPES, initialdir=self.last_dir or None)
         if not img_path:
             return
         tpl = row.hud.current()
@@ -784,11 +785,8 @@ class CreatorWindow(tk.Toplevel):
                                           "ou um escolhido no campo). Escolha o personagem-base antes.", parent=self)
         skin = (self.v["num"].get().strip() + row.suf.get().strip()) or "hud"
         try:
-            from PIL import Image
             from galeria import core, igb
-            with Image.open(img_path) as im:
-                im.load()
-                out = core.prepare_hud(im.copy(), skin, core.read(tpl))
+            out = core.prepare_hud(imgload.open_image(img_path), skin, core.read(tpl))
             try:
                 out = igb.rename_hud(out, skin)
             except Exception:

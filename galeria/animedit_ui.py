@@ -8,7 +8,7 @@ from tkinter import ttk, messagebox, filedialog
 
 import theme as th
 
-from . import core, igb, anim, animedit
+from . import core, igb, anim, animedit, chao
 from .ui import ModelView, _toplevel, _lbl
 
 EDIT = "(editada)"
@@ -132,27 +132,51 @@ class TrimBar(tk.Canvas):
 
 class AnimEditor:
     def __init__(self, host, set_path: str, anim_name: str | None = None, owner=None, skin: bytes | None = None,
-                 skin_label: str = "", sets: list[str] | None = None):
+                 skin_label: str = "", sets: list[str] | None = None, master=None, ctl=None):
         """owner: o personagem (os trajes dele dão o esqueleto); ou skin: os bytes de uma skin já escolhida.
-        sets: outros conjuntos do personagem para escolher (o set_path é o primeiro aberto)."""
+        sets: outros conjuntos do personagem para escolher (o set_path é o primeiro aberto).
+        master + ctl: dentro de uma aba da janela Animações (ctl = extras.AnimMixer), em vez de janela própria;
+        aí dá para trocar de personagem e o set_path pode vir vazio."""
         self.host = host
-        self.sets = list(dict.fromkeys([set_path] + list(sets or [])))
+        self.ctl = ctl
+        self.touched = False                 # há edição não gravada
+        self._stamp = None
+        self.sets = list(dict.fromkeys(p for p in [set_path] + list(sets or []) if p))
         self.fixed_skin = (skin, skin_label or "skin do mannequin") if skin is not None else None
         self.set_path = set_path
         self.target_path = set_path          # onde 'Gravar' grava (um conjunto do personagem, nunca um .igb importado)
         self.imported: set[str] = set()      # .igb individuais trazidos de fora (só servem de origem)
         self._tnames = None                  # cache dos nomes do conjunto de destino: (caminho, mtime, nomes)
         self.owner = owner
+        self.body = owner                    # quem mostra a animação (grava-se sempre com o esqueleto do dono do conjunto)
+        self._skels: dict = {}
         self.proj = owner.proj if owner is not None else host.proj
-        self.win = win = _toplevel(host, "Editar animação", 1300, 860)
-        th.dialog_header(win, "Editar animação - cortar, repetir, espelhar e girar")
+        if master is None:
+            self.win = win = _toplevel(host, "Editar animação", 1300, 860)
+            th.dialog_header(win, "Editar animação - cortar, repetir, espelhar e girar")
+        else:
+            self.win, win = ctl, master
+        if ctl is not None:   # linha própria: com 'Personagem' não cabe tudo numa linha só
+            row = tk.Frame(win, bg=th.BG)
+            row.pack(fill="x", padx=12, pady=(8, 0))
+            _lbl(row, "Personagem:", bg=th.BG).pack(side="left")
+            self.char_cb = extras_combo(row, 34)
+            self.char_cb.set_values(ctl.labels)
+            self.char_cb.pack(side="left", padx=6)
+            self.char_cb.bind("<<ComboboxSelected>>", lambda e: self._pick_char(), add="+")
+            _lbl(row, "Corpo:", bg=th.BG).pack(side="left", padx=(6, 0))
+            self.body_cb = extras_combo(row, 24)
+            self.body_cb.set_values(ctl.labels)
+            self.body_cb.pack(side="left", padx=6)
+            self.body_cb.bind("<<ComboboxSelected>>", lambda e: self._pick_body(), add="+")
         top = tk.Frame(win, bg=th.BG)
         top.pack(fill="x", padx=12, pady=(8, 4))
         self.set_tag = _lbl(top, "Conjunto:", bg=th.BG)
         self.set_cb = ttk.Combobox(top, state="readonly", width=30, values=self._set_labels())
-        self.set_cb.current(0)
+        if self.sets:
+            self.set_cb.current(0)
         self.set_cb.bind("<<ComboboxSelected>>", lambda e: self._pick_set())
-        if len(self.sets) > 1:
+        if len(self.sets) > 1 or ctl is not None:
             self.set_tag.pack(side="left")
             self.set_cb.pack(side="left", padx=(6, 12))
         self.anim_tag = _lbl(top, "Animação:", bg=th.BG)
@@ -164,10 +188,14 @@ class AnimEditor:
         self.skin_cb = ttk.Combobox(top, state="readonly", width=30)
         self.skin_cb.pack(side="left", padx=6)
         self.skin_cb.bind("<<ComboboxSelected>>", lambda e: self._load_skin())
-        imp = th.Button(top, text="Importar animação (.igb)...", command=self.import_files)
+        right = row if ctl is not None else top
+        imp = th.Button(right, text="Importar animação (.igb)...", command=self.import_files)
         imp.pack(side="right")
         th.tooltip(imp, "Abre um .igb de animação solta (como as que os modders distribuem) para ver, editar e gravar "
                         "no conjunto do personagem")
+        gs = th.Button(right, text="Velocidade no chão...", command=self.ground_dialog)
+        gs.pack(side="right", padx=(0, 6))
+        th.tooltip(gs, "Quanto o personagem anda ao caminhar, correr e correr com turbo (não é o ritmo da animação)")
         self.info = _lbl(top, "", "dim", th.UI_S, bg=th.BG)
         self.info.pack(side="left", padx=10)
         body = tk.PanedWindow(win, orient="horizontal", bg=th.BG, sashwidth=6, borderwidth=0)
@@ -340,12 +368,128 @@ class AnimEditor:
         self.bar.set(dur=a.duration, a=e.start, b=e.end, blend=e.loop_blend * max(e.speed, 0.05),
                      play=self._orig_time() if self.view.cur is not None else 0.0)
 
+    # ---- dentro da janela Animações -----------------------------------------------------
+    def open(self, set_path: str, anim_name: str | None = None, owner=None, sets=None, imported=False,
+             body=None, skin=None) -> bool:
+        """Troca o que está aberto. imported: set_path veio de fora (só origem; grava no conjunto do personagem).
+        False: havia edição não gravada e o usuário preferiu ficar nela."""
+        if not self.leave_ok():
+            return False
+        body = body or owner
+        other = body is not self.body or skin not in (None, self.cur_skin())
+        self.owner, self.body = owner, body
+        self.proj = owner.proj if owner is not None else self.host.proj
+        own = list(sets or [])
+        imported = imported and all(self._norm(set_path) != self._norm(p) for p in own)
+        if imported:
+            self.imported.add(self._norm(set_path))
+        elif set_path:
+            self.imported.discard(self._norm(set_path))
+            own = [set_path] + own
+        old = [p for p in self.sets if self._is_imported(p)]
+        self.sets = []
+        for p in own + old + ([set_path] if imported else []):
+            if p and all(self._norm(p) != self._norm(x) for x in self.sets):
+                self.sets.append(p)
+        self.set_path = set_path
+        self.target_path = (own[0] if own else "") if imported else set_path
+        self.set_cb.configure(values=self._set_labels())
+        self.set_cb.set("")
+        if set_path:
+            self.set_cb.current(next(i for i, p in enumerate(self.sets) if self._norm(p) == self._norm(set_path)))
+        self._show_owner()
+        self.clips = []
+        self._fill_clips()
+        for var, v in ((self.speed, "1"), (self.blend, "0"), (self.mirror, False), (self.lock_xy, False),
+                       (self.lock_z, False), (self.yaw, 0.0), (self.show, "edit"), (self.mode, "new")):
+            var.set(v)
+        self.yaw_lbl.configure(text="0°")
+        self._set_info()
+        self._fill_anims(anim_name)
+        if other or self.skel is None:
+            self._fill_skins(skin)
+        else:
+            self._load_skin()
+        self._name_hint()
+        return True
+
+    def _show_owner(self):
+        for cb, c in ((self.char_cb, self.owner), (self.body_cb, self.body)):
+            i = self.ctl.char_pos(c) if c is not None else -1
+            cb.set(self.ctl.labels[i] if i >= 0 else c.display if c is not None else "")
+
+    def _pick_char(self):
+        i = self.char_cb.current()
+        if i < 0:
+            return
+        c = self.ctl.chars[i]
+        best = self.ctl.best_set(c)
+        own = self.body is None or self.body is self.owner   # corpo escolhido à parte continua o mesmo
+        if not self.open(best[0] if best else "", self.cur_name(), c, self.ctl.sets_of(c), body=c if own else self.body):
+            self._show_owner()
+
+    def _pick_body(self):
+        i = self.body_cb.current()
+        if i < 0:
+            return
+        if not self.leave_ok():
+            return self._show_owner()
+        self.body = self.ctl.chars[i]
+        self._fill_skins()
+
+    def cur_skin(self):
+        """Número do traje escolhido."""
+        i = self.skin_cb.current()
+        return self.costumes[i][1] if 0 <= i < len(self.costumes) else None
+
+    def _own_skel(self):
+        """Esqueleto de quem é o conjunto: a prévia pode estar em outro corpo, com ossos de outro tamanho."""
+        if self.body is self.owner or self.owner is None:
+            return self.skel
+        if id(self.owner) not in self._skels:
+            sk = None
+            try:
+                for c in core.costumes(core.hero(core.book_for(self.owner).root(), self.owner.name) or self.owner.stats):
+                    p = core.skin_path(self.owner.proj, c[1])
+                    if p and os.path.isfile(p):
+                        sk = anim.Skeleton.from_reader(igb.Reader(core.read(p)))
+                        break
+            except Exception:  # noqa: BLE001
+                sk = None
+            self._skels[id(self.owner)] = sk
+        return self._skels[id(self.owner)] or self.skel
+
+    def leave_ok(self) -> bool:
+        return not self.touched or messagebox.askyesno(
+            "Editar animação", f"A edição de '{self.cur_name()}' ainda não foi gravada.\n\nDescartar?", parent=self.win)
+
+    def refresh(self):
+        """O conjunto mudou no disco (copiou ou renomeou no Mixer): relê sem perder a edição."""
+        if not self.set_path or self._mtime() == self._stamp:
+            return
+        keep = self.cur_name()
+        ed = (self.start.get(), self.end.get(), self.new_name.get(), self.touched)
+        self._fill_anims(keep)
+        if self.cur_name() != keep:   # a animação saiu do conjunto
+            return self._load_skin()
+        for var, v in zip((self.start, self.end, self.new_name), ed):
+            var.set(v)
+        self.touched = ed[3]
+        self._rebake()
+
+    def _mtime(self):
+        try:
+            return os.path.getmtime(self.set_path)
+        except OSError:
+            return None
+
     def _pick_set(self):
+        keep = self.cur_name()
         self.set_path = self.sets[self.set_cb.current()]
         if not self._is_imported():
             self.target_path = self.set_path
         self._set_info()
-        self._fill_anims(None)
+        self._fill_anims(keep)
         self._load_skin()
 
     # ---- animações importadas (.igb individual) -------------------------------------------
@@ -427,18 +571,20 @@ class AnimEditor:
 
     # ---- dados --------------------------------------------------------------------
     def _fill_anims(self, want):
+        self._stamp = self._mtime()
         try:
-            self.anims = anim.load_animations(core.read(self.set_path))
+            self.anims = anim.load_animations(core.read(self.set_path)) if self.set_path else {}
         except Exception as e:  # noqa: BLE001
             self.anims = {}
             messagebox.showerror("Editar animação", f"Não consegui ler {os.path.basename(self.set_path)}: {e}", parent=self.win)
         self.names = sorted(self.anims)
         self.anim_cb.set_values(self.names)
+        self.anim_cb.set("")
         if self.names:
             self.anim_cb.current(self.names.index(want) if want in self.names else 0)
 
-    def _fill_skins(self):
-        ch = self.owner
+    def _fill_skins(self, want=None):
+        ch = self.body
         self.costumes = []
         if self.fixed_skin is not None:
             self.skin_cb["values"] = [self.fixed_skin[1]]
@@ -452,21 +598,24 @@ class AnimEditor:
             except Exception:  # noqa: BLE001
                 self.costumes = []
         self.skin_cb["values"] = [core.costume_label(c) for c in self.costumes] or ["(sem skin do dono)"]
-        self.skin_cb.current(0)
+        self.skin_cb.current(next((i for i, c in enumerate(self.costumes) if c[1] == want), 0))
         self._load_skin()
 
     def _load_skin(self):
         c = self.costumes[self.skin_cb.current()] if self.costumes else None
         data = self.fixed_skin[0] if self.fixed_skin is not None else None
         if c is not None:
-            p = core.skin_path(self.proj, c[1])
+            p = core.skin_path(self.body.proj, c[1])
             data = core.read(p) if p and os.path.isfile(p) else None
         if data is None:
+            self.skel = self.skin_data = self.baked = None
+            if self.ctl is not None and self.body is None:
+                return self.view.set_model(None, "Escolha um personagem.")
             self.view.set_model(None, "Sem a skin do dono deste conjunto: o editor precisa do esqueleto do personagem.")
             return
         try:
             self.view.set_model(igb.load_model(data))
-            ok = self.view.set_animations(data, [self.set_path])
+            ok = self.view.set_animations(data, [self.set_path] if self.set_path else [])
         except Exception as e:  # noqa: BLE001
             self.view.set_model(None, f"Não consegui abrir a skin: {e}")
             return
@@ -493,6 +642,10 @@ class AnimEditor:
             return
         self.start.set("0")
         self.end.set(f"{a.duration:.3f}")
+        self.touched = bool(self.clips)
+        if self.ctl is not None:
+            self.ctl.set_focus([self.set_path], self.set_path, nm, None if self._is_imported() else self.owner,
+                               self.body, self.cur_skin())
         if not self.clips:   # montando uma sequência: o nome dela fica
             if self._is_imported():   # importada: sugere o próprio nome (o que o modder deu), se estiver livre
                 self.new_name.set(nm if nm not in self._target_names() else nm + "_imp")
@@ -517,6 +670,7 @@ class AnimEditor:
 
     # ---- mudanças --------------------------------------------------------------------
     def _changed(self):
+        self.touched = True
         if self._job:
             self.win.after_cancel(self._job)
         self._job = self.win.after(250, self._rebake)
@@ -590,12 +744,7 @@ class AnimEditor:
         if self.skel is None or (a is None and not self.clips):
             return
         try:
-            if self.clips:
-                e = self._edit()
-                self.baked = animedit.bake_sequence(self.skel, [c for _, c in self.clips], e,
-                                                    self.new_name.get().strip() or "combo", self.follow.get())
-            else:
-                self.baked = animedit.bake(self.skel, a, self._edit(), self.cur_name())
+            self.baked = self._bake(self.skel)
         except Exception as e:  # noqa: BLE001
             self.baked = None
             self.result.configure(text=f"Não deu: {e}", fg=th.ERR_SOFT)
@@ -605,6 +754,12 @@ class AnimEditor:
         self.result.configure(text=(f"Sequência de {len(self.clips)} trecho(s): " if self.clips else "Resultado: ")
                               + f"{b.duration:.2f} s, {len(b.times)} quadros, {len(b.tracks)} ossos.", fg=th.FG)
         self._apply_show(play=play)
+
+    def _bake(self, skel):
+        if self.clips:
+            return animedit.bake_sequence(skel, [c for _, c in self.clips], self._edit(),
+                                          self.new_name.get().strip() or "combo", self.follow.get())
+        return animedit.bake(skel, self.anims[self.cur_name()], self._edit(), self.cur_name())
 
     def _apply_show(self, play=False):
         v = self.view
@@ -691,6 +846,57 @@ class AnimEditor:
                                            fg=th.WARN_SOFT)
         self.name_lbl.configure(text="Nome da tabela shared_anims: o jogo consegue tocar.", fg=th.OK)
 
+    def _write_target(self, target: str, data: bytes, out: bytes):
+        if self.proj.owns(target):
+            core.write_file(self.proj, target, out)
+        else:  # fora do jogo aberto: guarda o anterior como .bak ao lado
+            if not os.path.isfile(target + ".bak"):
+                with open(target + ".bak", "wb") as f:
+                    f.write(data)
+            with open(target, "wb") as f:
+                f.write(out)
+
+    # ---- velocidade no chão -----------------------------------------------------------
+    def ground_dialog(self):
+        """Quanto o personagem anda por segundo em cada animação de andar/correr do conjunto de destino."""
+        try:
+            now = chao.speeds(core.read(self.target_path))
+        except Exception as ex:  # noqa: BLE001
+            return messagebox.showerror("Velocidade no chão", f"Não consegui ler {os.path.basename(self.target_path)}: {ex}",
+                                        parent=self.win)
+        if not now:
+            return messagebox.showinfo("Velocidade no chão", f"{os.path.basename(self.target_path)} não tem animações de "
+                                       "andar ou correr. Escolha o conjunto principal do personagem.", parent=self.win)
+        return GroundDialog(self, self.target_path, now)
+
+    def apply_ground(self, target: str, values: dict[str, float], legs: bool):
+        """Grava as velocidades; legs = a animação acelera na mesma proporção (o pé não desliza)."""
+        with open(target, "rb") as f:
+            data = f.read()
+        out, now = data, chao.speeds(data)
+        redone = []
+        if legs:
+            igb.need(self.skel is not None, "Sem o esqueleto do traje não dá para acelerar as pernas.")
+            anims = anim.load_animations(data)
+            for nm, v in values.items():
+                old = now.get(nm) or 0.0
+                if old >= 1 and v >= 1 and abs(v / old - 1) > 0.005:
+                    baked = animedit.bake(self._own_skel(), anims[nm], animedit.Edit(speed=v / old))
+                    out = animedit.write(out, nm, nm, baked, replace=True)
+                    redone.append(nm)
+        out = chao.set_speeds(out, values)
+        self._write_target(target, data, out)
+        self._tnames = None
+        if redone and self._norm(target) == self._norm(self.set_path):   # a prévia mostra a animação nova
+            self._fill_anims(self.cur_name())
+            self._load_skin()
+        if self.on_saved:
+            try:
+                self.on_saved()
+            except Exception:  # noqa: BLE001
+                pass
+        return redone
+
     def save(self):
         orig = self.cur_name()
         if self.baked is None or orig is None:
@@ -698,6 +904,9 @@ class AnimEditor:
         replace = self.mode.get() == "replace"
         ext = self._is_imported()
         target = self.target_path
+        if not target:
+            return messagebox.showinfo("Editar animação", "Escolha em 'Personagem' de quem é o conjunto que vai receber "
+                                       "esta animação.", parent=self.win)
         nm = orig if replace and not ext else self.new_name.get().strip().lower()
         if (ext or not replace) and not re.fullmatch(r"[a-z0-9_]+", nm):
             return messagebox.showerror("Editar animação", "Nome inválido: use letras minúsculas, números e _.", parent=self.win)
@@ -722,23 +931,20 @@ class AnimEditor:
             with open(target, "rb") as f:
                 data = f.read()
             # de outro arquivo: a animação de origem não está no destino, qualquer uma de lá serve de modelo
-            out = animedit.write(data, old, nm, self.baked, replace=replace, fresh=seq or ext)
-            if self.proj.owns(target):
-                core.write_file(self.proj, target, out)
-            else:  # fora do jogo aberto: guarda o anterior como .bak ao lado
-                if not os.path.isfile(target + ".bak"):
-                    with open(target + ".bak", "wb") as f:
-                        f.write(data)
-                with open(target, "wb") as f:
-                    f.write(out)
+            own = self._own_skel()
+            baked = self.baked if own is self.skel else self._bake(own)
+            out = animedit.write(data, old, nm, baked, replace=replace, fresh=seq or ext)
+            self._write_target(target, data, out)
         except Exception as ex:  # noqa: BLE001
             return messagebox.showerror("Editar animação", f"Não consegui gravar: {ex}", parent=self.win)
         self._tnames = None
+        self.touched = False
         if ext:   # continua na importada (dá para gravar outra); só o aviso do nome muda
             self._name_hint()
         else:
             self._fill_anims(nm)
             self._load_skin()
+            self.touched = False   # a sequência de trechos continua montada, mas já está gravada
         if self.on_saved:
             try:
                 self.on_saved()
@@ -751,6 +957,104 @@ class AnimEditor:
             pass
         try:
             self.host.status(msg)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+GROUND_LABELS = {"walk": "Andar", "jog": "Trote", "run": "Correr", "run_sprint": "Correr com turbo",
+                 "fly_slow": "Voar devagar", "fly_fast": "Voar rápido"}
+
+
+class GroundDialog:
+    """Velocidade de deslocamento de cada animação de andar/correr, com o valor comum do jogo ao lado."""
+
+    def __init__(self, ed: AnimEditor, target: str, now: dict[str, float | None]):
+        self.ed, self.target, self.now = ed, target, now
+        self.win = win = _toplevel(ed.win, "Velocidade no chão", 620, 470)
+        th.dialog_header(win, "Velocidade no chão")
+        body = tk.Frame(win, bg=th.PANEL)
+        body.pack(fill="both", expand=True, padx=12, pady=10)
+        _lbl(body, f"Quanto o personagem se desloca em cada animação de {os.path.basename(target)}. É outra coisa que o "
+                   "ritmo das pernas: com 0 ele corre sem sair do lugar.", "dim", th.UI_S,
+             wraplength=th.px(560)).pack(fill="x", padx=10, pady=(8, 6))
+        grid = tk.Frame(body, bg=th.PANEL)
+        grid.pack(fill="x", padx=10)
+        grid.columnconfigure(3, weight=1)
+        for c, t in enumerate(("Animação", "Velocidade", "Comum no jogo")):
+            _lbl(grid, t, "dim", th.UI_XS).grid(row=0, column=c, sticky="w", padx=(0, 16), pady=(0, 2))
+        self.vars: dict[str, tk.StringVar] = {}
+        for i, (nm, v) in enumerate(now.items(), 1):
+            _lbl(grid, f"{GROUND_LABELS[nm]}  ({nm})", "fg", th.UI_S).grid(row=i, column=0, sticky="w", padx=(0, 16), pady=3)
+            _lbl(grid, f"{chao.GROUND[nm]:g}", "dim", th.UI_S).grid(row=i, column=2, sticky="w")
+            if v is None:
+                _lbl(grid, "sem trilha Motion", "dim", th.UI_XS).grid(row=i, column=1, sticky="w", padx=(0, 16))
+                continue
+            var = self.vars[nm] = tk.StringVar(value=self._txt(v))
+            sb = ttk.Spinbox(grid, from_=0, to=chao.MAX, increment=10, width=8, textvariable=var)
+            sb.grid(row=i, column=1, sticky="w", padx=(0, 16), pady=3)
+            var.trace_add("write", lambda *a: self._check())
+        self.legs = tk.BooleanVar(value=False)
+        self.legs_cb = th.Check(body, text="Acelerar as pernas na mesma proporção (o pé não desliza)", variable=self.legs)
+        self.legs_cb.pack(anchor="w", padx=10, pady=(12, 0))
+        if ed.skel is None:
+            self.legs_cb.configure(state="disabled")
+        self.msg = _lbl(body, "", "dim", th.UI_S, wraplength=th.px(560))
+        self.msg.pack(fill="x", padx=10, pady=(10, 0))
+        f = tk.Frame(body, bg=th.PANEL)
+        f.pack(side="bottom", fill="x", padx=10, pady=10)
+        self.ok = th.Button(f, text="Gravar velocidades", style="Accent.TButton", command=self.save)
+        self.ok.pack(side="right")
+        th.Button(f, text="Fechar", command=win.destroy).pack(side="right", padx=(0, 8))
+        self._check()
+
+    @staticmethod
+    def _txt(v: float) -> str:
+        return f"{round(v, 1):g}"
+
+    def changes(self) -> dict[str, float]:
+        """Só o que mudou; ValueError com a mensagem quando um campo está errado."""
+        out = {}
+        for nm, var in self.vars.items():
+            t = var.get().strip().replace(",", ".")
+            if t == self._txt(self.now[nm]):
+                continue
+            try:
+                v = float(t)
+            except ValueError:
+                raise ValueError(f"'{nm}': digite um número.") from None
+            if not 0 <= v <= chao.MAX:
+                raise ValueError(f"'{nm}': use um valor de 0 a {chao.MAX:g}.")
+            out[nm] = v
+        return out
+
+    def _check(self):
+        try:
+            ch = self.changes()
+        except ValueError as e:
+            self.ok.configure(state="disabled")
+            return self.msg.configure(text=str(e), fg=th.ERR_SOFT)
+        self.ok.configure(state="normal" if ch else "disabled")
+        zero = [nm for nm in self.vars if ch.get(nm, self.now[nm]) < 1]
+        if zero:
+            return self.msg.configure(text=f"Velocidade zero em {', '.join(zero)}: o personagem mexe as pernas sem sair do "
+                                           "lugar.", fg=th.WARN_SOFT)
+        self.msg.configure(text="O arquivo atual vai para os backups ao gravar.", fg=th.DIM)
+
+    def save(self):
+        try:
+            ch = self.changes()
+            if not ch:
+                return
+            redone = self.ed.apply_ground(self.target, ch, self.legs.get())
+        except Exception as ex:  # noqa: BLE001
+            return messagebox.showerror("Velocidade no chão", f"Não consegui gravar: {ex}", parent=self.win)
+        txt = f"Velocidade gravada em {os.path.basename(self.target)}: " + ", ".join(f"{k} {v:g}" for k, v in ch.items())
+        if redone:
+            txt += " (pernas junto)"
+        self.win.destroy()
+        try:
+            th.toast(self.ed.win, txt, kind="ok")
+            self.ed.host.status(txt)
         except Exception:  # noqa: BLE001
             pass
 

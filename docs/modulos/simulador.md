@@ -15,6 +15,7 @@ Pontos de atenção:
 - Um **disco** num mapa da história (`comic_*`, `loadSimulatorComicMission('CMX')`) libera a missão.
 - Histórico: `simulador/historico/<id>/info.json` + `files/`; `undo` restaura e apaga o que a operação criou (vai antes para `backups`).
 - Em mods onde as 22 missões originais apontam para heróis ausentes do herostat, use "Regras de X passam a valer para Y".
+- O mapa (`automap_ui.py`, também no Spawner e em Lugares) gira e inclina: botão direito arrastando, bússola, Q/E/N/V/F. O clique vale no plano do chão em qualquer ângulo.
 - Para alterar slots/pontos no mapa, o `.engb` do mapa da arena (`maps/sim/...`) é gravado junto com a missão.
 
 ## Verificação e robustez (2026-12-16)

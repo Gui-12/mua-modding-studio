@@ -13,6 +13,7 @@ import threading
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 
+import imgload
 import theme as th
 import extras
 
@@ -284,12 +285,11 @@ class MapTexturesWindow(tk.Toplevel):
         from PIL import Image
         if img is None:
             p = filedialog.askopenfilename(parent=self, title=f"Imagem para {t['label']}",
-                                           filetypes=[("Imagem", "*.png;*.jpg;*.jpeg;*.bmp;*.tga")])
+                                           filetypes=imgload.TYPES)
             if not p:
                 return
             try:
-                img = Image.open(p)
-                img.load()
+                img = imgload.open_image(p)
             except Exception as e:  # noqa: BLE001
                 return messagebox.showerror("Texturas", f"Não consegui abrir a imagem: {e}", parent=self)
         if img.size != (t["w"], t["h"]) and not messagebox.askyesno(
@@ -537,12 +537,14 @@ class MovingDialog(tk.Toplevel):
             from galeria import igb
             with open(os.path.join(self.owner.proj.root, "textures", "ripplewater.igb"), "rb") as f:
                 return Image.fromarray(igb.texture_rgba(f.read()), "RGBA")
-        p = filedialog.askopenfilename(parent=self, filetypes=[("Imagem", "*.png;*.jpg;*.jpeg;*.bmp;*.gif")])
+        p = filedialog.askopenfilename(parent=self, filetypes=imgload.TYPES)
         if not p:
             return None
-        im = Image.open(p)
-        im.seek(0)
-        return im.convert("RGBA")
+        try:
+            return imgload.open_image(p)
+        except Exception as e:  # noqa: BLE001
+            messagebox.showerror("Texturas", f"Não consegui abrir a imagem: {e}", parent=self)
+            return None
 
     def save(self):
         if self.place is None or self.place["kind"] == "envolve":

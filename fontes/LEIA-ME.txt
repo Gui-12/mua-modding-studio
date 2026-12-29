@@ -1,0 +1,1 @@
+InterStudio = Inter (OFL, https://rsms.me/inter) com a escala reduzida em 8% (unitsPerEm) para ocupar a mesma largura da Segoe UI. Os desenhos das letras não mudaram.

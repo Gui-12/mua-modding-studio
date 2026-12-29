@@ -7,14 +7,16 @@ import os
 import shutil
 import sys
 import tkinter as tk
+import weakref
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 import numpy as np
 from PIL import Image, ImageTk
 
+import imgload
 import theme as th
 
-from . import clip, dialogs, ops, psd
+from . import clip, dialogs, ops, psd, rapido
 from .doc import BLEND_MODES, BLEND_NAMES, GROUP_BLENDS, Document, Layer
 from .icons import icon
 
@@ -91,7 +93,7 @@ def has_alt(e) -> bool:
 
 # o que é de cada aba (documento); o resto (ferramenta, cores, opções) é da janela
 TAB_ATTRS = ("doc", "path", "doc_title", "dirty", "active_id", "edit_mask", "sel", "last_sel", "zoom", "ox", "oy", "hist", "hidx",
-             "comp", "crop_rect", "lasso_pts", "clone_src", "clone_off", "_last_paint", "on_apply", "apply_label", "_import_path",
+             "_compo", "crop_rect", "lasso_pts", "clone_src", "clone_off", "_last_paint", "on_apply", "apply_label", "_import_path",
              "_tab_id", "_blank")
 
 
@@ -164,9 +166,14 @@ class ImageEditor(tk.Toplevel):
         self.apply_label = apply_label or "Aplicar no jogo"
         self.cfg = load_settings()
         self.configure(bg=th.BG)
-        self.geometry(self.cfg.get("geometry", f"{th.px(1360)}x{th.px(860)}"))
+        self.geometry(self.cfg.get("geometry") or f"{th.px(1360)}x{th.px(860)}")
         self.minsize(th.px(900), th.px(560))
         self.title("Editor de Imagem")
+        try:
+            import docking
+            docked = docking.offer(self, "imagem")   # aberto pela janela principal: vira aba dela
+        except ImportError:                          # editor rodando sozinho
+            docked = False
         self.doc: Document = Document(256, 256)
         self.path: str | None = None
         self.doc_title = title or "Sem título"
@@ -183,10 +190,20 @@ class ImageEditor(tk.Toplevel):
         self.ox = self.oy = 0.0
         self.hist: list = []
         self.hidx = -1
-        self.comp: np.ndarray | None = None
+        self._compo = rapido.Composto()   # imagem final, refeita só onde muda
+        self._tela = None        # o que está pintado: (composto, zoom, recorte, tamanho, imagem)
+        self._vivo = None        # camada sendo arrastada/transformada (quadros rápidos de imagem/rapido.py)
+        self._red = {}
+        self._prev_job = self._prev_key = None
+        self._assenta_job = None  # refazer a tela com qualidade cheia, um instante depois do gesto
+        self._falta_pintar = False
+        self._zoom_job = None
+        self._nivel = None        # (composto, versão, fator, imagem reduzida): só para a roda do mouse
         self._render_job = None
         self._photo = None
         self._drag = None
+        self._sel_mov = (0, 0)   # quanto a seleção já andou no arrasto em andamento
+        self._tf_job = None
         self._space = False
         self.tf = None           # transformação livre em andamento
         self.crop_rect = None
@@ -212,7 +229,8 @@ class ImageEditor(tk.Toplevel):
         self._add_tab()
         self.after(10, lambda: self.open_in_tab(path=path, image=image, title=title, on_apply=on_apply,
                                                 apply_label=apply_label, preset=preset))
-        self.deiconify()
+        if not docked:
+            self.deiconify()
         self.after(50, self.focus_force)
 
     # ================================================================= variáveis das ferramentas
@@ -431,6 +449,7 @@ class ImageEditor(tk.Toplevel):
                ("Exposição...", lambda: self.adjust("exposure")), None,
                ("Vibratilidade...", lambda: self.adjust("vibrance")),
                ("Matiz/Saturação...", lambda: self.adjust("hue"), "Ctrl+U"), ("Equilíbrio de cores...", lambda: self.adjust("balance"), "Ctrl+B"),
+               ("Misturador de canais...", lambda: self.adjust("mixer")), ("Corresponder cor...", self.match_color),
                ("Mapa de degradê (frente → fundo)", lambda: self.quick_adjust("Mapa de degradê", lambda a: ops.gradient_map(a, self.fg, self.bg_color))),
                None,
                ("Inverter", lambda: self.quick_adjust("Inverter", ops.invert), "Ctrl+I"),
@@ -546,7 +565,6 @@ class ImageEditor(tk.Toplevel):
         self.hist = []
         self.hidx = -1
         self.commit(label, dirty=False)
-        self.comp = None
         self.zoom_fit()
         self.refresh_all()
         for w in doc.warnings:
@@ -582,6 +600,13 @@ class ImageEditor(tk.Toplevel):
             self.status(f"PhotoCraft: {p}")
 
     # ================================================================= abas
+    def destroy(self):
+        for job in (self._render_job, self._prev_job, self._tf_job, self._assenta_job, self._zoom_job):
+            if job is not None:
+                self.after_cancel(job)
+        self._render_job = self._prev_job = self._tf_job = self._assenta_job = self._zoom_job = None
+        super().destroy()
+
     def _capture(self) -> dict:
         return {k: getattr(self, k, None) for k in TAB_ATTRS}
 
@@ -596,7 +621,7 @@ class ImageEditor(tk.Toplevel):
             self.tabs[self.cur] = self._capture()
         self._tab_seq += 1
         self._restore(dict(doc=Document(256, 256), path=None, doc_title="Sem título", dirty=False, active_id=None, edit_mask=False,
-                           sel=None, last_sel=None, zoom=1.0, ox=0.0, oy=0.0, hist=[], hidx=-1, comp=None, crop_rect=None,
+                           sel=None, last_sel=None, zoom=1.0, ox=0.0, oy=0.0, hist=[], hidx=-1, _compo=rapido.Composto(), crop_rect=None,
                            lasso_pts=[], clone_src=None, clone_off=None, _last_paint=None, on_apply=None,
                            apply_label="Aplicar no jogo", _import_path=None, _tab_id=self._tab_seq, _blank=True))
         self.tabs.append(None)
@@ -654,7 +679,8 @@ class ImageEditor(tk.Toplevel):
             self.switch_tab((self.cur + d) % len(self.tabs))
 
     def _after_switch(self):
-        self._drag = None
+        self._drag = self._vivo = None
+        self._sel_mov = (0, 0)
         self._refresh_apply()
         self.build_options()
         self.refresh_all()
@@ -945,7 +971,8 @@ class ImageEditor(tk.Toplevel):
         for w in list(self._pc_watches.values()):
             w.stop()
         try:
-            self.cfg["geometry"] = self.geometry()
+            if not getattr(self, "_docked", False):   # como aba não há tamanho de janela para guardar
+                self.cfg["geometry"] = self.geometry()
             self.cfg["fg"], self.cfg["bg"] = list(self.fg), list(self.bg_color)
             self.cfg["recent_colors"] = [list(c) for c in self.recent_colors]
             self.cfg["hud_guide"] = self.show_hud_guide.get()
@@ -978,6 +1005,7 @@ class ImageEditor(tk.Toplevel):
 
     # ================================================================= histórico
     def commit(self, label: str, dirty=True):
+        self._vivo = None
         del self.hist[self.hidx + 1:]
         self.hist.append((label, self.doc.snapshot(), self.sel, self.active_id, self.edit_mask))
         if len(self.hist) > 60:
@@ -985,13 +1013,14 @@ class ImageEditor(tk.Toplevel):
         self.hidx = len(self.hist) - 1
         if dirty:
             self.dirty = True
-        self.comp = None
         self.refresh_all()
 
     def _goto(self, i):
         if not (0 <= i < len(self.hist)):
             return
         self.finish_pending(cancel=True)
+        self._vivo = None
+        self._sel_mov = (0, 0)
         self.hidx = i
         _label, snap, sel, aid, em = self.hist[i]
         size0 = (self.doc.width, self.doc.height)
@@ -1000,7 +1029,6 @@ class ImageEditor(tk.Toplevel):
         self.active_id = aid if self.doc.find(aid) else (self.doc.layers[-1].id if self.doc.layers else None)
         self.edit_mask = em and self.active is not None and self.active.mask is not None
         self.dirty = True
-        self.comp = None
         self.refresh_all()
         if (self.doc.width, self.doc.height) != size0:
             self.zoom_fit()
@@ -1071,18 +1099,18 @@ class ImageEditor(tk.Toplevel):
         self.lock_var.set(lay.lock_alpha)
 
     def get_comp(self) -> np.ndarray:
-        if self.comp is None or self.comp.shape[:2] != (self.doc.height, self.doc.width):
-            self.comp = self.doc.composite()
-        return self.comp
+        """Imagem final do documento, sempre em dia."""
+        return self._compo.pegar(self.doc)
 
-    def update_region(self, x0, y0, x1, y1):
-        """Recompõe só um pedaço (pincel) e redesenha."""
-        if self.comp is None:
-            return self.request_render()
-        x0, y0 = max(0, int(x0)), max(0, int(y0))
-        x1, y1 = min(self.doc.width, int(x1)), min(self.doc.height, int(y1))
-        if x1 > x0 and y1 > y0:
-            self.comp[y0:y1, x0:x1] = self.doc.composite(region=(x0, y0, x1, y1))
+    def update_region(self, lay, x0, y0, x1, y1):
+        """O traço do pincel mudou lay só neste pedaço."""
+        self._compo.tocar(self.doc, lay, (x0, y0, x1, y1))
+        self.request_render()
+
+    def _ao_vivo(self, lay, quadro=None):
+        """Enquanto lay é arrastada: a tela usa quadros rápidos. quadro(k, vista) -> pixels novos da camada (ou None)."""
+        if self._vivo is None or self._vivo[0] is not lay:
+            self._vivo = [lay, None, quadro]
         self.request_render()
 
     def request_render(self):
@@ -1090,7 +1118,13 @@ class ImageEditor(tk.Toplevel):
             self._render_job = self.after(12, self.render)
 
     def _checker(self, w, h):
-        key = (w, h)
+        """Xadrez de fundo do tamanho pedido (recortado de um maior: ao mover a vista o tamanho muda a cada quadro)."""
+        W, H = -(-w // 512) * 512, -(-h // 512) * 512
+        im = self._checker_grande(W, H)
+        return im if (W, H) == (w, h) else im.crop((0, 0, w, h))
+
+    def _checker_grande(self, w, h):
+        key = (w, h, th.MODE)
         im = self._checker_cache.get(key)
         if im is None:
             c = 8
@@ -1113,22 +1147,17 @@ class ImageEditor(tk.Toplevel):
             return
         z = self.zoom
         W, H = self.doc.width, self.doc.height
-        dx0 = max(0, int(math.floor(-self.ox / z)))
-        dy0 = max(0, int(math.floor(-self.oy / z)))
-        dx1 = min(W, int(math.ceil((cw - self.ox) / z)))
-        dy1 = min(H, int(math.ceil((ch - self.oy) / z)))
+        dx0, dy0, dx1, dy1 = self._vista()
         if dx1 > dx0 and dy1 > dy0:
-            comp = self.get_comp()
-            crop = comp[dy0:dy1, dx0:dx1]
-            sx, sy = self.ox + dx0 * z, self.oy + dy0 * z
-            sw, sh = max(1, int(round((dx1 - dx0) * z))), max(1, int(round((dy1 - dy0) * z)))
-            im = Image.fromarray(crop, "RGBA")
-            if (sw, sh) != im.size:
-                im = im.resize((sw, sh), Image.NEAREST if z >= 1 else Image.BOX)
-            base = self._checker(sw, sh).copy()
-            base.alpha_composite(im)
+            if self._vivo:
+                base, sx, sy = self._quadro_vivo((dx0, dy0, dx1, dy1))
+            else:
+                base = self._pintar((dx0, dy0, dx1, dy1))
+                sx, sy = self.ox + dx0 * z, self.oy + dy0 * z
             if self.sel is not None and self.sel.shape == (H, W):
-                edge = self._sel_edges(dx0, dy0, dx1, dy1, sw, sh)
+                sw, sh = base.size
+                mx, my = self._sel_mov
+                edge = self._sel_edges(dx0 - mx, dy0 - my, dx1 - mx, dy1 - my, sw, sh)
                 if edge is not None and edge.any():
                     yy, xx = np.nonzero(edge)
                     arr = np.asarray(base).copy()
@@ -1147,7 +1176,102 @@ class ImageEditor(tk.Toplevel):
             cv.create_line(x0, (y0 + y1) / 2, x1, (y0 + y1) / 2, fill="#31a8ff", dash=(2, 4), tags="ov")
         self._draw_overlays()
         self.zoom_lbl.configure(text=f"{self.zoom * 100:.0f}%")
-        if self._drag is None:
+        if self._drag is None and self._vivo is None:
+            self._preview_soon()
+
+    def _vista(self):
+        """Pedaço do documento que aparece na tela (todo ele se for pequeno: assim mover a vista não redesenha nada)."""
+        z = self.zoom
+        if self.doc.width * z * self.doc.height * z <= 1.7 * self.cv.winfo_width() * self.cv.winfo_height():
+            return 0, 0, self.doc.width, self.doc.height
+        return (max(0, int(math.floor(-self.ox / z))), max(0, int(math.floor(-self.oy / z))),
+                min(self.doc.width, int(math.ceil((self.cv.winfo_width() - self.ox) / z))),
+                min(self.doc.height, int(math.ceil((self.cv.winfo_height() - self.oy) / z))))
+
+    def _nivel_de(self, c, comp, k):
+        """Documento reduzido k vezes (pré-multiplicado), guardado enquanto a imagem não muda."""
+        n = self._nivel
+        if n is None or n[0] is not c or n[1:3] != (c.versao, k):
+            n = self._nivel = (c, c.versao, k, Image.fromarray(comp, "RGBA").convert("RGBa").reduce(k))
+        return n[3]
+
+    def _zoom_parou(self):
+        self._zoom_job = None
+        self._tela = None
+        self.request_render()
+
+    def _pintar(self, vista):
+        """Imagem da tela (com o xadrez). Se só um pedaço do documento mudou, refaz só esse pedaço."""
+        z = self.zoom
+        dx0, dy0, dx1, dy1 = vista
+        w, h = dx1 - dx0, dy1 - dy0
+        size = max(1, int(round(w * z))), max(1, int(round(h * z)))
+        c = self._compo
+        comp = c.pegar(self.doc, vista)
+        sujo, c.sujo = c.sujo, None
+        t = self._tela
+        if t is not None and t[0] is c and t[1:4] == (z, vista, size) and t[4] is comp:
+            sujo = rapido.cortar(sujo, vista)
+            if sujo is None:
+                return t[5]
+            kx, ky = size[0] / w, size[1] / h
+            a = max(0, int((sujo[0] - dx0) * kx) - 1), max(0, int((sujo[1] - dy0) * ky) - 1)
+            b = min(size[0], int(math.ceil((sujo[2] - dx0) * kx)) + 1), min(size[1], int(math.ceil((sujo[3] - dy0) * ky)) + 1)
+            base = t[5]
+        else:
+            if self._zoom_job is not None and z < .5 and vista == (0, 0, self.doc.width, self.doc.height):
+                k = 2 if z >= .25 else 4   # girando a roda: parte de uma cópia menor; ao parar, faz a conta exata
+                im = self._nivel_de(c, comp, k).resize(size, Image.BOX, box=(0, 0, w / k, h / k)).convert("RGBA")
+                base = self._checker(*size).copy()
+                base.alpha_composite(im)
+                self._tela = None
+                return base
+            a, b = (0, 0), size
+            base = Image.new("RGBA", size)
+            self._tela = (c, z, vista, size, comp, base)
+        # pedaço do documento por trás de a..b (a redução usa a mesma grade da imagem inteira)
+        box = a[0] * w / size[0], a[1] * h / size[1], b[0] * w / size[0], b[1] * h / size[1]
+        ix, iy = int(box[0]), int(box[1])
+        jx, jy = min(w, int(math.ceil(box[2]))), min(h, int(math.ceil(box[3])))
+        im = Image.fromarray(np.ascontiguousarray(comp[dy0 + iy:dy0 + jy, dx0 + ix:dx0 + jx]), "RGBA")
+        n = b[0] - a[0], b[1] - a[1]
+        if n != im.size:
+            im = im.resize(n, Image.NEAREST if z >= 1 else Image.BOX, box=(box[0] - ix, box[1] - iy, box[2] - ix, box[3] - iy))
+        fundo = self._checker(*size).crop((*a, *b))
+        fundo.alpha_composite(im)
+        base.paste(fundo, a)
+        return base
+
+    def _quadro_vivo(self, vista):
+        """(imagem, x, y) da tela durante um arrasto."""
+        z, (lay, arr, quadro) = self.zoom, self._vivo
+        k = max(1, int(1 / z + 1e-6))
+        if arr is None or arr.k != k:
+            arr = self._vivo[1] = rapido.Arrasto(self.doc, lay, k, self._red)
+        v = vista[0] // k, vista[1] // k, min(arr.w, -(-vista[2] // k)), min(arr.h, -(-vista[3] // k))
+        im = arr.quadro(v, quadro(arr, v) if quadro else None)
+        size = max(1, round((v[2] - v[0]) * k * z)), max(1, round((v[3] - v[1]) * k * z))
+        if size != im.size:
+            im = im.resize(size, Image.NEAREST if z >= 1 else Image.BOX)
+        base = self._checker(*size).copy()
+        base.alpha_composite(im)
+        return base, self.ox + v[0] * k * z, self.oy + v[1] * k * z
+
+    def _preview_soon(self):
+        """A prévia pequena vem depois que a tela parou: ela usa o documento inteiro."""
+        if self._prev_job is not None:
+            self.after_cancel(self._prev_job)
+        self._prev_job = self.after(120, self._preview_now)
+
+    def _preview_now(self):
+        self._prev_job = None
+        if self._drag is not None or self._vivo is not None:
+            return
+        self.get_comp()
+        key = (self._compo, self._compo.versao, self.doc.width, self.doc.height, self.doc_title,
+               any(lay.name == MASK_NAME for lay in self.doc.layers), th.MODE)
+        if key != self._prev_key:
+            self._prev_key = key
             self._update_preview()
 
     @staticmethod
@@ -1158,8 +1282,11 @@ class ImageEditor(tk.Toplevel):
 
     def _sel_edges(self, dx0, dy0, dx1, dy1, sw, sh):
         """Borda da seleção (formiguinhas) já na escala da tela; fora do documento conta como não selecionado."""
-        sp = np.pad(self.sel > 127, 1)
-        crop = sp[dy0:dy1 + 2, dx0:dx1 + 2]  # 1 px de margem de cada lado
+        H, W = self.sel.shape
+        crop = np.zeros((dy1 - dy0 + 2, dx1 - dx0 + 2), bool)  # 1 px de margem de cada lado
+        a0, b0, a1, b1 = max(0, dx0 - 1), max(0, dy0 - 1), min(W, dx1 + 1), min(H, dy1 + 1)
+        if a1 > a0 and b1 > b0:
+            crop[b0 - dy0 + 1:b1 - dy0 + 1, a0 - dx0 + 1:a1 - dx0 + 1] = self.sel[b0:b1, a0:a1] > 127
         z = self.zoom
         if z >= 1:
             mz = int(round(z))
@@ -1280,6 +1407,9 @@ class ImageEditor(tk.Toplevel):
         ctrl = e.state & 0x4
         alt = has_alt(e)
         if ctrl or alt:
+            if self._zoom_job is not None:
+                self.after_cancel(self._zoom_job)
+            self._zoom_job = self.after(180, self._zoom_parou)
             self.zoom_by(1.25 if e.delta > 0 else 0.8, e.x, e.y)
         elif e.state & 0x1:
             self.ox += e.delta / 2
@@ -1293,8 +1423,16 @@ class ImageEditor(tk.Toplevel):
 
     def _pan_move(self, e):
         x, y, ox, oy = self._pan
-        self.ox, self.oy = ox + e.x - x, oy + e.y - y
-        self.request_render()
+        self._pan_to(ox + e.x - x, oy + e.y - y)
+
+    def _pan_to(self, ox, oy):
+        antes, dx, dy = self._vista(), ox - self.ox, oy - self.oy
+        self.ox, self.oy = ox, oy
+        if self._render_job is None and self.crop_rect is None and self._vista() == antes:
+            for tag in ("img", "ov"):   # nada novo aparece: basta empurrar o que já está desenhado
+                self.cv.move(tag, dx, dy)
+        else:
+            self.request_render()
 
     # ================================================================= ferramentas
     def set_tool(self, key):
@@ -1500,8 +1638,9 @@ class ImageEditor(tk.Toplevel):
         x, y = self.s2d(e.x, e.y)
         ix, iy = int(math.floor(x)), int(math.floor(y))
         txt = f"x {ix}  y {iy}"
-        if 0 <= ix < self.doc.width and 0 <= iy < self.doc.height and self.comp is not None:
-            r, g, b, a = self.comp[iy, ix]
+        if 0 <= ix < self.doc.width and 0 <= iy < self.doc.height and self._compo.arr is not None and \
+                self._compo.arr.shape[:2] == (self.doc.height, self.doc.width):
+            r, g, b, a = self._compo.arr[iy, ix]
             txt += f"   RGBA {r},{g},{b},{a}  {ops.rgb_hex((r, g, b))}"
         self.info_lbl.configure(text=txt)
         self.cv.delete("cursor")
@@ -1534,6 +1673,7 @@ class ImageEditor(tk.Toplevel):
 
     def on_press(self, e):
         self.cv.focus_set()
+        self._assentar(pintar=False)
         x, y = self.s2d(e.x, e.y)
         alt = has_alt(e)
         shift = bool(e.state & 0x1)
@@ -1586,8 +1726,7 @@ class ImageEditor(tk.Toplevel):
             return
         k = d[0]
         if k == "pan":
-            self.ox, self.oy = d[3] + e.x - d[1], d[4] + e.y - d[2]
-            return self.request_render()
+            return self._pan_to(d[3] + e.x - d[1], d[4] + e.y - d[2])
         if k == "paint":
             return self._paint_drag(x, y)
         if k in ("move", "move_sel"):
@@ -1629,6 +1768,9 @@ class ImageEditor(tk.Toplevel):
             self._drag = (k, x0, y0, d[3], x, y)
 
     def on_release(self, e):
+        if self._falta_pintar:
+            self._falta_pintar = False
+            self.request_render()
         d = self._drag
         self._drag = None
         x, y = self.s2d(e.x, e.y)
@@ -1641,7 +1783,10 @@ class ImageEditor(tk.Toplevel):
         if k == "paint":
             return self._paint_release()
         if k in ("move", "move_sel"):
-            return self._move_release()
+            self._drag = d
+            self._move_release()
+            self._drag = None
+            return
         if k == "lasso":
             pts = self.lasso_pts
             self.lasso_pts = []
@@ -1768,7 +1913,7 @@ class ImageEditor(tk.Toplevel):
         if box:
             if on_mask:
                 lay.mask = st.out[..., 0]
-            self.update_region(box[0] + ox, box[1] + oy, box[2] + ox, box[3] + oy)
+            self.update_region(lay, box[0] + ox, box[1] + oy, box[2] + ox, box[3] + oy)
 
     def _paint_release(self):
         lay, st, on_mask = self._stroke
@@ -1795,16 +1940,23 @@ class ImageEditor(tk.Toplevel):
             # move só o que está selecionado (pixels "flutuantes")
             W, H = self.doc.width, self.doc.height
             lay.expand_to(0, 0, W, H)
-            m = self._sel_for_layer(lay).astype(np.float32) / 255
-            base = lay.img.astype(np.float32)
-            floating = base.copy()
-            floating[..., 3] *= m
-            rest = base.copy()
-            rest[..., 3] *= (1 - m)
-            self._drag = ("move_sel", x, y, lay, floating.astype(np.uint8), rest.astype(np.uint8), self.sel, 0, 0)
+            self._drag = ("move_sel", x, y, lay, *self._destacar(lay), 0, 0)
             return
         items = [lay] + (list(self.doc.all_layers(lay.children)) if lay.kind == "group" else [])
         self._drag = ("move", x, y, [(it, it.x, it.y, it.mask_x, it.mask_y) for it in items])
+
+    def _destacar(self, lay):
+        """(resto da camada, pedaço selecionado, canto do pedaço na camada)."""
+        x0, y0, x1, y1 = ops.sel_bbox(self.sel) or (0, 0, 0, 0)
+        m = self.sel[y0:y1, x0:x1].astype(np.float32) / 255
+        x0, y0, x1, y1 = x0 - lay.x, y0 - lay.y, x1 - lay.x, y1 - lay.y
+        floating = lay.img[y0:y1, x0:x1].copy()
+        rest = lay.img.copy()
+        a = floating[..., 3].astype(np.float32)
+        rest[y0:y1, x0:x1, 3] = (a * (1 - m)).astype(np.uint8)
+        floating[..., 3] = (a * m).astype(np.uint8)
+        rest[rest[..., 3] == 0] = 0
+        return rest, floating, (x0, y0)
 
     def _move_drag(self, x, y, e):
         d = self._drag
@@ -1815,33 +1967,67 @@ class ImageEditor(tk.Toplevel):
             else:
                 dx = 0
         if d[0] == "move":
+            if self._vivo is None and not dx and not dy:
+                return   # ainda é um clique
             for it, x0, y0, mx, my in d[3]:
                 it.x, it.y = x0 + dx, y0 + dy
                 it.mask_x, it.mask_y = mx + dx, my + dy
-            self.comp = None
-            self.request_render()
+            return self._ao_vivo(d[3][0][0])
+        if self._vivo is None and not dx and not dy:
             return
-        _k, sx, sy, lay, floating, rest, sel0, _a, _b = d
-        h, w = rest.shape[:2]
-        sh = np.zeros_like(floating)
-        ys0, ys1 = max(0, dy), min(h, h + dy)
-        xs0, xs1 = max(0, dx), min(w, w + dx)
-        if ys1 > ys0 and xs1 > xs0:
-            sh[ys0:ys1, xs0:xs1] = floating[ys0 - dy:ys1 - dy, xs0 - dx:xs1 - dx]
-        lay.img = ops.over(sh, rest)
-        ns = np.zeros_like(sel0)
-        H, W = sel0.shape
-        ys0, ys1 = max(0, dy), min(H, H + dy)
-        xs0, xs1 = max(0, dx), min(W, W + dx)
-        if ys1 > ys0 and xs1 > xs0:
-            ns[ys0:ys1, xs0:xs1] = sel0[ys0 - dy:ys1 - dy, xs0 - dx:xs1 - dx]
-        self.sel = ns
-        self._drag = (_k, sx, sy, lay, floating, rest, sel0, dx, dy)
-        self.comp = None
-        self.request_render()
+        self._sel_mov = (dx, dy)
+        self._drag = (*d[:-2], dx, dy)
+        lay, rest, floating, (fx, fy) = d[3:7]
+
+        self._ao_vivo(lay, lambda arr, _v: self._quadro_sel(arr, lay, rest, floating, fx + self._sel_mov[0], fy + self._sel_mov[1]))
+
+    @staticmethod
+    def _quadro_sel(arr, lay, rest, floating, x, y):
+        """Camada com o pedaço selecionado solto em (x, y), já reduzida para a tela."""
+        k = arr.k
+        im = Image.fromarray(np.ascontiguousarray(arr.reduz(rest)), "RGBA").copy()
+        if floating.size:
+            rapido.por(im, Image.fromarray(np.ascontiguousarray(arr.reduz(floating)), "RGBA"), round(x / k), round(y / k))
+        return np.asarray(im), round(lay.x / k), round(lay.y / k)
 
     def _move_release(self):
+        d, vivo = self._drag, self._vivo
+        self._vivo = None
+        if vivo is None:
+            return   # clique sem arrastar: nada mudou
+        if d and d[0] == "move_sel":
+            lay, rest, floating, (fx, fy), dx, dy = d[3:9]
+            solto = rest, floating, fx + dx, fy + dy
+            vivo[2] = lambda arr, _v: self._quadro_sel(arr, lay, *solto)
+            rest = rest.copy()   # o array antigo já pode estar guardado em tamanho reduzido
+            fh, fw = floating.shape[:2]
+            h, w = rest.shape[:2]
+            a0, b0, a1, b1 = max(0, fx + dx), max(0, fy + dy), min(w, fx + dx + fw), min(h, fy + dy + fh)
+            if a1 > a0 and b1 > b0:
+                rest[b0:b1, a0:a1] = ops.over(floating[b0 - fy - dy:b1 - fy - dy, a0 - fx - dx:a1 - fx - dx], rest[b0:b1, a0:a1])
+            lay.img = rest
+            sel0, ns = self.sel, np.zeros_like(self.sel)
+            H, W = sel0.shape
+            ys0, ys1, xs0, xs1 = max(0, dy), min(H, H + dy), max(0, dx), min(W, W + dx)
+            if ys1 > ys0 and xs1 > xs0:
+                ns[ys0:ys1, xs0:xs1] = sel0[ys0 - dy:ys1 - dy, xs0 - dx:xs1 - dx]
+            self.sel = ns
+            self._sel_mov = (0, 0)
         self.commit("Mover")
+        if d and self.doc.width * self.doc.height > 1_000_000:
+            # documento grande: o último quadro do arrasto fica na tela e a conta inteira vem logo depois
+            self._vivo = vivo
+            self._assenta_job = self.after(250, self._assentar)
+
+    def _assentar(self, pintar=True):
+        if self._assenta_job is not None:
+            self.after_cancel(self._assenta_job)
+            self._assenta_job = None
+            self._vivo = None
+            if pintar:
+                self.request_render()
+            else:   # outro arrasto está começando: a conta inteira fica para quando ele terminar
+                self._falta_pintar = True
 
     def _layer_at(self, x, y):
         ix, iy = int(x), int(y)
@@ -2169,7 +2355,6 @@ class ImageEditor(tk.Toplevel):
         def preview(p):
             lay.img = ops.render_text(p)
             lay.text = p
-            self.comp = None
             self.request_render()
 
         def ok(p):
@@ -2186,7 +2371,6 @@ class ImageEditor(tk.Toplevel):
                 self._goto(self.hidx)
             else:
                 lay.img, lay.text, lay.name = old
-                self.comp = None
                 self.refresh_all()
         self.refresh_layers()
         dialogs.TextDialog(self, lay.text or {}, preview, ok, cancel)
@@ -2428,6 +2612,9 @@ class ImageEditor(tk.Toplevel):
         return "sizing"
 
     def _tf_press(self, x, y, e):
+        if self._tf_job is not None:
+            self.after_cancel(self._tf_job)
+            self._tf_job = None
         k, i = self._tf_hit(x, y)
         t = self.tf
         self._drag = ("tf_" + k, x, y, dict(t), i)
@@ -2480,10 +2667,14 @@ class ImageEditor(tk.Toplevel):
                 t0c["cx"], t0c["cy"] = ax + cx2, ay + cy2
             t = t0c
         self._tf_sync_vars()
-        self._tf_preview(fast=True)
+        if self._vivo is None:
+            fonte = rapido.Transformada(self.tf["img"])
+            self._ao_vivo(self.tf["lay"], lambda arr, v: (fonte.quadro(self.tf, arr.k, v), v[0], v[1]))
+        self.request_render()
 
     def _tf_release(self):
-        self._tf_preview()
+        if self._vivo is not None:   # a versão com qualidade cheia vem logo depois, se não começar outro arrasto
+            self._tf_job = self.after(150, self._tf_preview)
 
     def _tf_render(self, fast=False):
         t = self.tf
@@ -2492,11 +2683,14 @@ class ImageEditor(tk.Toplevel):
         return img, int(round(t["cx"] - img.shape[1] / 2)), int(round(t["cy"] - img.shape[0] / 2))
 
     def _tf_preview(self, fast=False):
+        if self._tf_job is not None:
+            self.after_cancel(self._tf_job)
+            self._tf_job = None
         if not self.tf:
             return
+        self._vivo = None
         lay = self.tf["lay"]
         lay.img, lay.x, lay.y = self._tf_render(fast)
-        self.comp = None
         self.request_render()
 
     def tf_apply(self):
@@ -3025,11 +3219,12 @@ class ImageEditor(tk.Toplevel):
             if getattr(self, "_opac_orig", None) is None:
                 self._opac_orig = (lay.id, lay.opacity)
             lay.opacity = new
-            self.comp = None
-            self.request_render()
-            return
+            return self._ao_vivo(lay)
         orig = getattr(self, "_opac_orig", None)
         self._opac_orig = None
+        if self._vivo is not None and self._drag is None and not self.tf:
+            self._vivo = None
+            self.request_render()
         if new == lay.opacity and (orig is None or orig[0] != lay.id or orig[1] == new):
             return
         lay.opacity = new
@@ -3047,9 +3242,10 @@ class ImageEditor(tk.Toplevel):
     def _thumb(self, lay, n, mask=False):
         key = (lay.id, id(lay.mask) if mask else id(lay.img), lay.x, lay.y, n, mask, self.doc.width, self.doc.height,
                lay.mask_x, lay.mask_y)
+        dono = lay.mask if mask and lay.mask is not None else lay.img
         ph = self._thumbs.get(key)
-        if ph is not None:
-            return ph
+        if ph is not None and ph[0]() is dono:   # o id de um array apagado pode voltar em outro
+            return ph[1]
         W, H = self.doc.width, self.doc.height
         k = n / max(W, H)
         tw, th_ = max(1, int(W * k)), max(1, int(H * k))
@@ -3068,7 +3264,7 @@ class ImageEditor(tk.Toplevel):
         ph = ImageTk.PhotoImage(bg)
         if len(self._thumbs) > 300:
             self._thumbs.clear()
-        self._thumbs[key] = ph
+        self._thumbs[key] = (weakref.ref(dono), ph)
         return ph
 
     def refresh_layers(self):
@@ -3278,7 +3474,6 @@ class ImageEditor(tk.Toplevel):
                 res = res.copy()
                 res[..., 3] = orig[..., 3]
             lay.img = res
-        self.comp = None
         self.request_render()
 
     def quick_adjust(self, label, fn):
@@ -3313,6 +3508,13 @@ class ImageEditor(tk.Toplevel):
                                             dict(key="g", label="Magenta ↔ Verde", kind="int", min=-100, max=100, value=0),
                                             dict(key="b", label="Amarelo ↔ Azul", kind="int", min=-100, max=100, value=0)],
                     lambda a, v: ops.color_balance(a, v["r"], v["g"], v["b"])),
+        "mixer": ("Misturador de canais",
+                  [dict(key="mono", label="Monocromático", kind="bool", value=False)]
+                  + [f for o, out in (("r", "Saída: vermelho"), ("g", "Saída: verde"), ("b", "Saída: azul"))
+                     for f in [dict(kind="sep", label=out)]
+                     + [dict(key=o + c, label=lb, kind="int", min=-200, max=200, value=100 if o == c else 0)
+                        for c, lb in (("r", "Vermelho (%)"), ("g", "Verde (%)"), ("b", "Azul (%)"), ("k", "Constante (%)"))]],
+                  lambda a, v: ops.channel_mixer(a, [[v[o + c] for c in "rgbk"] for o in "rgb"], v["mono"])),
         "threshold": ("Limiar", [dict(key="t", label="Nível", kind="int", min=1, max=255, value=128)], lambda a, v: ops.threshold(a, v["t"])),
         "posterize": ("Posterizar", [dict(key="n", label="Níveis", kind="int", min=2, max=64, value=4)], lambda a, v: ops.posterize(a, v["n"])),
         "gblur": ("Desfoque gaussiano", [dict(key="r", label="Raio (px)", kind="float", min=0.1, max=100, value=2, step=0.1)],
@@ -3348,8 +3550,69 @@ class ImageEditor(tk.Toplevel):
         def cancel():
             self._apply_result(lay, orig, orig, on_mask)
             self._goto(self.hidx)
-        dialogs.Form(self, title, fields, ok, preview, cancel,
-                     note=("Vale só dentro da seleção." if self.sel is not None else "") + (" Editando a máscara." if on_mask else ""))
+        notes = ["No monocromático vale só a saída vermelha."] if key == "mixer" else []
+        notes += ["Vale só dentro da seleção."] if self.sel is not None else []
+        notes += ["Editando a máscara."] if on_mask else []
+        dialogs.Form(self, title, fields, ok, preview, cancel, note="\n".join(notes), preset_key=key)
+
+    def match_color(self):
+        """Leva o tom de outra camada, aba, arquivo ou preset para a camada atual."""
+        title = "Corresponder cor"
+        t = self._adjust_target()
+        if t is None:
+            return
+        lay, orig, on_mask = t
+        if on_mask:
+            return self.status("Corresponder cor vale para os pixels: saia da edição da máscara.", warn=True)
+        lab = ops.rgb_to_lab(orig)
+        cur = ops.color_stats(orig, self._sel_for_layer(lay), lab)
+        if cur is None:
+            return self.status("Não há pixels visíveis para ajustar (camada ou seleção vazia).", warn=True)
+
+        items = [(f"Camada: {o.name}", lambda o=o: ops.color_stats(o.img))
+                 for o in reversed(list(self.doc.all_layers())) if o is not lay and o.kind == "pixel" and o.img.size]
+        items += [(f"Aba: {s.get('doc_title') or 'Sem título'}", lambda s=s: ops.color_stats(s["doc"].flatten_rgba()))
+                  for i, s in enumerate(self.tabs) if i != self.cur and s]
+
+        def load_file():
+            p = filedialog.askopenfilename(parent=self, title="Imagem com as cores que você quer", filetypes=OPEN_TYPES)
+            if not p:
+                return None
+            try:
+                st = ops.color_stats(open_image_file(p).flatten_rgba())
+            except Exception as e:  # noqa: BLE001
+                messagebox.showerror(title, f"Não consegui abrir {os.path.basename(p)}:\n{e}", parent=self)
+                return None
+            if st is None:
+                messagebox.showinfo(title, "Esta origem está toda transparente.", parent=self)
+                return None
+            return os.path.basename(p), st
+
+        def build(v):
+            return ops.match_color(orig, v["src"], cur, v["lum"], v["color"], v["fade"], v["neutral"], lab)
+
+        def preview(v):
+            self._apply_result(lay, orig, build(v) if v is not None and v["src"] else orig, False)
+
+        def ok(v):
+            if not v["src"]:
+                cancel()
+                return self.status("Nada mudou: nenhuma origem foi escolhida.", warn=True)
+            self._apply_result(lay, orig, build(v), False)
+            self.commit(title)
+
+        def cancel():
+            self._apply_result(lay, orig, orig, False)
+            self._goto(self.hidx)
+        dialogs.Form(self, title, [
+            dict(key="src", label="Origem", kind="custom", make=lambda p, ch: dialogs.ColorSource(p, ch, items, load_file)),
+            dict(key="lum", label="Luminosidade (%)", kind="int", min=1, max=200, value=100),
+            dict(key="color", label="Intensidade da cor (%)", kind="int", min=0, max=200, value=100),
+            dict(key="fade", label="Atenuar (%)", kind="int", min=0, max=100, value=0),
+            dict(key="neutral", label="Neutralizar cor dominante", kind="bool", value=False)],
+            ok, preview, cancel, preset_key="match",
+            note="O preset guarda as cores da origem: depois dá para usar sem abrir a imagem de referência."
+                 + ("\nVale só dentro da seleção." if self.sel is not None else ""))
 
     def adjust_menu(self, w):
         m = self._menu(self._adj_items + [None, ("Desfoque gaussiano...", lambda: self.adjust("gblur")),
@@ -3436,7 +3699,6 @@ class ImageEditor(tk.Toplevel):
                     extra["lay"] = e
                 else:
                     lay.img, lay.x, lay.y = img, ox - n, oy - n
-            self.comp = None
             self.request_render()
 
         def ok(v):
@@ -3451,7 +3713,7 @@ class ImageEditor(tk.Toplevel):
             self._goto(self.hidx)
         note = "Sombra e brilho viram uma camada nova logo abaixo (dá para mover, apagar ou mudar a opacidade depois)." \
             if key in ("shadow", "glow") else "O efeito é aplicado nos pixels da camada (Desfazer volta)."
-        dialogs.Form(self, title, fields, ok, show, cancel, note=note)
+        dialogs.Form(self, title, fields, ok, show, cancel, note=note, preset_key="fx_" + key)
 
     # ================================================================= imagem
     def image_size(self):
@@ -3592,7 +3854,7 @@ class ImageEditor(tk.Toplevel):
     def paste(self):
         got = clip.paste_image()
         if isinstance(got, list):
-            imgs = [p for p in got if os.path.splitext(p)[1].lower() in (".png", ".jpg", ".jpeg", ".bmp", ".psd", ".gif", ".webp", ".tga", ".igb")]
+            imgs = [p for p in got if os.path.splitext(p)[1].lower() in imgload.EXTS]
             if not imgs:
                 return self.status("A área de transferência tem arquivos, mas nenhuma imagem.", warn=True)
             d = open_image_file(imgs[0])

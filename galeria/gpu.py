@@ -347,7 +347,7 @@ def _ptr(a):
 
 def camera(center, radius, w, h, yaw, pitch, zoom, front_yaw=0.0, shake=0.0):
     """Mesma órbita do renderizador da CPU (yaw/pitch/zoom), mas com perspectiva."""
-    zoom = max(0.25, min(6.0, zoom))
+    zoom = max(0.25, min(12.0, zoom))
     ya, pi = math.radians(yaw + front_yaw), math.radians(pitch)
     a, b, c, d = math.cos(ya), math.sin(ya), math.cos(pi), math.sin(pi)
     right = np.array([a, -b, 0.0])

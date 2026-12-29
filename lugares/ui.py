@@ -9,6 +9,7 @@ import threading
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 
+import imgload
 import theme as th
 import extras
 
@@ -271,13 +272,11 @@ class PlacesWindow(tk.Toplevel):
         if self.cur is None:
             return
         p = filedialog.askopenfilename(parent=self, title="Imagem do ponto de extração",
-                                       filetypes=[("Imagens", "*.png *.jpg *.jpeg *.bmp *.tga *.webp"), ("Todos", "*.*")])
+                                       filetypes=imgload.TYPES)
         if not p:
             return
-        from PIL import Image
         try:
-            with Image.open(p) as im:
-                img = im.convert("RGBA")
+            img = imgload.open_image(p)
         except Exception as e:
             return messagebox.showerror("Lugares", f"Não consegui abrir a imagem: {e}", parent=self)
         if messagebox.askyesno("Lugares", f"Gravar {os.path.basename(p)} como imagem de {self.cur.get('savename')}?\n"

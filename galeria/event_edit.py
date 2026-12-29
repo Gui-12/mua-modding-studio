@@ -58,6 +58,31 @@ def add_trigger(move: Node, attrs) -> Node:
     return node
 
 
+def paste_trigger(move: Node, node: Node) -> Node:
+    """Insere uma CÓPIA do bloco inteiro (com damagemod, affecter, special_fx... de dentro) depois do último trigger."""
+    new = node.clone()
+    idx = None
+    for i, c in enumerate(move.children):
+        if c.name == "trigger":
+            idx = i + 1
+    if idx is None:
+        idx = next((i for i, c in enumerate(move.children) if c.name == "chain"), len(move.children))
+    move.children.insert(idx, new)
+    return new
+
+
+def ps_events_used(ps: Node, node: Node) -> list[Node]:
+    """Blocos 'event' do PowerStyle que o trigger chama pelo nome (ex.: trigger name = katana_on)."""
+    named = {(e.get("name") or "").lower(): e for e in ps.children if e.name == "event" and e.get("name")}
+    out, seen = [], set()
+    for n in node.walk():
+        k = (n.get("name") or "").lower()
+        if k in named and k not in seen:
+            seen.add(k)
+            out.append(named[k])
+    return out
+
+
 def remove_trigger(move: Node, node: Node) -> bool:
     for i, c in enumerate(move.children):
         if c is node:
@@ -81,22 +106,243 @@ def parse_lines(text: str) -> list[list[str]]:
     return out
 
 
-class EventDialog:
+def char_refs(lib: moves.MoveLib, ch) -> dict[str, list[tuple[str, str, bool]]]:
+    """Efeitos e models ligados ao personagem, para escolher no editor de evento.
+    {"effect": [(valor, origem, existe)], "model": [...]}; valor no formato que o trigger usa
+    (effect = char/x/y, model = models/x/y), sem extensão."""
+    import os
+    import re
+    from project import EFFECT_KEYS, MODEL_KEYS, norm
+    proj = lib.proj
+    out = {"effect": {}, "model": {}}
+
+    def add(kind, v, src):
+        v = (v or "").strip().replace("\\", "/")
+        v = re.sub(r"\.(xmlb|engb|igb)$", "", v, flags=re.I)
+        if kind == "effect" and v.lower().startswith("effects/"):
+            v = v[8:]
+        if not v or (kind == "model" and v.lower().startswith(("hud/", "hud_head", "ui/"))):
+            return
+        k = norm(v)
+        if k in out[kind]:
+            if src not in out[kind][k][1]:
+                out[kind][k] = (out[kind][k][0], out[kind][k][1] + ", " + src)
+            return
+        out[kind][k] = (v, src)
+    # o que o golpes já usam (inclui edições ainda não gravadas) e as entidades
+    roots = [("golpes", lib.ps)]
+    for ep in (getattr(ch, "entity_paths", None) or []):
+        try:
+            roots.append(("entidades", proj.load(ep)))
+        except Exception:  # noqa: BLE001
+            pass
+    folders = set()
+    for src, root in roots:
+        for n in root.walk():
+            for k, v in n.attrs:
+                kl = k.lower()
+                if kl in EFFECT_KEYS:
+                    add("effect", v, "usado")
+                    parts = norm(v).split("/")
+                    if len(parts) >= 3 and parts[0] == "char":
+                        folders.add(parts[1])
+                elif kl in MODEL_KEYS:
+                    add("model", v, "usado")
+    for kind in ("effect", "model"):
+        try:
+            for v in ch.package_entries(kind):
+                add(kind, v, "pacote")
+        except Exception:  # noqa: BLE001
+            pass
+    if ch is not None:
+        folders.add(ch.name.lower())
+    for f in sorted(folders):  # tudo o que existe nas pastas de efeito do personagem
+        d = os.path.join(proj.root, "effects", "char", f)
+        if os.path.isdir(d):
+            for fn in os.listdir(d):
+                if fn.lower().endswith((".xmlb", ".engb")):
+                    add("effect", f"char/{f}/{os.path.splitext(fn)[0]}", "pasta")
+    res = {}
+    for kind, d in out.items():
+        rows = []
+        for v, src in d.values():
+            ok = (proj.effect_path(v) if kind == "effect" else proj.resolve(v, (".igb",))) is not None
+            rows.append((v, src, ok))
+        res[kind] = sorted(rows, key=lambda r: r[0].lower())
+    return res
+
+
+def find_entity(proj, ch, name: str, filename: str = "") -> tuple[str, int] | None:
+    """(arquivo, índice do bloco) da entidade: o 'filename' do trigger primeiro, depois os arquivos do
+    personagem, depois todo data/entities."""
+    import os
+    if not name:
+        return None
+    paths = []
+    if filename:
+        p = proj.resolve("data/entities/" + filename.strip())
+        if p:
+            paths.append(p)
+    paths += [p for p in (getattr(ch, "entity_paths", None) or []) if p not in paths]
+    folder = os.path.join(proj.root, "data", "entities")
+    if os.path.isdir(folder):
+        seen_base = {os.path.splitext(os.path.normcase(p))[0] for p in paths}
+        for f in sorted(os.listdir(folder)):
+            if f.lower().endswith((".xmlb", ".engb")):
+                base = os.path.splitext(os.path.normcase(os.path.join(folder, f)))[0]
+                if base not in seen_base:
+                    seen_base.add(base)
+                    p = proj.resolve("data/entities/" + os.path.splitext(f)[0])
+                    if p:
+                        paths.append(p)
+    for p in paths:
+        try:
+            root = proj.load(p)
+        except Exception:  # noqa: BLE001
+            continue
+        for i, n in enumerate(root.children):
+            if (n.get("name") or "").lower() == name.lower():
+                return p, i
+    return None
+
+
+class _RefsPanel:
+    """Painel lateral com os efeitos e models do personagem (EventDialog e CodeDialog)."""
+    code_mode = False
+
+    # ---- referências do personagem (efeitos e models) -----------------------------------
+    def _build_refs(self, w):
+        side = tk.Frame(w, bg=th.PANEL, highlightthickness=1, highlightbackground=th.LINE)
+        side.pack(side="right", fill="y", padx=(0, 12), pady=10)
+        tk.Label(side, text="REFERÊNCIAS DO PERSONAGEM", bg=th.PANEL, fg=th.DIM, font=th.UI_SB,
+                 anchor="w").pack(fill="x", padx=10, pady=(8, 2))
+        self.ref_kind = tk.StringVar(value="effect")
+        kr = tk.Frame(side, bg=th.PANEL)
+        kr.pack(fill="x", padx=10)
+        n_e, n_m = len(self.refs.get("effect", [])), len(self.refs.get("model", []))
+        th.Radio(kr, text=f"Efeitos ({n_e})", variable=self.ref_kind, value="effect",
+                 command=self._fill_refs).pack(side="left")
+        th.Radio(kr, text=f"Models ({n_m})", variable=self.ref_kind, value="model",
+                 command=self._fill_refs).pack(side="left", padx=8)
+        self.ref_q = tk.StringVar()
+        q = ttk.Entry(side, textvariable=self.ref_q)
+        q.pack(fill="x", padx=10, pady=6)
+        th.tooltip(q, "Filtrar pelo nome")
+        self.ref_q.trace_add("write", lambda *a: self._fill_refs())
+        box = tk.Frame(side, bg=th.PANEL)
+        box.pack(fill="both", expand=True, padx=10)
+        self.ref_tree = ttk.Treeview(box, columns=("src",), show="tree headings", selectmode="browse", height=14)
+        self.ref_tree.heading("#0", text="Caminho")
+        self.ref_tree.heading("src", text="Origem")
+        self.ref_tree.column("#0", width=th.px(210))
+        self.ref_tree.column("src", width=th.px(70), stretch=False)
+        self.ref_tree.tag_configure("miss", foreground=th.WARN_SOFT)
+        sb = ttk.Scrollbar(box, orient="vertical", command=self.ref_tree.yview)
+        self.ref_tree.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        self.ref_tree.pack(side="left", fill="both", expand=True)
+        th.tree_tooltips(self.ref_tree)
+        self.ref_tree.bind("<Double-Button-1>", lambda e: self._use_ref())
+        bar = tk.Frame(side, bg=th.PANEL)
+        bar.pack(fill="x", padx=10, pady=8)
+        b = th.Button(bar, text="Usar aqui", command=self._use_ref)
+        b.pack(side="left")
+        th.tooltip(b, "Põe o caminho no campo do evento. Se o cursor estiver numa linha de efeito/model "
+                      "(effect, hiteffect, model...), troca o valor dessa linha; senão cria 'effect =' / 'model ='. "
+                      "Duplo clique faz o mesmo.")
+        tk.Label(side, text="Origem: usado = já aparece nos golpes/entidades; pacote = carregado pelo pacote; "
+                            "pasta = arquivo em effects/char. Em laranja: arquivo não encontrado.",
+                 bg=th.PANEL, fg=th.DIM, font=th.UI_XS, wraplength=th.px(290), justify="left",
+                 anchor="w").pack(fill="x", padx=10, pady=(0, 8))
+        self._fill_refs()
+
+    def _fill_refs(self):
+        t = self.ref_tree
+        t.delete(*t.get_children())
+        q = self.ref_q.get().strip().lower()
+        for v, src, ok in self.refs.get(self.ref_kind.get(), []):
+            if q and q not in v.lower():
+                continue
+            t.insert("", "end", text=v, values=(src,), tags=() if ok else ("miss",))
+
+    def _use_ref(self):
+        from project import EFFECT_KEYS, MODEL_KEYS
+        sel = self.ref_tree.selection()
+        if not sel:
+            return
+        v = self.ref_tree.item(sel[0], "text")
+        kind = self.ref_kind.get()
+        keys = EFFECT_KEYS if kind == "effect" else MODEL_KEYS
+        key_of = lambda ln: ln.partition("=")[0].strip().lower() if "=" in ln else ""
+        if self.code_mode:  # texto de bloco: 'chave = valor ;' com recuo
+            ln = int(self.txt.index("insert").split(".")[0])
+            cur = self.txt.get(f"{ln}.0", f"{ln}.end")
+            ind = cur[:len(cur) - len(cur.lstrip())]
+            if key_of(cur) in keys:
+                new = f"{ind}{cur.partition('=')[0].strip()} = {v} ;"
+                self.txt.delete(f"{ln}.0", f"{ln}.end")
+            else:
+                new = f"{ind or '   '}{kind} = {v} ;"
+                self.txt.insert(f"{ln}.0", "\n")
+            self.txt.insert(f"{ln}.0", new)
+            i = ln - 1
+        else:
+            lines = self.txt.get("1.0", "end").rstrip("\n").split("\n") if self.txt.get("1.0", "end").strip() else []
+            cur = int(self.txt.index("insert").split(".")[0]) - 1
+            if 0 <= cur < len(lines) and key_of(lines[cur]) in keys:
+                i = cur
+            else:
+                i = next((j for j, ln in enumerate(lines) if key_of(ln) == kind), None)
+            if i is None:
+                lines.append(f"{kind} = {v}")
+                i = len(lines) - 1
+            else:
+                lines[i] = f"{lines[i].partition('=')[0].strip()} = {v}"
+            self.txt.delete("1.0", "end")
+            self.txt.insert("1.0", "\n".join(lines))
+        self.txt.mark_set("insert", f"{i + 1}.end")
+        self.txt.tag_remove("sel", "1.0", "end")
+        self.txt.tag_add("sel", f"{i + 1}.0", f"{i + 1}.end")
+        self.txt.see(f"{i + 1}.0")
+        self.txt.focus_set()
+
+
+def _modal(dlg, parent):
+    """Sem on_done: janela modal (espera fechar, como antes). Com on_done: não trava a tela de quem abriu
+    (o testador de golpes põe o editor numa aba) e o resultado vai para on_done ao aplicar."""
+    if getattr(dlg, "on_done", None) is None:
+        dlg.win.grab_set()
+        parent.wait_window(dlg.win)
+
+
+def _finish(dlg):
+    dlg.win.destroy()
+    cb = getattr(dlg, "on_done", None)
+    if cb is not None:
+        cb(dlg.result)
+
+
+class EventDialog(_RefsPanel):
     """Criar/editar um trigger: evento (name), tempo e campos próprios (que ganham do modelo)."""
 
-    def __init__(self, parent, lib: moves.MoveLib, step, t: float, node: Node | None = None):
+    def __init__(self, parent, lib: moves.MoveLib, step, t: float, node: Node | None = None, refs: dict | None = None,
+                 on_done=None):
         self.lib, self.step, self.node = lib, step, node
+        self.on_done = on_done
+        self.refs = refs or {}
         self.result = None
         self.win = w = tk.Toplevel(parent)
         w.title("Editar evento" if node is not None else "Novo evento")
         w.configure(bg=th.PANEL)
-        extras.fit(w, 620, 560, key="galeria:evento")
+        extras.fit(w, 940 if refs else 620, 560, key="galeria:evento2" if refs else "galeria:evento")
         w.transient(parent)
         try:
             th.dark_titlebar(w)
         except Exception:  # noqa: BLE001
             pass
         pad = dict(padx=12)
+        if self.refs:
+            self._build_refs(w)
         head = f"Golpe: {step.name}   ({step.start:.2f}s – {step.start + step.duration:.2f}s)"
         tk.Label(w, text=head, bg=th.PANEL, fg=th.STRONG, font=th.UI_SB, anchor="w").pack(fill="x", pady=(10, 4), **pad)
         # tempo
@@ -148,8 +394,7 @@ class EventDialog:
         w.bind("<Return>", lambda e: None if e.widget is self.txt else self._ok())
         w.bind("<Escape>", lambda e: w.destroy())
         self.name.focus_set()
-        w.grab_set()
-        parent.wait_window(w)
+        _modal(self, parent)
 
     def _frac(self) -> float | None:
         try:
@@ -202,7 +447,7 @@ class EventDialog:
             self.inh.configure(text="Dê um nome de evento ou algum campo.", fg=th.WARN_SOFT)
             return
         self.result = _sorted_attrs(attrs)
-        self.win.destroy()
+        _finish(self)
 
 
 class AnimDialog:
@@ -211,8 +456,9 @@ class AnimDialog:
     O jogo só entende os nomes ea_... da tabela data/shared_anims; a lista mostra cada um com a animação que ele toca
     e marca as que existem nos conjuntos de animação do personagem (as outras ficam paradas no jogo)."""
 
-    def __init__(self, parent, lib: moves.MoveLib, step, anims: dict, labels: dict | None = None):
+    def __init__(self, parent, lib: moves.MoveLib, step, anims: dict, labels: dict | None = None, on_done=None):
         self.result = None
+        self.on_done = on_done
         labels = labels or {}
         cur = (step.move.get("animenum") or "").lower()
         rows = []
@@ -261,8 +507,7 @@ class AnimDialog:
         w.bind("<Return>", lambda ev: self._ok())
         w.bind("<Escape>", lambda ev: w.destroy())
         e.focus_set()
-        w.grab_set()
-        parent.wait_window(w)
+        _modal(self, parent)
 
     def _fill(self):
         q = self.q.get().strip().lower()
@@ -285,7 +530,7 @@ class AnimDialog:
         except ValueError:
             sp = 1.0
         self.result = (en, fmt_time(max(sp, 0.05)) if abs(sp - 1.0) > 1e-6 else None)
-        self.win.destroy()
+        _finish(self)
 
 
 # blocos prontos, tirados dos triggers mais comuns dos powerstyles do jogo.
@@ -353,31 +598,40 @@ def parse_code(text: str):
     return root, errs
 
 
-class CodeDialog:
+class CodeDialog(_RefsPanel):
     """Editar o código de um bloco (o FightMove inteiro, com os triggers e chains dentro) como texto.
     Valida antes de aceitar; result = Node novo ou None."""
 
-    def __init__(self, parent, lib: moves.MoveLib, node: Node, title: str, insert_at: float | None = None):
+    code_mode = True
+
+    def __init__(self, parent, lib: moves.MoveLib, node: Node, title: str, insert_at: float | None = None,
+                 refs: dict | None = None, hint: str | None = None, triggers: bool = True, key: str = "galeria:codigo",
+                 on_done=None):
         self.lib, self.node = lib, node
+        self.on_done = on_done
+        self.refs = refs or {}
         self.result = None
         self.insert_at = insert_at
         self.win = w = tk.Toplevel(parent)
         w.title(title)
         w.configure(bg=th.PANEL)
-        extras.fit(w, 760, 720, key="galeria:codigo")
+        extras.fit(w, 1080 if self.refs else 760, 720, key=key + ("+refs" if self.refs else ""))
         w.transient(parent)
         try:
             th.dark_titlebar(w)
         except Exception:  # noqa: BLE001
             pass
         pad = dict(padx=12)
+        if self.refs:
+            self._build_refs(w)
         tk.Label(w, text=title, bg=th.PANEL, fg=th.STRONG, font=th.UI_SB, anchor="w").pack(fill="x", pady=(10, 2), **pad)
-        tk.Label(w, text="Edite à vontade: campos (chave = valor ;) e blocos (nome { ... }). Para um evento novo, "
+        tk.Label(w, text=hint or "Edite à vontade: campos (chave = valor ;) e blocos (nome { ... }). Para um evento novo, "
                  "escolha o modelo em 'Inserir trigger' (entra onde está o cursor). Nada vai para o arquivo até "
                  "'Salvar powerstyle'; Desfazer volta.", bg=th.PANEL, fg=th.DIM, font=th.UI_XS, anchor="w",
                  justify="left", wraplength=th.px(720)).pack(fill="x", **pad)
         row = tk.Frame(w, bg=th.PANEL)
-        row.pack(fill="x", pady=(8, 2), **pad)
+        if triggers:
+            row.pack(fill="x", pady=(8, 2), **pad)
         tk.Label(row, text="Inserir trigger:", bg=th.PANEL, fg=th.FG, font=th.UI_S).pack(side="left")
         self.tpl = ttk.Combobox(row, values=["(em branco)"] + lib.template_names(), width=34)
         self.tpl.pack(side="left", padx=8)
@@ -411,8 +665,7 @@ class CodeDialog:
         w.bind("<Escape>", lambda e: w.destroy())
         w.bind("<Control-Return>", lambda e: self._ok())
         self.txt.focus_set()
-        w.grab_set()
-        parent.wait_window(w)
+        _modal(self, parent)
 
     def _time_frac(self) -> float:
         try:
@@ -481,4 +734,4 @@ class CodeDialog:
         if root is None:
             return
         self.result = root
-        self.win.destroy()
+        _finish(self)

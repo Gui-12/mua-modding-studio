@@ -13,6 +13,23 @@ from project import (Project, Character, EFFECT_KEYS, SOUND_KEYS, MOVE_REF_KEYS,
 
 POWER_N = re.compile(r"^power(\d+)$", re.I)
 
+# Chaves que apontam para outro FightMove do mesmo powerstyle (varredura de todos os powerstyles do mod e
+# do jogo base, 2026-12-16). Ex.: o Venom Swing chama power4_fail por 'fail_node' num trigger, não por chain.
+MOVE_EDGES = {"chain": {"result"},
+              "FightMove": {"fallback", "inherit"},
+              "trigger": {"combatnode", "fail_node", "othernode", "startnode", "nodename", "nonhumanoidnode"}}
+VICTIM_KEYS = {"nodename", "nonhumanoidnode"}  # com 'interaction' no trigger apontam para o arquivo da vítima
+
+
+def move_refs(n: Node):
+    """[(chave, valor)] deste nó que podem ser nome de FightMove."""
+    keys = MOVE_EDGES.get(n.name)
+    if not keys:
+        return []
+    victim_elsewhere = n.name == "trigger" and n.get("interaction")
+    return [(k, v) for k, v in n.attrs if k.lower() in keys and v
+            and not (victim_elsewhere and k.lower() in VICTIM_KEYS)]
+
 
 class PowerInfo:
     """Tudo que um poder usa dentro do personagem de origem."""
@@ -53,11 +70,14 @@ class PowerInfo:
             a = (m.get("name") or "").lower()
             names.add(a)
             for n in m.walk():
-                for k, v in n.attrs:
-                    if k.lower() in MOVE_REF_KEYS and (n is m or n.name == "chain"):
-                        b = v.lower()
-                        self.succ.setdefault(a, set()).add(b)
-                        self.pred.setdefault(b, set()).add(a)
+                refs = move_refs(n) + ([(k, v) for k, v in n.attrs if k.lower() in MOVE_REF_KEYS]
+                                       if n is m else [])
+                for k, v in refs:
+                    b = v.lower()
+                    if b == a:
+                        continue
+                    self.succ.setdefault(a, set()).add(b)
+                    self.pred.setdefault(b, set()).add(a)
         seeds = set()
         for m in self.moves:
             nm = (m.get("name") or "").lower()
@@ -65,17 +85,22 @@ class PowerInfo:
                 seeds.add(nm)
             if (self.main and nm == self.main.lower()) or nm in self.extra:
                 seeds.add(nm)
+        # tudo que o poder alcança pelo chain; depois tira quem também é chamado de fora (maior ponto fixo,
+        # para laços como power3_loop <-> power3_loop2 continuarem do poder)
         own = set(seeds)
+        stack = list(seeds)
+        while stack:
+            for b in self.succ.get(stack.pop(), ()):
+                if b in names and b not in own:
+                    own.add(b)
+                    stack.append(b)
         changed = True
         while changed:
             changed = False
-            for a in list(own):
-                for b in self.succ.get(a, ()):
-                    if b in own or b not in names:
-                        continue
-                    if not (self.pred.get(b, set()) - own - {b}):
-                        own.add(b)
-                        changed = True
+            for b in list(own - seeds):
+                if self.pred.get(b, set()) - own:
+                    own.discard(b)
+                    changed = True
         self.seeds = seeds
         self.own = own  # moves exclusivos deste poder
         shared = set()
@@ -117,6 +142,7 @@ class Plan:
         self.warnings: list[str] = []
         self.info: list[str] = []
         self.errors: list[str] = []
+        self.move_map: dict[str, str] = {}  # move da origem (minúsculo) -> nome no destino
 
     def describe(self, proj: Project) -> str:
         L = []
@@ -208,8 +234,10 @@ def build_plan(proj: Project, info: PowerInfo, dst: Character, new_talent: str, 
                include: set[str] | None = None, add_effects_to_pkg: bool = True,
                replace: str | None = None, independent: bool = False, anim_tools=None,
                replace_moves: bool = False, copy_sounds: bool = False, npc: dict | None = None,
-               grab_anim: str = "auto") -> Plan:
-    """replace: nome do talento do destino a substituir (o novo herda nome, posição e move).
+               grab_anim: str = "auto", rename: dict[str, str] | None = None) -> Plan:
+    """rename: {move da origem (minúsculo): nome escolhido no destino} — sobrepõe o nome automático
+      (o move principal segue o campo do move, não este dicionário).
+    replace: nome do talento do destino a substituir (o novo herda nome, posição e move).
     independent: copia efeitos e entidades para as pastas/arquivos do destino.
     anim_tools: anims.AnimTools para importar as animações junto (None = não importar).
     grab_anim: grab smash (move com handler ch_grab_hold*) cuja animação NÃO é importada:
@@ -317,6 +345,15 @@ def build_plan(proj: Project, info: PowerInfo, dst: Character, new_talent: str, 
         l = nm.lower()
         if l not in included or l in move_map:
             continue
+        custom = (rename or {}).get(l, "").strip()
+        if custom and l != main_l:
+            if not re.match(r"^[A-Za-z0-9_]+$", custom):
+                plan.errors.append(f"nome inválido para '{nm}': '{custom}' (use letras, números e _)")
+            elif custom.lower() in taken:
+                plan.errors.append(f"o nome '{custom}' (para '{nm}') já existe em {dst.display} ou foi repetido")
+            taken.add(custom.lower())
+            move_map[l] = custom
+            continue
         if main_l and l.startswith(main_l) and not l[len(main_l):len(main_l) + 1].isdigit() \
                 and (POWER_N.match(main_l) or replace or npc is not None) and (not move_mode or npc is not None):
             new = new_main + nm[len(main_l):]
@@ -330,6 +367,7 @@ def build_plan(proj: Project, info: PowerInfo, dst: Character, new_talent: str, 
             i += 1
         taken.add(new.lower())
         move_map[l] = new
+    plan.move_map = dict(move_map)
     special = bool(main_l) and not POWER_N.match(main_l) and not move_mode
     if npc is not None:
         if main_l in move_map and move_map[main_l].lower() != new_main.lower():
@@ -494,7 +532,8 @@ def build_plan(proj: Project, info: PowerInfo, dst: Character, new_talent: str, 
                     continue
                 if "%" in v:
                     v = VAR_RE.sub(lambda m: "%" + var_map.get(m.group(1).lower(), m.group(1)), v)
-                if k in MOVE_REF_KEYS or (n.name == "FightMove" and k == "name"):
+                if k in MOVE_REF_KEYS or (n.name == "FightMove" and k == "name") \
+                        or (v.lower() in move_map and any(k == r.lower() for r, _ in move_refs(n))):
                     v = move_map.get(v.lower(), v)
                 elif (n.name == "trigger" and k == "name") or k == "inherit" or (n.name == "event" and k == "name"):
                     v = event_map.get(v.lower(), v)

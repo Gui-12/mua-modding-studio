@@ -161,7 +161,10 @@ class AnimTools:
         by_name: dict[str, list[str]] = {}
         for e, n in table.items():
             by_name.setdefault(n, []).append(e)
-        src_sets = self.char_sets(src)
+        # sets do corpo (<characteranims>*.igb) antes dos outros: o pacote também lista sets de boltons
+        # animados (ex.: venom_tongueanim tem power_4_loop da LÍNGUA, não do Venom)
+        base = (src.anims or "").lower()
+        src_sets = sorted(self.char_sets(src), key=lambda p: not (base and os.path.basename(p).lower().startswith(base)))
         dst_sets = self.char_sets(dst)
         if not dst_sets:
             ap.warnings.append(f"nenhum set de animação encontrado em actors/ para {dst.display}; animações não importadas")
@@ -186,6 +189,18 @@ class AnimTools:
                         return e, n
             return None
 
+        def reuse_slot(like: str):
+            suffix = re.sub(r"^power_?\d+", "", like) if like.startswith("power") else ""
+            for n in sorted(dst_names[ap.target], key=lambda n: (not (suffix and n.endswith(suffix)), n)):
+                es = by_name.get(n, [])
+                if n in taken_names or any(x in remaining for x in es):
+                    continue
+                for x in es:
+                    if x in removed and x not in taken_enums and x not in enums_low:
+                        return x, n
+            return None
+
+        enums_low = {x.lower() for x in enums_used}
         for enum in enums_used:
             e = enum.lower()
             if e in ap.enum_map or any(i.enum == e for i in ap.items):
@@ -209,6 +224,10 @@ class AnimTools:
             elif name in dst_names[ap.target] and e in removed and e not in remaining and name not in taken_names \
                     and table.get(e) == name:
                 item = AnimItem(e, name, src_set, e, name, "substitui")
+            elif (reuse := reuse_slot(name)) is not None:
+                # nome que só o poder substituído usava (ex.: cópia anterior que entrou como power_8_loop)
+                item = AnimItem(e, name, src_set, reuse[0], reuse[1], "substitui")
+                ap.enum_map[e] = reuse[0]
             else:
                 slot = free_slot(name)
                 if not slot:

@@ -10,7 +10,7 @@ on_apply recebe um PIL.Image RGBA com a imagem final (todas as camadas) e grava 
 """
 from __future__ import annotations
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 
 def open_editor(host=None, path: str | None = None, image=None, title: str | None = None, on_apply=None,

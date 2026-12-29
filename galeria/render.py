@@ -54,7 +54,7 @@ class Camera:
 
     def __init__(self, prep, width, height, yaw, pitch, zoom):
         m = prep.model
-        zoom = max(0.25, min(6.0, zoom))
+        zoom = max(0.25, min(12.0, zoom))
         ya = math.radians(yaw + m.front_yaw)
         pi = math.radians(pitch)
         self.a, self.b, self.c, self.d = math.cos(ya), math.sin(ya), math.cos(pi), math.sin(pi)
@@ -80,7 +80,7 @@ def render(model: Model | Prepared, width: int, height: int, yaw: float = 0.0, p
         cam = Camera(prep, width, height, yaw, pitch, zoom)
         zbuf = np.full((height, width), -np.inf, np.float64)
     m = prep.model
-    zoom = max(0.25, min(6.0, zoom))
+    zoom = max(0.25, min(12.0, zoom))
     ya = math.radians(yaw + m.front_yaw)
     pi = math.radians(pitch)
     a, b, c, d = math.cos(ya), math.sin(ya), math.cos(pi), math.sin(pi)
@@ -104,9 +104,13 @@ def render(model: Model | Prepared, width: int, height: int, yaw: float = 0.0, p
     idimg = Image.new("I", (width, height), 0)
     dr = ImageDraw.Draw(idimg)
     pts = np.stack([x0, y0, x1, y1, x2, y2], 1)[order].tolist()
-    poly = dr.polygon
-    for k, p in zip(order.tolist(), pts):
-        poly(p, fill=k + 1)
+    try:  # direto na parte em C do PIL: são milhares de triângulos por quadro e o polygon() do Python dobrava o custo
+        poly, ink = dr.draw.draw_polygon, dr.draw.draw_ink
+        for k, p in zip(order.tolist(), pts):
+            poly(p, ink(k + 1), 1)
+    except (AttributeError, TypeError):  # outra versão do Pillow
+        for k, p in zip(order.tolist(), pts):
+            dr.polygon(p, fill=k + 1)
     ids = np.asarray(idimg, np.int32)
     out = np.empty((height, width, 3), np.uint8)
     out[:] = bg

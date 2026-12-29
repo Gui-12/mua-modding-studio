@@ -11,6 +11,7 @@ import threading
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 
+import imgload
 import theme as th
 import extras
 
@@ -321,13 +322,11 @@ class LoadscreenWindow(tk.Toplevel):
         if s is None:
             return
         p = filedialog.askopenfilename(parent=self, title="Imagem para a tela de loading",
-                                       filetypes=[("Imagens", "*.png *.jpg *.jpeg *.bmp *.tga *.webp"), ("Todos", "*.*")])
+                                       filetypes=imgload.TYPES)
         if not p:
             return
-        from PIL import Image
         try:
-            with Image.open(p) as im:
-                img = im.convert("RGBA")
+            img = imgload.open_image(p)
         except Exception as e:
             return messagebox.showerror("Loadscreens", f"Não consegui abrir a imagem: {e}", parent=self)
         if messagebox.askyesno("Loadscreens", f"Gravar {os.path.basename(p)} na tela {s.number or s.stem}?\n"

@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import colorsys
 import os
+import queue
 import re
 import sys
+import threading
+import time
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog, simpledialog, colorchooser
 
@@ -20,6 +23,7 @@ import ops  # noqa: E402
 import extras  # noqa: E402
 import audio_ui  # noqa: E402
 import actions  # noqa: E402
+import docking  # noqa: E402
 
 import theme as th  # noqa: E402
 from theme import BG, PANEL, FG, DIM, ACCENT, SEL, LINE, SURFACE  # noqa: E402
@@ -39,9 +43,9 @@ def setup_style(root: tk.Tk):
 
 
 # ============================================================== aba do editor
-class EditorTab(ttk.Frame):
+class EditorTab(tk.Frame):
     def __init__(self, app: "App", path: str):
-        super().__init__(app.tabs)
+        super().__init__(app, bg=BG)   # filha da janela: pode ir para o meio ou para uma janela própria
         self.app = app
         self.proj = app.project_for_path(path)
         self.compilable = pj.is_editable(path)
@@ -124,6 +128,7 @@ class EditorTab(ttk.Frame):
                         ("<Control-t>", app.copy_power_ctx), ("<Control-k>", self.edit_color), ("<Control-K>", app.colors_dialog),
                         ("<Control-f>", self.show_find), ("<Control-h>", lambda: self.show_find(replace=True)),
                         ("<F12>", self.goto_definition), ("<F1>", self.explain), ("<Control-P>", app.open_palette),
+                        ("<Control-b>", app.toggle_list), ("<Control-N>", app.detach_current),
                         ("<Control-w>", lambda: self.after_idle(lambda: app.close_tab(self))),
                         ("<Control-F4>", lambda: self.after_idle(lambda: app.close_tab(self)))):
             t.bind(seq, lambda e, f=fn: (f(), "break")[1])
@@ -190,7 +195,7 @@ class EditorTab(ttk.Frame):
         self.text.edit_reset()
         self.text.edit_modified(False)
         self.text.mark_set("insert", "1.0")
-        self.refresh()
+        self.refresh(wait=False)
         self.app.update_tab_title(self)
 
     def get_text(self) -> str:
@@ -208,7 +213,7 @@ class EditorTab(ttk.Frame):
         self.app.update_tab_title(self)
         if self._job:
             self.after_cancel(self._job)
-        self._job = self.after(280, self.refresh)
+        self._job = self.after(280, lambda: self.refresh(wait=False))
 
     def _tab(self, _e):
         self.text.insert("insert", "   ")
@@ -231,7 +236,9 @@ class EditorTab(ttk.Frame):
         self.draw_gutter()
         self.app.editor_ctx_later(self)
 
-    def refresh(self):
+    def refresh(self, wait: bool = True):
+        """wait=False: se as variáveis e golpes comuns do projeto ainda não foram lidos, mostra o arquivo já e
+        completa os avisos quando a leitura (em pedaços) terminar."""
         self._job = None
         text = self.get_text()
         self.highlight(text)
@@ -239,9 +246,14 @@ class EditorTab(ttk.Frame):
             root, errs = xmlb.parse_text(text)
             self.tree = root
             known = common = None
-            if root is not None and root.name.lower() == "powerstyle":
-                known, common = self.proj.all_vars(), self.proj.common_moves()
-            self.problems = pj.lint(self.proj, root, errs, self.char, known, common)
+            is_ps = root is not None and root.name.lower() == "powerstyle"
+            if is_ps and not wait and not self.proj.refs_ready():
+                self.problems = pj.lint(self.proj, None, errs)   # por enquanto só os erros de sintaxe
+                self.app.warm_refs(self.proj, self)
+            else:
+                if is_ps:
+                    known, common = self.proj.all_vars(), self.proj.common_moves()
+                self.problems = pj.lint(self.proj, root, errs, self.char, known, common)
         else:
             self.tree, self.problems = None, []
         t = self.text
@@ -250,15 +262,30 @@ class EditorTab(ttk.Frame):
         for ln, kind, _ in self.problems:
             t.tag_add("err" if kind == "erro" else "warn", f"{ln}.0", f"{ln}.end")
         self.draw_gutter()
-        if self.app.current() is self:
+        if self.app.main_editor() is self:
             self.app.show_tab_info(self)
 
     def highlight(self, text: str):
+        """Calcula as cores de todas as linhas, mas só mexe no texto onde mudou: apagar e pôr tudo de novo a cada
+        pausa da digitação fazia o Tk redesenhar o arquivo inteiro."""
         t = self.text
-        for tag in ("block", "key", "var", "num", "path", "punct", "comment"):
-            t.tag_remove(tag, "1.0", "end")
+        want: dict[str, dict] = {tag: {} for tag in ("block", "key", "var", "num", "path", "punct", "comment")}
+        ends: dict[str, tuple] = {}
         self.colors = {}
-        add = t.tag_add
+        line = ""
+
+        def add(tag, a, b):
+            if b.endswith(".end"):
+                b = f"{b[:-4]}.{len(line)}"
+            if a == b:
+                return
+            last = ends.get(tag)
+            if last and last[1] == a:   # encostados: para o Tk é um trecho só
+                del want[tag][last]
+                a = last[0]
+            ends[tag] = (a, b)
+            want[tag][ends[tag]] = None
+
         for i, line in enumerate(text.split("\n"), 1):
             if not line.strip():
                 continue
@@ -290,6 +317,12 @@ class EditorTab(ttk.Frame):
                         self.colors[i] = pj.color_hex(int(v))
                 elif "/" in v or "\\" in v:
                     add("path", f"{i}.{vs}", f"{i}.{m.end(4)}")
+        for tag, new in want.items():
+            r = [str(x) for x in t.tag_ranges(tag)]
+            have = dict.fromkeys(zip(r[::2], r[1::2]))
+            for op, todo in (("remove", [p for p in have if p not in new]), ("add", [p for p in new if p not in have])):
+                if todo:
+                    t.tk.call(t._w, "tag", op, tag, *[x for p in todo for x in p])
 
     def draw_gutter(self):
         g = self.gutter
@@ -799,51 +832,54 @@ class App(th.ctk.CTk):
         self.header_menus = menus
 
         # cabeçalho escuro no lugar da barra de menus do Windows (que não aceita cores)
-        self.header = th.Header(self, self.header_menus, on_backup=self.open_backups)
+        self.header = th.Header(self, self.header_menus, on_backup=self.open_restore, on_search=self.open_palette,
+                                on_settings=lambda: self.set_area("settings"))
         self.header.pack(fill="x")
 
-        # toolbar: fixo à esquerda (Salvar), contextual no meio (só com um poder selecionado), busca à direita
-        bar = tk.Frame(self, bg=PANEL)
-        bar.pack(fill="x")
-        tb = th.Toolbar(bar, bg=PANEL)
-        tb.pack(fill="x", padx=th.px(10), pady=th.px(7))
-        self.toolbar = tb
-        TB = th.ToolButton
-        tb.add(TB(tb, "Salvar e compilar", "play", self.save_current, kbd="Ctrl+S", kind="primary"),
-               "Salvar e compilar", self.save_current, gap=0)
-        tb.separator()
-        grp = tk.Frame(tb, bg=PANEL)
-        self.ctx_label = tk.Label(grp, text="", font=th.UI_S, bg=PANEL, fg=FG)
-        self.ctx_label.pack(side="left", padx=(0, th.px(8)))
-        self.ctx_menu = tk.Menu(self, tearoff=0)
-        for text, icon, fn, kbd, color in (("Copiar para...", "swap", self.copy_power_ctx, "Ctrl+T", ACCENT),
-                                           ("Explicar", "bulb", self.explain_ctx, "F1", th.PURPLE),
-                                           ("Testar golpe", "film", self.test_ctx, None, th.OK)):
-            TB(grp, text, icon, fn, kbd=kbd, icon_color=color).pack(side="left", padx=(0, th.px(6)))
-            self.ctx_menu.add_command(label=text, accelerator=kbd or "", command=fn)
-        tb.add(grp, "Poder selecionado", menu=self.ctx_menu, gap=0)
-        tb.set_shown(grp, False)
-        self.ctx_group = grp
-        tb.add_right(TB(tb, "Buscar ação, personagem ou arquivo...", "search", self.open_palette, kbd="Ctrl+Shift+P",
-                        icon_color=DIM))
-        th.hline(bar)
-
+        # rodapé: estado à esquerda; à direita, as ações do poder selecionado (só quando há um) e Salvar e compilar
         self.status_var = tk.StringVar()
         self.statusbar = th.StatusBar(self, self.status_var, on_hint=self.goto_def)
         self.statusbar.pack(fill="x", side="bottom")
         self.cursor_lbl = self.statusbar.cursor
+        th.tooltip(self.statusbar.project, self.proj.root)
+        tb = th.Toolbar(self.statusbar.actions, bg=th.CHROME)
+        tb.pack(fill="x")
+        self.toolbar = tb
+        TB = th.ToolButton
+        tb.add_right(TB(tb, "Salvar e compilar", "save", self.save_current, kbd="Ctrl+S", kind="primary", bg=th.CHROME))
+        grp = tk.Frame(tb, bg=th.CHROME)
+        self.ctx_label = tk.Label(grp, text="", font=th.UI_S, bg=th.CHROME, fg=DIM)
+        self.ctx_label.pack(side="left", padx=(0, th.px(8)))
+        self.ctx_menu = tk.Menu(self, tearoff=0)
+        for text, icon, fn, kbd, tip in (("Copiar para...", "swap", self.copy_power_ctx, "Ctrl+T", "Copiar o poder para outro personagem"),
+                                         ("Explicar", "bulb", self.explain_ctx, "F1", "Explicar o poder em português"),
+                                         ("Testar golpe", "crosshair", self.test_ctx, None, "Ver o golpe em 3D")):
+            b = TB(grp, text, icon, fn, bg=th.CHROME)
+            b.pack(side="left", padx=(0, th.px(6)))
+            th.tooltip(b, f"{tip} ({kbd})" if kbd else tip)
+            self.ctx_menu.add_command(label=text, accelerator=kbd or "", command=fn)
+        tb.add(grp, "Poder selecionado", menu=self.ctx_menu, gap=0)
+        tb.set_shown(grp, False)
+        self.ctx_group = grp
 
-        self.actbar = th.ActivityBar(self, self.set_area)
+        self.actbar = th.ActivityBar(self, self.pick_area)
         self.actbar.pack(side="left", fill="y")
-        for key, label, icon, tip in (("chars", "Elenco", "people", "Personagens"),
+        for key, label, icon, tip in (("chars", "Elenco", "people", "Personagens (clique de novo ou Ctrl+B para recolher a lista)"),
                                       ("game", "Jogo", "game", "Jogo: herostat, roster e mapas"),
                                       ("assets", "Assets", "picture", "Assets: IGB, texturas e efeitos"),
                                       ("create", "Criar", "add", "Criar e distribuir"),
                                       ("files", "Explorar", "folder", "Explorador de arquivos do projeto")):
             self.actbar.add(key, label, icon, tip)
         self.actbar.add("settings", "Ajustes", "settings", "Ajustes: tema, idioma, backups e Insight", bottom=True)
+        self._area_pages: dict[str, tuple] = {}
+        self.folder_lbls, self.insight_lbl = {}, None   # só existem depois que a página Ajustes abre
+        self._portraits, self._portrait_q, self._blank_pics = {}, {}, {}
+        self._portrait_in, self._portrait_out = queue.Queue(), queue.Queue()
+        self._portrait_job = self._portrait_thread = None
+        self.list_pinned = bool(th.read_settings().get("list_pinned", True))
+        self.list_hidden = bool(th.read_settings().get("list_hidden", False))   # recolhida pelo usuário
         main = ttk.Panedwindow(self, orient="horizontal")
-        main.pack(fill="both", expand=True)
+        main.pack(fill="both", expand=True, padx=(0, th.px(6)), pady=(th.px(4), 0))
 
         # esquerda: Elenco (busca + Origem + uma lista) e Arquivos (vai para a área Explorar na fase 3)
         lf = tk.Frame(main, bg=PANEL)
@@ -853,7 +889,18 @@ class App(th.ctk.CTk):
         el = tk.Frame(left, bg=PANEL)
         left.add(el, text="Elenco")
         self.elenco = el
-        th.area_title(el, "Personagens")
+        thead = tk.Frame(el, bg=PANEL)
+        thead.pack(fill="x")
+        self.pin_btn = th.IconButton(thead, "lock" if self.list_pinned else "lock_open", lambda: self.set_list_pinned(not self.list_pinned),
+                                     fg=ACCENT if self.list_pinned else DIM, hot=ACCENT if self.list_pinned else FG,
+                                     tip="Fixar a lista de personagens: ela continua aqui quando um módulo está na frente")
+        th.IconButton(thead, "panel_left_close", self.toggle_list, font=th.ICON,
+                      tip="Recolher a lista (Ctrl+B). Para mostrar de novo, clique em Elenco").pack(
+            side="right", padx=(0, th.px(6)), pady=(th.px(6), 0))
+        self.pin_btn.pack(side="right", padx=(th.px(8), 0), pady=(th.px(6), 0))
+        self._list_width = th.px(330)
+        tk.Label(thead, text="Personagens", font=th.UI_B, bg=PANEL, fg=FG, anchor="w").pack(
+            side="left", padx=th.px(12), pady=(th.px(10), th.px(4)))
         self.filter_var = tk.StringVar()
         self.npc_filter = self.filter_var  # um campo de busca só, para todas as origens
         top = tk.Frame(el, bg=PANEL)
@@ -870,7 +917,10 @@ class App(th.ctk.CTk):
         leg.pack(side="bottom", fill="x")
         th.hline(leg)
         lr = tk.Frame(leg, bg=PANEL)
-        lr.pack(fill="x", padx=th.px(8), pady=th.px(4))
+        lb = th.ToolButton(leg, "Legenda", "help", None, kind="ghost", bg=PANEL)
+        lb.command = lambda: lr.pack_forget() if lr.winfo_manager() else lr.pack(fill="x", padx=th.px(8), pady=(0, th.px(6)))
+        lb.pack(anchor="w", padx=th.px(6), pady=th.px(4))
+        th.tooltip(lb, "O que significa o símbolo ao lado de cada personagem")
         for i, (kind, text) in enumerate((("game", "no jogo"), ("out", "fora do jogo"), ("other", "outro jogo"), ("created", "criado"),
                                                   ("noncombat", "NPC sem combate"))):
             tk.Label(lr, image=th.status_img(kind), text=text, compound="left", font=th.UI_XS, bg=PANEL, fg=DIM, padx=th.px(2)).grid(
@@ -898,6 +948,8 @@ class App(th.ctk.CTk):
                         fill="x", padx=th.px(8), pady=(0, th.px(4)))
                 th.hline(cf)
             t = self._tree(cf, columns=("info",))
+            t.configure(style="Chars.Treeview", selectmode="extended")   # Ctrl/Shift+clique: vários efeitos para excluir de uma vez
+            t.bind("<Delete>", lambda e: self._delete_selected_fx(e.widget))
             t.bind("<<TreeviewOpen>>", self._char_open)
             t.bind("<Double-1>", lambda e: self._activate(e.widget))
             t.bind("<Return>", lambda e: self._activate(e.widget))
@@ -920,27 +972,26 @@ class App(th.ctk.CTk):
         left.add(ff, text="Arquivos")
         self.fill_files()
         self.area_frames = {"chars": el, "files": ff}
-        for key, title in (("game", "Jogo"), ("assets", "Assets"), ("create", "Criar e distribuir")):
-            f = self._build_area_cards(key, title)
-            left.add(f, text=title)
-            self.area_frames[key] = f
-        f = self._build_settings_panel(left)
-        left.add(f, text="Ajustes")
-        self.area_frames["settings"] = f
+        self._left_pane = lf
         self.set_origin("main")
         main.add(lf, weight=0)
 
         # centro
         center = ttk.Panedwindow(main, orient="vertical")
         self.tabs = ttk.Notebook(center, style="Closable.TNotebook")
+        self._closing = None   # aba cujo x foi clicado e ainda está fechando
         self.tabs.bind("<ButtonPress-1>", self._tab_press, True)
         self.tabs.bind("<Button-3>", self._tab_menu)
         self.tabs.bind("<<NotebookTabChanged>>", lambda e: self._tab_changed())
         self.tabs.bind("<Button-2>", self._tab_middle)
         self.welcome = tk.Frame(self.tabs, bg=BG)
         self._build_welcome(self.welcome)
-        self.tabs.add(self.welcome, text="Início", image=th.dot(ACCENT, 14, 7), compound="left")
+        self.tabs.add(self.welcome, text="Início", image=th.icon_photo("house", 14, ACCENT), compound="left")
         center.add(self.tabs, weight=5)
+        # Jogo, Assets, Criar e Ajustes abrem como páginas no meio: a lista de personagens continua à esquerda
+        for key, title, icon in (("game", "Jogo", "game"), ("assets", "Assets", "picture"), ("create", "Criar e distribuir", "add"),
+                                 ("settings", "Ajustes", "settings")):
+            self._area_pages[key] = (title, icon)   # a página é montada na primeira vez que abre
 
         pf = tk.Frame(center, bg=PANEL)
         ph = tk.Frame(pf, bg=th.mix(PANEL, BG, .4))
@@ -969,11 +1020,15 @@ class App(th.ctk.CTk):
         self.ptree.tag_configure("aviso", foreground=th.WARN_SOFT)
         self.ptree.bind("<<TreeviewSelect>>", self._prob_select)
         center.add(pf, weight=1)
+        self._prob_pane = pf
         main.add(center, weight=1)
         center.bind("<Configure>", lambda e: (not self._prob_open) and self.after_idle(self._collapse_sash), add="+")
 
         # direita
-        right = tk.Frame(main, bg=PANEL)
+        self.side = ttk.Notebook(main, style="Closable.TNotebook", width=th.px(300))
+        self.side.bind("<ButtonPress-1>", self._tab_press, True)
+        self.side.bind("<Button-3>", self._tab_menu)
+        right = tk.Frame(self.side, bg=PANEL)
         oh = th.panel_header(right, "Estrutura do arquivo", None, icon="tree", icon_color=th.SYN_BLOCK)
         th.IconButton(oh.row, "close", lambda: self.set_outline_wanted(False), bg=PANEL, tip="Esconder a estrutura").pack(side="right")
         th.tooltip(oh.row.winfo_children()[-1], "Esconder a estrutura do arquivo (powerstyle, talentos...)")
@@ -990,8 +1045,14 @@ class App(th.ctk.CTk):
         self.otree.bind("<Button-3>", self._outline_menu)
         self.otree.bind("<Delete>", lambda e: self._outline_action("delete"))
         self.otree.bind("<Control-c>", lambda e: self._outline_action("copy"))
-        main.add(right, weight=0)
-        self._main_pw, self._right_pane, self._right_shown = main, right, True
+        self.side.add(right, text="Estrutura", image=th.icon_photo("tree", 14, th.SYN_BLOCK), compound="left")
+        self._main_pw, self._outline_page, self._right_pane, self._right_shown = main, right, self.side, False
+        self.dock = docking.Dock(self, self.tabs, self.side)
+        self.dock.on_change = lambda: self._show_outline(self.main_editor() is not None, force=True)
+        self.floats = docking.Floats(self)
+        for nb in (self.tabs, self.side):   # arrastar a aba para a direita (ou de volta para o meio)
+            nb.bind("<B1-Motion>", self._tab_drag, add="+")
+            nb.bind("<ButtonRelease-1>", self._tab_drop, add="+")
         self._outline_wanted = bool(th.read_settings().get("outline_open", True))
         # botão para reabrir a estrutura quando ela está escondida (canto do editor)
         self.outline_open_btn = tk.Label(self.tabs, text=th.glyph("tree") + "  Estrutura", font=th.UI_S, bg=th.SURFACE, fg=th.DIM,
@@ -999,14 +1060,22 @@ class App(th.ctk.CTk):
         self.outline_open_btn.bind("<Button-1>", lambda e: self.set_outline_wanted(True))
         th.tooltip(self.outline_open_btn, "Mostrar a estrutura do arquivo (lista de FightMoves e triggers)")
 
+        # manda a aba da frente para uma janela própria (canto da barra de abas)
+        self.detach_btn = th.IconButton(self.tabs, "app_window", self.detach_current, bg=th.SURFACE, font=th.ICON,
+                                        tip="Abrir esta aba em nova janela (Ctrl+Shift+N)")
+        if self.list_hidden:
+            main.forget(lf)
+
         def place_sashes(tries=0):
             # espera a janela ter o tamanho de verdade; antes disso os painéis laterais abririam fechados
             w = main.winfo_width()
             if w < 700 and tries < 80:
                 return self.after(50, lambda: place_sashes(tries + 1))
+            self._place_outline_sash()
+            if str(lf) not in [str(p) for p in main.panes()]:   # lista recolhida
+                return
             main.sashpos(0, th.px(365))
-            if len(main.panes()) > 2:
-                self._place_outline_sash()
+            self._place_outline_sash()
             if tries >= 0 and main.sashpos(0) < 100:  # o Tk ainda não aplicou: tenta de novo
                 self.after(100, lambda: place_sashes(-1 if tries > 70 else tries + 1))
 
@@ -1018,54 +1087,154 @@ class App(th.ctk.CTk):
                         ("<Control-w>", self.close_current), ("<Control-t>", self.copy_power_ctx), ("<F12>", self.goto_def),
                         ("<Control-k>", self.edit_color), ("<Control-K>", self.colors_dialog),
                         ("<F1>", self.explain_ctx), ("<Control-P>", self.open_palette),
-                        ("<Control-f>", find),
+                        ("<Control-f>", find), ("<Control-b>", self.toggle_list), ("<Control-N>", self.detach_current),
                         ("<Control-Key-1>", lambda: self.set_area("chars")), ("<Control-Key-2>", lambda: self.set_area("game")),
                         ("<Control-Key-3>", lambda: self.set_area("assets")), ("<Control-Key-4>", lambda: self.set_area("create")),
                         ("<Control-Key-5>", lambda: self.set_area("files")), ("<Control-Key-6>", lambda: self.set_area("settings")),
                         ("<Control-h>", lambda: self.current() and self.current().show_find(replace=True))):
             self.bind(seq, lambda e, f=fn: (f(), "break")[1])
 
+    HOME_TASKS = ("create.wizard", "create.convert", "asset.igb", "game.dialogos", "game.simulador", "create.install")
+
     def _build_welcome(self, page: tk.Frame):
-        box = tk.Frame(page, bg=BG)
-        box.pack(fill="both", expand=True, padx=40, pady=30)
+        """Início: personagens abertos por último, tarefas mais comuns, últimas mudanças (backups) e a ajuda."""
+        for w in page.winfo_children():
+            w.destroy()
+        sf = th.ScrollFrame(page, bg=BG)
+        sf.pack(fill="both", expand=True)
+        box = tk.Frame(sf.inner, bg=BG)
+        box.pack(fill="both", expand=True, padx=th.px(24), pady=th.px(20))
         top = tk.Frame(box, bg=BG)
         top.pack(fill="x")
-        tk.Label(top, text="M", font=(th.UI_B[0], 16, "bold"), bg=ACCENT, fg="#ffffff", width=2).pack(side="left")
-        tk.Label(top, text="MUA Studio", font=th.H1, bg=BG, fg=th.STRONG).pack(side="left", padx=12)
-        tk.Label(box, text="Abra, edite e compile os arquivos de personagem do Marvel Ultimate Alliance.",
-                 font=th.UI, bg=BG, fg=DIM, anchor="w").pack(fill="x", pady=(6, 0))
-        th.section_title(box, "Como funciona")
-        grid = th.CardGrid(box, minw=230)
-        grid.pack(fill="x")
-        for n, title, text in (
-                ("1", "Escolha um personagem", "Na lista à esquerda, abra Talentos, Powerstyle, Entidades ou um Efeito."),
-                ("2", "Edite", "Erros de ' ;' e de chaves aparecem em Problemas enquanto você digita."),
-                ("3", "Ctrl+S compila", "Gera o binário que o jogo lê e atualiza o .txt ao lado. Sempre fica um backup.")):
-            c = th.card(grid)
-            hd = tk.Frame(c, bg=PANEL)
-            hd.pack(fill="x", padx=12, pady=(10, 4))
-            th.chip(hd, n, "info", font=th.UI_SB, padx=7).pack(side="left")
-            tk.Label(hd, text=title, font=th.UI_B, bg=PANEL, fg=th.STRONG).pack(side="left", padx=8)
-            d = tk.Label(c, text=text, font=th.UI_S, bg=PANEL, fg=DIM, justify="left", anchor="w")
-            d.pack(fill="x", padx=12, pady=(0, 12))
-            c.bind("<Configure>", lambda e, d=d: d.configure(wraplength=max(120, e.width - 26)))
-            grid.add(c)
+        img = th.logo(40)
+        if img is not None:
+            tk.Label(top, image=img, bg=BG).pack(side="left", padx=(0, th.px(12)))
+        tk.Label(top, text="MUA Studio", font=th.H1, bg=BG, fg=th.STRONG).pack(side="left")
+
+        by = {c.name.lower(): c for c in self.proj.characters}
+        recent = [by[n] for n in th.read_settings().get("recent_chars", []) if n in by][:6]
+        if recent:
+            th.section_title(box, "Continuar de onde parou")
+            g = th.CardGrid(box, minw=th.px(200))
+            g.pack(fill="x")
+            for c in recent:
+                cd = th.card(g, hover=th.HOVER, command=lambda c=c: self.open_sheet(c))
+                row = tk.Frame(cd, bg=PANEL)
+                row.pack(fill="x", padx=th.px(12), pady=th.px(10))
+                pic = tk.Label(row, image=self._blank_portrait(self.char_status(c)[2]), bg=PANEL)
+                pic.pack(side="left")
+                self._want_portrait(c, lambda im, pic=pic: pic.winfo_exists() and pic.configure(image=im))
+                txt = tk.Frame(row, bg=PANEL)
+                txt.pack(side="left", padx=(th.px(8), 0))
+                tk.Label(txt, text=c.display, font=th.UI_B, bg=PANEL, fg=FG, anchor="w").pack(fill="x")
+                tk.Label(txt, text=c.name, font=th.MONO_XS, bg=PANEL, fg=DIM, anchor="w").pack(fill="x")
+                g.add(cd)
+
+        th.section_title(box, "Fazer agora")
+        g = th.CardGrid(box, minw=th.px(230))
+        g.pack(fill="x")
+        cards = {aid: (name, desc) for lst in actions.AREA_CARDS.values() for aid, name, desc in lst}
+        for aid in self.HOME_TASKS:
+            if aid not in cards:
+                continue
+            a = actions.REGISTRY[aid]
+            cd = th.card(g, hover=th.HOVER, command=lambda a=a: a.run(self, self.current_ctx()))
+            row = tk.Frame(cd, bg=PANEL)
+            row.pack(fill="x", padx=th.px(12), pady=th.px(12))
+            tk.Label(row, text=th.glyph(actions.AREA_ICONS.get(aid, "package")), font=th.ICON_L, bg=PANEL, fg=ACCENT).pack(side="left")
+            tk.Label(row, text=cards[aid][0], font=th.UI_B, bg=PANEL, fg=FG, anchor="w").pack(side="left", padx=(th.px(10), 0))
+            th.tooltip(cd._canvas, cards[aid][1])
+            g.add(cd)
+
+        try:
+            import restaurar as R
+            roots = list(dict.fromkeys(p.root for p in self.all_projects() if getattr(p, "root", None)))
+            last = [(s, s.files()) for s in R.sessions(self.proj.backup_dir, roots)[:5]]
+        except Exception:  # noqa: BLE001  sem pasta de backups ainda
+            last = []
+        if last:
+            th.section_title(box, "Últimas mudanças")
+            lst = th.card(box)
+            lst.pack(fill="x")
+            for i, (s, files) in enumerate(last):
+                if i:
+                    tk.Frame(lst, bg=LINE, height=1).pack(fill="x")
+                row = tk.Frame(lst, bg=PANEL)
+                row.pack(fill="x", padx=th.px(12), pady=th.px(6))
+                tk.Label(row, text=R.when_text(s.when), font=th.UI_S, bg=PANEL, fg=DIM, width=17, anchor="w").pack(side="left")
+                names = ", ".join(e.rel for e in files[:3]) + (f"  +{len(files) - 3}" if len(files) > 3 else "")
+                tk.Label(row, text=(s.desc + "  ·  " if s.desc else "") + names, font=th.UI_S, bg=PANEL, fg=FG, anchor="w").pack(
+                    side="left", fill="x", expand=True)
+            th.Button(box, text="Backups e restauração...", command=self.open_restore).pack(anchor="w", pady=(th.px(8), 0))
+
         th.section_title(box, "Atalhos")
         sc = tk.Frame(box, bg=BG)
         sc.pack(fill="x")
-        for i, (k, text) in enumerate((
+        for r, (k, text) in enumerate((
+                ("Ctrl+S", "salvar: gera o binário que o jogo lê e atualiza o .txt ao lado, sempre com backup"),
                 ("Ctrl+T", "copiar um poder para outro personagem"),
                 ("F12 / Ctrl+clique", "abrir o efeito, a variável, o move ou a entidade da linha"),
                 ("Ctrl+K", "editar a cor da linha (clique no quadradinho ao lado do número da linha)"),
                 ("Ctrl+Shift+K", "trocar ou recolorir todas as cores do arquivo"),
                 ("Ctrl+F", "localizar no arquivo (F3 = próximo)"),
                 ("F1", "explicar o poder (ou botão direito num poder)"),
-                ("Ficha do personagem", "skins, talentos do herostat e a descrição de cada poder"),
-                ("Ctrl+W", "fechar a aba (botão direito na aba: fechar as outras / todas)"))):
-            r, c2 = i, 0
-            th.chip(sc, k, "kbd", bg=th.SURFACE, font=th.MONO_S, padx=7, pady=2).grid(row=r, column=c2, sticky="w", pady=3)
+                ("Ctrl+W", "fechar a aba (botão direito na aba: abrir ao lado, em janela, fechar as outras)"))):
+            th.chip(sc, k, "kbd", bg=th.SURFACE, font=th.MONO_S, padx=7, pady=2).grid(row=r, column=0, sticky="w", pady=3)
             tk.Label(sc, text=text, font=th.UI_S, bg=BG, fg=FG, anchor="w", wraplength=th.px(620), justify="left").grid(
-                row=r, column=c2 + 1, sticky="w", padx=(10, 22))
+                row=r, column=1, sticky="w", padx=(10, 22))
+
+    # ---- retratos (HUD do 1º traje): lidos do disco em segundo plano, um por vez --------------------
+    def _want_portrait(self, c: pj.Character, done):
+        """Chama done(imagem) quando o retrato estiver pronto."""
+        key = (os.path.normcase(getattr(c.proj, "root", "") or ""), c.name.lower(), self.char_status(c)[2])
+        if key in self._portraits:
+            if self._portraits[key] is not None:
+                done(self._portraits[key])
+            return
+        first = key not in self._portrait_q
+        self._portrait_q.setdefault(key, []).append(done)
+        if first:
+            self._portrait_in.put((key, c))
+        if self._portrait_job is None:
+            self._portrait_job = self.after(300, self._take_portraits)
+
+    def _read_portraits(self):
+        """Só lê arquivos (nada de Tk aqui)."""
+        while True:
+            key, c = self._portrait_in.get()
+            try:
+                from galeria import core
+                pic = core.portrait(c.proj, c.stats, (th.px(34), th.px(26)))
+            except Exception:  # noqa: BLE001  sem Pillow/numpy ou HUD ilegível: fica o quadro neutro
+                pic = None
+            self._portrait_out.put((key, pic))
+            time.sleep(.004)   # deixa a janela respirar
+
+    def _take_portraits(self):
+        self._portrait_job = None
+        if self._portrait_thread is None:
+            self._portrait_thread = threading.Thread(target=self._read_portraits, daemon=True)
+            self._portrait_thread.start()
+        while not self._portrait_out.empty():
+            key, pic = self._portrait_out.get()
+            img = self._portraits[key] = th.portrait_img(key[2], pic) if pic is not None else None
+            for done in self._portrait_q.pop(key, ()):
+                try:
+                    if img is not None:
+                        done(img)
+                except tk.TclError:   # a linha já saiu da lista
+                    pass
+        if self._portrait_q:
+            self._portrait_job = self.after(80, self._take_portraits)
+
+    def _portrait_row(self, t: ttk.Treeview, iid: str, c: pj.Character):
+        t.item(iid, image=self._blank_portrait(self.char_status(c)[2]))
+        self._want_portrait(c, lambda im: t.exists(iid) and t.item(iid, image=im))
+
+    def _blank_portrait(self, kind: str):
+        if kind not in self._blank_pics:
+            self._blank_pics[kind] = th.portrait_img(kind)
+        return self._blank_pics[kind]
 
     def _tree(self, parent, **kw) -> ttk.Treeview:
         fr = ttk.Frame(parent)
@@ -1284,7 +1453,8 @@ class App(th.ctk.CTk):
                     if qk and not all(w in f"{c.display} {c.name}".lower() for w in qk.split()):
                         continue
                     shown += 1
-                    iid = t.insert(parent, "end", text=c.display, values=(c.name,), tags=("char",), image=self.status_img(c))
+                    iid = t.insert(parent, "end", text=c.display, values=(c.name,), tags=("char",))
+                    self._portrait_row(t, iid, c)
                     acts[iid] = ("char", c)
                     t.insert(iid, "end", text="...")
             if key != "main" and not projs:
@@ -1296,7 +1466,7 @@ class App(th.ctk.CTk):
         if self.origin:
             self._origin_labels()
         if hasattr(self, "statusbar"):
-            self.statusbar.set_project(f"Projeto: {self.proj.root}   |   {len(self.proj.characters)} personagens no herostat")
+            self.statusbar.set_project(f"Projeto: {os.path.basename(self.proj.root.rstrip(chr(92) + '/')) or self.proj.root}   |   {len(self.proj.characters)} personagens no herostat")
 
     def _empty_lists(self):
         """Estado vazio de cada origem: diz por que está vazia e o que fazer."""
@@ -1407,8 +1577,7 @@ class App(th.ctk.CTk):
             return messagebox.showwarning("Salve antes", "Arquivos dessas pastas estão abertos com alterações não salvas:\n\n"
                                           + "\n".join(os.path.basename(t.path) for t in dirty), parent=self)
         for t in open_paths:
-            self.tabs.forget(t)
-            t.destroy()
+            self.drop_tab(t)
         n = len(lst)
         lst.clear()
         self._after_projects_changed(key)
@@ -1538,7 +1707,7 @@ class App(th.ctk.CTk):
         for label, fn, color, info in (("Efeitos", fill_fx, th.SYN_PATH, ""), ("Models", fill_md, th.SYN_VAR, ""),
                                        ("Pacotes", fill_pk, th.PINK, str(len(c.packages)))):
             g = tree.insert(iid, "end", text=label, values=(info,), image=th.mark(color, 14, 6))
-            acts[g] = ("lazy", fn)
+            acts[g] = ("lazy", fn, c, label)   # c/label: menu do grupo Efeitos (excluir os não usados)
             tree.insert(g, "end", text="...")
 
     def _fill_char(self, iid, c: pj.Character):
@@ -1606,11 +1775,29 @@ class App(th.ctk.CTk):
         iid = tree.identify_row(e.y)
         if not iid:
             return
+        fx_group = self._fx_group_char(tree, iid)
+        if fx_group is not None:
+            return self._fx_group_menu(e, tree, iid, fx_group)
+        sel = tree.selection()
+        if iid in sel and len(sel) > 1:   # botão direito dentro de uma seleção múltipla: age sobre todos
+            items = self._selected_fx(tree)
+            m = tk.Menu(self, tearoff=0)
+            m.add_command(label=f"Excluir {len(items)} efeito(s) selecionado(s)...", foreground=th.ERR_SOFT,
+                          command=lambda: self.delete_effects(items), state="normal" if items else "disabled")
+            return m.tk_popup(e.x_root, e.y_root)
         tree.selection_set(iid)
         tree.focus(iid)
         act = self.actions.get(iid)
         if not act:
             return
+        if len(act) > 3 and act[3] and act[3][0] == "fx" and act[1]:
+            ctx, scope = self._ctx_for_item(tree, iid, act)
+            m = tk.Menu(self, tearoff=0)
+            actions.build_context_menu(self, m, scope, ctx, bold_font=th.UI_B, danger_fg=th.ERR_SOFT)
+            m.add_separator()
+            m.add_command(label="Excluir este efeito...", foreground=th.ERR_SOFT,
+                          command=lambda: self.delete_effects([(act[3][1], act[3][2])]))
+            return m.tk_popup(e.x_root, e.y_root)
         ctx, scope = self._ctx_for_item(tree, iid, act)
         if scope is None:
             return
@@ -1620,6 +1807,124 @@ class App(th.ctk.CTk):
         if not actions.build_context_menu(self, m, scope, ctx, bold_font=th.UI_B, danger_fg=th.ERR_SOFT):
             return
         m.tk_popup(e.x_root, e.y_root)
+
+    # ---- excluir efeitos (lista lateral) ------------------------------------------------------------
+    def _fx_group_char(self, tree, iid):
+        """Personagem do grupo 'Efeitos' em que se clicou (ou None se não for esse grupo)."""
+        act = self._acts.get(tree, {}).get(iid)
+        if act and act[0] == "lazy" and len(act) > 3 and act[3] == "Efeitos":
+            return act[2]
+        return None
+
+    def _fx_items(self, tree, iids, only_unused=False):
+        out = []
+        for i in iids:
+            a = self._acts.get(tree, {}).get(i)
+            if a and len(a) > 3 and a[3] and a[3][0] == "fx" and a[1]:
+                if only_unused and "unused" not in tree.item(i, "tags"):
+                    continue
+                out.append((a[3][1], a[3][2]))
+        return out
+
+    def _selected_fx(self, tree):
+        return self._fx_items(tree, tree.selection())
+
+    def _fx_group_menu(self, e, tree, iid, char):
+        def opened():
+            if not tree.item(iid, "open"):
+                tree.focus(iid)
+                tree.item(iid, open=True)
+                self._char_open(None)
+            return [k for k in tree.get_children(iid) if "unused" in tree.item(k, "tags")]
+
+        def select_unused():
+            kids = opened()
+            tree.selection_set(kids)
+            if kids:
+                tree.see(kids[0])
+            self.status(f"{len(kids)} efeito(s) 'Não usado' selecionado(s): botão direito ou Delete para excluir")
+
+        def delete_unused():
+            self.delete_effects(self._fx_items(tree, opened(), only_unused=True))
+        tree.selection_set(iid)
+        tree.focus(iid)
+        m = tk.Menu(self, tearoff=0)
+        m.add_command(label="Selecionar os 'Não usado'", command=select_unused)
+        m.add_command(label="Excluir todos os 'Não usado'...", foreground=th.ERR_SOFT, command=delete_unused)
+        m.tk_popup(e.x_root, e.y_root)
+
+    def _delete_selected_fx(self, tree):
+        self._use(tree)
+        items = self._selected_fx(tree)
+        if items:
+            self.delete_effects(items)
+        return "break"
+
+    def delete_effects(self, items):
+        """Apaga efeitos [(personagem, referência)] depois de conferir o jogo inteiro: o que ainda é citado em algum
+        lugar (herostat, talentos, outro personagem, outro efeito) fica. Entradas de pacote saem junto; tudo com backup."""
+        if not items:
+            return
+        chars = {id(c): c for c, _ in items}
+        if len(chars) > 1:
+            return messagebox.showinfo("Excluir efeitos", "Selecione efeitos de um personagem só.", parent=self)
+        char = items[0][0]
+        refs = list(dict.fromkeys(r for _, r in items))
+        wait = tk.Toplevel(self)
+        wait.title("Excluir efeitos")
+        wait.configure(bg=BG)
+        wait.transient(self)
+        tk.Label(wait, text=f"Conferindo se {len(refs)} efeito(s) são usados em algum lugar do jogo\n"
+                            "(data/, pacotes e outros efeitos)... pode levar alguns segundos.",
+                 bg=BG, fg=FG, font=th.UI, justify="left").pack(padx=th.px(18), pady=th.px(16))
+        res = {}
+
+        def work():
+            try:
+                tmp = pj.Project(char.proj.root)   # instância própria: a thread não mexe no cache da tela
+                c2 = tmp.character(char.name) or char
+                res["plan"] = ops.effect_deletion_plan(c2, refs)
+            except Exception as ex:  # noqa: BLE001
+                res["err"] = ex
+
+        def poll():
+            if t.is_alive():
+                return self.after(150, poll)
+            if wait.winfo_exists():
+                wait.destroy()
+            if "err" in res:
+                return messagebox.showerror("Excluir efeitos", str(res["err"]), parent=self)
+            self._confirm_delete_effects(char, res["plan"])
+        t = threading.Thread(target=work, daemon=True)
+        t.start()
+        self.after(150, poll)
+
+    def _confirm_delete_effects(self, char, plan):
+        short = lambda r: r.split("/")[-1]  # noqa: E731
+        kept = plan["kept"]
+        kept_txt = "".join(f"\n  • {short(r)}  —  {', '.join(w[:2])}{' ...' if len(w) > 2 else ''}"
+                           for r, w in list(kept.items())[:10])
+        if not plan["delete"]:
+            return messagebox.showinfo("Excluir efeitos", "Nada para apagar: todos ainda são usados em algum lugar."
+                                       + kept_txt, parent=self)
+        names = [short(r) for r in plan["delete"]]
+        lst = ", ".join(names[:25]) + (f" e mais {len(names) - 25}" if len(names) > 25 else "")
+        n_files = sum(len(v) for v in plan["delete"].values())
+        msg = (f"Apagar {len(names)} efeito(s) de {char.display} ({n_files} arquivo(s))?\n\n{lst}")
+        if plan["packages"]:
+            msg += f"\n\nA entrada deles também sai de {len(plan['packages'])} pacote(s)."
+        if kept:
+            msg += f"\n\nFicam (o jogo ainda usa, mesmo marcados como 'Não usado'):{kept_txt}"
+        msg += "\n\nTudo vai para os backups antes (Ajuda › Abrir backups)."
+        if not messagebox.askyesno("Excluir efeitos", msg, icon="warning", parent=self):
+            return
+        try:
+            done = ops.delete_effects(char, plan)
+        except Exception as ex:  # noqa: BLE001
+            return messagebox.showerror("Excluir efeitos", str(ex), parent=self)
+        self.reload_character(char)
+        self.status(f"{done['effects']} efeito(s) apagado(s) ({done['files']} arquivo(s), {done['packages']} pacote(s) "
+                    "atualizados) — backup em tools/MUAStudio/backups")
 
     def _ctx_for_item(self, tree, iid, act) -> tuple:
         """Contexto (personagem, poder, arquivo...) e escopo do item da lista em que se clicou."""
@@ -1738,8 +2043,7 @@ class App(th.ctk.CTk):
                 reloaded += 1
             if new is not None and getattr(t, "char", None) is not None and t.char.name.lower() == name and t.char.proj is p:
                 t.char = new
-        for tid in self.tabs.tabs():
-            w = self.nametowidget(tid)
+        for w in self.all_tabs():
             if isinstance(w, SheetTab) and w.char.name.lower() == name and w.char.proj is p:
                 if new is not None:
                     w.char = new
@@ -1755,7 +2059,7 @@ class App(th.ctk.CTk):
 
     def show_welcome(self):
         if str(self.welcome) not in self.tabs.tabs():
-            self.tabs.insert(0, self.welcome, text="Início", image=th.dot(ACCENT, 14, 7), compound="left")
+            self.tabs.insert(0, self.welcome, text="Início", image=th.icon_photo("house", 14, ACCENT), compound="left")
         self.tabs.select(self.welcome)
 
     # ---- arvore de arquivos -------------------------------------------------------------------
@@ -1796,12 +2100,48 @@ class App(th.ctk.CTk):
 
     # ---- abas -------------------------------------------------------------------------------------
     def editors(self) -> list[EditorTab]:
-        return [w for w in (self.nametowidget(t) for t in self.tabs.tabs()) if isinstance(w, EditorTab)]
+        return [w for w in self.all_tabs() if isinstance(w, EditorTab)]
+
+    def front_tab(self):
+        """O que está na frente do usuário: a janela solta em que ele está ou a aba escolhida no meio."""
+        w = self.floats.front if hasattr(self, "floats") else None
+        if w is not None:
+            return w
+        sel = self.tabs.select()
+        return self.nametowidget(sel) if sel else None
 
     def current(self) -> EditorTab | None:
+        """Arquivo em que o usuário está (Salvar, Localizar, Ajuda do poder... agem nele)."""
+        w = self.front_tab()
+        return w if isinstance(w, EditorTab) else None
+
+    def main_editor(self) -> EditorTab | None:
+        """Arquivo aberto no meio da janela principal: é dele que a Estrutura e os Problemas falam."""
         sel = self.tabs.select()
         w = self.nametowidget(sel) if sel else None
         return w if isinstance(w, EditorTab) else None
+
+    def focus_tab(self, w):
+        """Mostra uma aba já aberta, onde ela estiver (meio, lado ou janela própria)."""
+        if w in self.floats:
+            return self.floats.show(w)
+        self.nb_of(w).select(w)
+        self._raise_main()
+
+    def _raise_main(self):
+        """Algo abriu no meio a pedido de uma janela solta: a principal vem para a frente."""
+        if self.floats.front is not None:
+            self.floats.front = None
+            self.lift()
+            self.focus_force()
+
+    def drop_tab(self, w):
+        """Tira a aba (ou a janela própria dela) e destrói."""
+        if w in self.floats:
+            self.floats.forget(w)
+        else:
+            self.nb_of(w).forget(w)
+        w.destroy()
 
     def open_file(self, path: str | None, search: str | None = None) -> EditorTab | None:
         if not path:
@@ -1809,7 +2149,7 @@ class App(th.ctk.CTk):
         target = pj.binary_of(path) if pj.is_editable(path) else path
         for tab in self.editors():
             if os.path.normcase(tab.path) == os.path.normcase(target):
-                self.tabs.select(tab)
+                self.focus_tab(tab)
                 if search:
                     tab.goto_regex(search)
                 return tab
@@ -1820,6 +2160,7 @@ class App(th.ctk.CTk):
             return None
         self.tabs.add(tab, text=os.path.basename(tab.path), image=self._tab_icon(tab.path), compound="left")
         self.tabs.select(tab)
+        self._raise_main()
         self.update_tab_title(tab)
         if search:
             self.after(30, lambda: tab.goto_regex(search))
@@ -1836,8 +2177,12 @@ class App(th.ctk.CTk):
         return th.dot(th.FAINT, 14, 7)
 
     def update_tab_title(self, tab: EditorTab):
+        text = ("● " if tab.modified else "") + os.path.basename(tab.path)
         try:
-            self.tabs.tab(tab, text=("● " if tab.modified else "") + os.path.basename(tab.path))
+            if tab in self.floats:
+                self.floats.title(tab, text)
+            else:
+                self.tabs.tab(tab, text=text)
         except tk.TclError:
             pass
         self.update_dirty_count()
@@ -1850,47 +2195,160 @@ class App(th.ctk.CTk):
         """Escolha do usuário: lembra no settings.json e aplica na hora."""
         self._outline_wanted = on
         th.set_setting("outline_open", on)
-        self._show_outline(self.current() is not None, force=True)
+        self._show_outline(self.main_editor() is not None, force=True)
 
     def _show_outline(self, on: bool, force: bool = False):
-        """'Estrutura do arquivo' fica SEMPRE aberta (em qualquer aba; sem arquivo ela mostra um aviso), até o usuário
-        fechar pelo X do cabeçalho. Fechada, o botão 'Estrutura' no canto reabre. A escolha fica no settings.json."""
+        """Painel da direita: a aba 'Estrutura' (só com um arquivo aberto no meio, até o usuário fechar pelo X) e os
+        módulos postos ao lado. Sem nenhum dos dois o painel some. A escolha da Estrutura fica no settings.json."""
         if not force:
             self.fill_outline()
-        on = self._outline_wanted
-        # botão de reabrir: sempre que a estrutura estiver escondida
-        if not self._outline_wanted:
-            self.outline_open_btn.place(relx=1.0, y=1, anchor="ne", x=-4)
+        on = on and self._outline_wanted
+        if on:
+            self.outline_open_btn.place_forget()
+        elif self.main_editor() is not None:
+            self.outline_open_btn.place(relx=1.0, y=1, anchor="ne", x=-th.px(40))
             self.outline_open_btn.lift()
         else:
             self.outline_open_btn.place_forget()
-        if on == self._right_shown and not force:
-            return
-        self._right_shown = on
-        pw = self._main_pw
-        if on:
-            if str(self._right_pane) not in [str(p) for p in pw.panes()]:
-                pw.add(self._right_pane, weight=0)
+        has = str(self._outline_page) in self.side.tabs()
+        if on and not has:
+            args = dict(text="Estrutura", image=th.icon_photo("tree", 14, th.SYN_BLOCK), compound="left")
+            self.side.insert(0, self._outline_page, **args) if self.side.tabs() else self.side.add(self._outline_page, **args)
+        elif has and not on:
+            self.side.forget(self._outline_page)
+        pw, shown = self._main_pw, bool(self.side.tabs())
+        inside = str(self.side) in [str(p) for p in pw.panes()]
+        wide = any(str(w) != str(self._outline_page) for w in self.side.tabs())
+        changed = shown != inside or wide != getattr(self, "_side_wide", None)
+        self._right_shown, self._side_wide = shown, wide
+        if shown and not inside:
+            pw.add(self.side, weight=0)
+        elif inside and not shown:
+            pw.forget(self.side)
+        if shown and changed:
             self._place_outline_sash()
-        elif str(self._right_pane) in [str(p) for p in pw.panes()]:
-            pw.forget(self._right_pane)
 
     def _place_outline_sash(self, tries=0):
-        """Dá ~300 px à estrutura; repete até o Tk aplicar (antes ela ficava com 3 px, praticamente invisível)."""
+        """Largura do painel da direita: ~300 px para a estrutura, quase metade da tela para um módulo."""
         pw = self._main_pw
-        if not self._right_shown or len(pw.panes()) < 3:
+        panes = [str(p) for p in pw.panes()]
+        if not self._right_shown or str(self.side) not in panes or len(panes) < 2:
             return
+        sash = len(panes) - 2   # com a lista recolhida só existe esta divisória
         total = pw.winfo_width()
-        want = max(total // 2, total - th.px(300))
+        side = max(th.px(520), int(total * .42)) if self._side_wide else th.px(300)
+        want = max(int(total * .4), total - side)
         try:
-            pw.sashpos(1, want)
+            pw.sashpos(sash, want)
         except tk.TclError:
             pass
-        if tries < 12 and self._right_pane.winfo_width() < th.px(200):
+        if tries < 12 and abs(self.side.winfo_width() - (total - want)) > th.px(24):
             self.after(80, lambda: self._place_outline_sash(tries + 1))
 
+    # ---- arrastar abas entre o meio e o lado ----------------------------------------------------
+    def _movable(self, w) -> bool:
+        return w is not None and (self.dock.find(w) is not None or isinstance(w, (SheetTab, extras.HerostatTab, extras.NpcstatTab)))
+
+    def _detachable(self, w) -> bool:
+        return self._movable(w) or isinstance(w, EditorTab)
+
+    def detach_current(self):
+        """Aba da frente numa janela própria; se já está numa, volta para as abas."""
+        w = self.front_tab()
+        if w in self.floats:
+            return self.move_tab(w, docking.CENTER)
+        if not self._detachable(w):
+            return self.status("Abra uma ficha, um arquivo ou um módulo: esta aba fica sempre na janela principal")
+        self.move_tab(w, docking.WINDOW)
+
+    def move_tab(self, w, place: str):
+        """Leva uma aba para o meio ("tab"), para o lado ("side") ou para uma janela própria ("window")."""
+        pg = self.dock.find(w)
+        if pg is not None:
+            return self.dock.move(pg, place)
+        if w in self.floats:
+            if place != docking.WINDOW:
+                self.floats.attach(w, self.side if place == docking.SIDE else self.tabs)
+            return
+        if place == docking.WINDOW:
+            return self.floats.detach(w, self.nb_of(w))
+        dst = self.side if place == docking.SIDE else self.tabs
+        src = self.tabs if dst is self.side else self.side
+        if str(w) not in src.tabs():
+            return
+        opts = {k: src.tab(w, k) for k in ("text", "image", "compound")}
+        src.forget(w)
+        dst.add(w, **opts)
+        w.tkraise()
+        dst.select(w)
+        self.dock.on_change()
+
+    def dock_all(self):
+        n = self.dock.attach_all()
+        for w in self.floats:
+            self.floats.attach(w, self.tabs)
+            n += 1
+        self.status(f"{n} janela(s) agora em abas" if n else "Nenhuma aba em janela separada")
+
+    def _tab_drag(self, e):
+        d = getattr(self, "_drag_tab", None)
+        if not d or abs(e.y - d["y"]) < th.px(28) and not d.get("on"):
+            return
+        d["on"] = True
+        x = self._main_pw.winfo_pointerx() - self._main_pw.winfo_rootx()
+        W, H = self._main_pw.winfo_width(), self._main_pw.winfo_height()
+        px_, py_ = self.winfo_pointerx() - self.winfo_rootx(), self.winfo_pointery() - self.winfo_rooty()
+        out = not (0 <= px_ < self.winfo_width() and 0 <= py_ < self.winfo_height())
+        d["to"] = docking.WINDOW if out else docking.SIDE if x > W * .6 else docking.CENTER
+        if not out and not self._movable(d["w"]):   # arquivo fica no meio: só sai para uma janela própria
+            d["to"] = None
+            if "mark" in d:
+                d.pop("mark").destroy()
+            return
+        if "mark" not in d:
+            d["mark"] = tk.Label(self, bg=SEL, fg=th.SEL_FG, font=th.UI_B, highlightthickness=2, highlightbackground=ACCENT)
+        side = d["to"] == docking.SIDE
+        d["mark"].configure(text="Soltar em nova janela" if out else "Soltar ao lado" if side else "Soltar no meio")
+        d["mark"].place(in_=self._main_pw, x=int(W * (.6 if side else .25)), y=th.px(40), width=int(W * (.4 if side else .35)),
+                        height=H - th.px(40))
+        d["mark"].lift()
+
+    def _tab_drop(self, _e):
+        d, self._drag_tab = getattr(self, "_drag_tab", None), None
+        if not d or not d.get("on"):
+            return
+        if "mark" in d:
+            d["mark"].destroy()
+        if d.get("to"):
+            self.move_tab(d["w"], d["to"])
+
     def _tab_changed(self):
-        tab = self.current()
+        tab = self.main_editor()
+        if not hasattr(self, "floats"):
+            return
+        sel = self.tabs.select()
+        if sel and self._detachable(self.nametowidget(sel)):
+            self.detach_btn.place(relx=1.0, y=1, anchor="ne", x=-th.px(4))
+            self.detach_btn.lift()
+        else:
+            self.detach_btn.place_forget()
+        self._list_for_tab()
+        self.statusbar.show_editor(tab is not None)
+        shown = str(self._prob_pane) in [str(p) for p in self._center_pw.panes()]
+        if tab is not None and not shown:   # "Problemas no arquivo" só existe com um arquivo aberto
+            self._center_pw.add(self._prob_pane, weight=1)
+            self.after_idle(lambda: self.set_problems_open(self._prob_open))
+        elif tab is None and shown:
+            self._center_pw.forget(self._prob_pane)
+        sel = self.tabs.select()
+        if sel == str(self.welcome) and getattr(self, "_home_old", False):
+            self._home_old = False
+            self.after_idle(lambda: self._build_welcome(self.welcome))
+        page = next((k for k in self._area_pages if str(self.area_frames.get(k)) == sel), None)
+        if page:
+            self.actbar.set_active(page)
+        elif self.actbar.active in self._area_pages:
+            self.actbar.set_active("files" if self.left.select() == str(self.area_frames["files"]) else "chars")
         self._show_outline(tab is not None)
         if tab:
             self.show_tab_info(tab)
@@ -1916,17 +2374,20 @@ class App(th.ctk.CTk):
             if isinstance(w, SheetTab):
                 w.update_crumb()
                 if w.sel_talent:
-                    w._select()  # volta o poder selecionado da ficha para a toolbar
+                    w.show_ctx()  # volta o poder selecionado da ficha para a toolbar
                 else:
                     self.set_ctx(actions.Ctx(char=w.char))
 
     def _tab_at(self, e):
+        nb = e.widget
         try:
-            return self.nametowidget(self.tabs.tabs()[self.tabs.index(f"@{e.x},{e.y}")])
+            return self.nametowidget(nb.tabs()[nb.index(f"@{e.x},{e.y}")])
         except (tk.TclError, IndexError):
             return None
 
     def _close_widget(self, w) -> bool:
+        if w is not None and not w.winfo_exists():   # já fechou (outro clique no x que estava na fila)
+            return True
         if isinstance(w, EditorTab):
             return self.close_tab(w)
         if isinstance(w, (extras.HerostatTab, extras.NpcstatTab)) and w.dirty:
@@ -1934,22 +2395,63 @@ class App(th.ctk.CTk):
                                save_label="Salvar")
             if r == "cancel" or (r == "save" and not w.save()):
                 return False
-        if w is not None:
-            self.tabs.forget(w)
+        if w is self._outline_page:
+            self.set_outline_wanted(False)
+            return True
+        pg = self.dock.find(w) if w is not None else None
+        if pg is not None:
+            return self.dock.close(pg)
+        if isinstance(w, SheetTab) and w.pending_fine() and not messagebox.askyesno(
+                "Ajuste fino", "Há ajustes finos ainda não aplicados nesta ficha:\n\n" + "\n".join(w.pending_fine())
+                + "\n\nFechar e descartar esses ajustes?", parent=self):
+            return False
+        if w in self.floats:
+            self.drop_tab(w)
+        elif w is not None:
+            self.nb_of(w).forget(w)
+            self.dock.on_change()
         return True
 
+    def _close_clicked(self, w):
+        try:
+            self._close_widget(w)
+        finally:
+            self._closing = None
+
+    def nb_of(self, w):
+        """Em qual das duas barras de abas (meio ou lado) esta aba está."""
+        return self.side if str(w) in self.side.tabs() else self.tabs
+
+    def all_tabs(self) -> list:
+        """Abas do meio, do lado e as que estão em janela própria."""
+        return [self.nametowidget(t) for t in (*self.tabs.tabs(), *self.side.tabs())] + list(getattr(self, "floats", ()))
+
     def _tab_press(self, e):
-        if "tabclose" in str(self.tabs.identify(e.x, e.y)):
-            w = self._tab_at(e)
-            self.after_idle(lambda: self._close_widget(w))
+        w = self._tab_at(e)
+        self._drag_tab = None
+        if "tabclose" in str(e.widget.identify(e.x, e.y)):
+            if w is not None and w is not self._closing:   # um pedido por vez: o x de novo enquanto fecha não conta
+                self._closing = w
+                self.after_idle(lambda: self._close_clicked(w))
             return "break"
+        if self._detachable(w):
+            self._drag_tab = {"w": w, "y": e.y}
 
     def _tab_menu(self, e):
         w = self._tab_at(e)
         if w is None:
             return
-        self.tabs.select(w)
+        side = e.widget is self.side
+        e.widget.select(w)
         m = tk.Menu(self, tearoff=0)
+        if self._movable(w):
+            if side:
+                m.add_command(label="Trazer para o meio", command=lambda: self.move_tab(w, docking.CENTER))
+            else:
+                m.add_command(label="Abrir ao lado", command=lambda: self.move_tab(w, docking.SIDE))
+        if self._detachable(w):
+            m.add_command(label="Abrir em nova janela", accelerator="Ctrl+Shift+N", command=lambda: self.move_tab(w, docking.WINDOW))
+            m.add_separator()
         m.add_command(label="Fechar", accelerator="Ctrl+W", command=lambda: self._close_widget(w))
         m.add_command(label="Fechar as outras", command=lambda: self.close_many(keep=w))
         m.add_command(label="Fechar todas", command=self.close_many)
@@ -1959,9 +2461,8 @@ class App(th.ctk.CTk):
         m.tk_popup(e.x_root, e.y_root)
 
     def close_many(self, keep=None):
-        for t in self.tabs.tabs():
-            w = self.nametowidget(t)
-            if w is not keep and not self._close_widget(w):
+        for w in self.all_tabs():
+            if w not in self.floats and w is not keep and w is not self.welcome and w is not self._outline_page and not self._close_widget(w):
                 break
 
     def _tab_middle(self, e):
@@ -1970,14 +2471,37 @@ class App(th.ctk.CTk):
         except tk.TclError:
             return
         w = self.nametowidget(self.tabs.tabs()[idx])
-        if isinstance(w, EditorTab):
-            self.close_tab(w)
+        if w is not self.welcome:
+            self._close_widget(w)
+
+    def warm_refs(self, proj, tab: EditorTab):
+        """Lê aos poucos o que a verificação de powerstyle precisa e então completa os avisos das abas que esperam."""
+        jobs = self.__dict__.setdefault("_warm", {})
+        if proj in jobs:
+            jobs[proj].add(tab)
+            return
+        jobs[proj] = {tab}
+        steps = proj.warm_refs()
+
+        def go():
+            end = time.perf_counter() + .012   # menos que um quadro: a janela segue respondendo
+            while time.perf_counter() < end:
+                if next(steps, self) is self:
+                    for t in jobs.pop(proj):
+                        if t.winfo_exists() and t._job is None:   # com digitação pendente ela mesma atualiza
+                            t.refresh(wait=False)
+                    return
+            self.after(4, go)
+        self.after(30, go)
 
     def show_tab_info(self, tab: EditorTab):
         p = self.ptree
-        p.delete(*p.get_children())
-        for ln, kind, msg in tab.problems[:500]:
-            p.insert("", "end", values=(f"Lin {ln}", kind.upper(), msg), tags=(kind,))
+        rows = tab.problems[:500]
+        if rows != getattr(p, "_mua_rows", None) or len(rows) != len(p.get_children()):
+            p.delete(*p.get_children())
+            for ln, kind, msg in rows:
+                p.insert("", "end", values=(f"Lin {ln}", kind.upper(), msg), tags=(kind,))
+            p._mua_rows = list(rows)
         ne = sum(1 for x in tab.problems if x[1] == "erro")
         self._prob_counts(ne, len(tab.problems) - ne)
         self.fill_outline()
@@ -2008,6 +2532,9 @@ class App(th.ctk.CTk):
             self.set_problems_open(True)  # abre sozinho quando há erro
         self.prob_hint.configure(text="Clique em um item para ir até a linha" if ne or nw else
                                  "Nenhum problema. Erros de ';' e de chaves aparecem aqui enquanto você digita.")
+        if getattr(self, "_prob_shown", None) == (ne, nw, th.MODE):   # nada mudou: não repinta a cada tecla
+            return
+        self._prob_shown = (ne, nw, th.MODE)
         self.err_chip.configure(text=f"{ne} erro" + ("" if ne == 1 else "s"))
         self.warn_chip.configure(text=f"{nw} aviso" + ("" if nw == 1 else "s"))
         th.chip_recolor(self.err_chip, "err" if ne else "dim")
@@ -2015,16 +2542,13 @@ class App(th.ctk.CTk):
         self.statusbar.set_kind("err" if ne else "warn" if nw else "ok")
 
     def fill_outline(self):
-        o = self.otree
-        o.delete(*o.get_children())
-        tab = self.current()
+        tab = self.main_editor()
         if not tab:
-            o.insert("", "end", text="Nenhum arquivo aberto.", tags=("other",))
-            return
+            return self._put_outline(None, [("Nenhum arquivo aberto.", None, "other")])
         if tab.tree is None:
-            o.insert("", "end", text="Sem blocos para listar (arquivo de texto ou com erro de sintaxe).", tags=("other",))
-            return
+            return self._put_outline(tab, [("Sem blocos para listar (arquivo de texto ou com erro de sintaxe).", None, "other")])
         q = self.outline_filter.get().lower().strip()
+        rows = []
         for n in tab.tree.children:
             label = n.get("name") or n.get("filename") or n.get("descname") or ""
             text = (label if n.name == "FightMove" else f"{n.name}   {label}") if label else n.name
@@ -2038,10 +2562,29 @@ class App(th.ctk.CTk):
             if q and q not in text.lower():
                 continue
             kind = n.name if n.name in ("FightMove", "talent") else "other"
-            color = {"FightMove": th.SYN_BLOCK, "talent": th.SYN_KEY}.get(kind, th.FAINT)
-            o.insert("", "end", text=text, values=(n.line,), tags=(kind,), image=th.mark(color, 14, 6))
-        if q and not o.get_children():
-            o.insert("", "end", text=f"Nada com \u201c{q}\u201d neste arquivo.", tags=("other",))
+            rows.append((text, n.line, kind))
+        if q and not rows:
+            rows.append((f"Nada com \u201c{q}\u201d neste arquivo.", None, "other"))
+        self._put_outline(tab, rows)
+
+    def _put_outline(self, tab, rows):
+        """Troca as linhas da estrutura. Os mesmos blocos no mesmo arquivo: só acerta os números de linha
+        (não pisca, não perde a seleção nem a rolagem enquanto se digita)."""
+        o = self.otree
+        ids, old, key = o.get_children(), getattr(o, "_mua_rows", None), (str(tab), th.MODE)
+        if old and old[0] == key and len(ids) == len(rows) and [r[0::2] for r in old[1]] == [r[0::2] for r in rows]:
+            for iid, a, b in zip(ids, old[1], rows):
+                if a[1] != b[1]:
+                    o.item(iid, values=(b[1],))
+        else:
+            o.delete(*ids)
+            for text, line, kind in rows:
+                if line is None:
+                    o.insert("", "end", text=text, tags=(kind,))
+                else:
+                    color = {"FightMove": th.SYN_BLOCK, "talent": th.SYN_KEY}.get(kind, th.FAINT)
+                    o.insert("", "end", text=text, values=(line,), tags=(kind,), image=th.mark(color, 14, 6))
+        o._mua_rows = (key, rows)
 
     def _outline_menu(self, e):
         iid = self.otree.identify_row(e.y)
@@ -2060,7 +2603,7 @@ class App(th.ctk.CTk):
         m.tk_popup(e.x_root, e.y_root)
 
     def _outline_action(self, what: str):
-        tab = self.current()
+        tab = self.main_editor()
         sel = self.otree.selection()
         if not tab or not sel:
             return
@@ -2074,7 +2617,7 @@ class App(th.ctk.CTk):
 
     def _outline_select(self, _e):
         sel = self.otree.selection()
-        tab = self.current()
+        tab = self.main_editor()
         if sel and tab:
             v = self.otree.item(sel[0], "values")
             if v:
@@ -2082,7 +2625,7 @@ class App(th.ctk.CTk):
 
     def _prob_select(self, _e):
         sel = self.ptree.selection()
-        tab = self.current()
+        tab = self.main_editor()
         if sel and tab:
             tab.goto_line(int(re.sub(r"\D", "", str(self.ptree.item(sel[0], "values")[0]))))
 
@@ -2101,7 +2644,7 @@ class App(th.ctk.CTk):
     def save_all(self):
         for tab in self.editors():
             if tab.modified and not tab.save():
-                self.tabs.select(tab)
+                self.focus_tab(tab)
                 break
 
     def reload_current(self):
@@ -2130,15 +2673,14 @@ class App(th.ctk.CTk):
                                      "O que fazer antes de fechar?")
             if r == "cancel" or (r == "save" and not tab.save()):
                 return False
-        self.tabs.forget(tab)
-        tab.destroy()
+        self.drop_tab(tab)
         self.update_dirty_count()
         return True
 
     def close_current(self):
-        tab = self.current()
-        if tab:
-            self.close_tab(tab)
+        w = self.front_tab()
+        if w is not None and w is not self.welcome:
+            self._close_widget(w)
 
     def quit_app(self):
         dirty = [t for t in self.editors() if t.modified]
@@ -2151,8 +2693,14 @@ class App(th.ctk.CTk):
             if r == "save":
                 for t in dirty:
                     if not t.save():
-                        self.tabs.select(t)
+                        self.focus_tab(t)
                         return
+        for w in self.all_tabs():
+            if isinstance(w, SheetTab) and w.pending_fine() and not self._close_widget(w):
+                return
+        for pg in list(self.dock.pages):   # cada módulo aberto pergunta pelas alterações dele
+            if not self.dock.close(pg):
+                return
         self.destroy()
 
     def set_language(self, code: str):
@@ -2236,6 +2784,33 @@ class App(th.ctk.CTk):
         os.makedirs(self.proj.backup_dir, exist_ok=True)
         os.startfile(self.proj.backup_dir)
 
+    def fine_tune(self, char, talent):
+        """Ajuste fino do poder: pela Ficha quando ela já está aberta, senão a janela sozinha."""
+        for w in self.all_tabs():
+            if isinstance(w, SheetTab) and w.char.name == char.name:
+                return w.open_fine(talent)
+        from creator.powers_ui import FineTuneDialog
+
+        def done(written):
+            try:
+                extras.reload_tabs(self, written)
+            except Exception:  # noqa: BLE001
+                pass
+            self.reload_character(char)
+            self.status(f"{char.display}: ajuste fino de {talent} gravado em {len(written)} arquivo(s), com backup")
+        try:
+            FineTuneDialog(self, char, talent, on_done=done)
+        except Exception as e:  # noqa: BLE001
+            messagebox.showerror("Ajuste fino", str(e), parent=self)
+
+    def open_restore(self, char=None):
+        """Janela 'Backups e restauração' (opcionalmente já filtrada num personagem)."""
+        import restaurar_ui
+        try:
+            restaurar_ui.open_window(self, char)
+        except Exception as e:  # noqa: BLE001
+            messagebox.showerror("Backups e restauração", str(e), parent=self)
+
     def open_var(self, var: str, char: pj.Character | None):
         rx = r"^\s*name\s*=\s*" + re.escape(var) + r"\s*;"
         paths = [char.talents_path] if char and char.talents_path else []
@@ -2278,42 +2853,111 @@ class App(th.ctk.CTk):
             self.status("Cores do arquivo: abra um efeito ou um powerstyle no editor primeiro")
 
     # ---- barra de atividades ---------------------------------------------------------------------
+    def pick_area(self, key: str):
+        """Clique na barra: a área que já está aberta à esquerda recolhe a lista; clicar de novo mostra."""
+        if key in ("chars", "files") and self.actbar.active == key and self._list_shown():
+            return self.toggle_list()
+        self.set_area(key)
+
     def set_area(self, key: str):
         f = self.area_frames.get(key)
+        if f is None and key in getattr(self, "_area_pages", {}):
+            f = self._build_settings_panel(self.tabs) if key == "settings" else self._build_area_cards(key, self._area_pages[key][0])
+            self.area_frames[key] = f
         if f is None:
             return
-        self.left.select(f)
         self.actbar.set_active(key)
+        if key in self._area_pages:
+            if str(f) not in self.tabs.tabs():
+                title, icon = self._area_pages[key]
+                self.tabs.add(f, text=title, image=th.icon_photo(icon, 14, ACCENT), compound="left")
+            self.tabs.select(f)
+            return
+        self.left.select(f)
+        if hasattr(self, "dock"):
+            self._set_list_hidden(False)
+        self._show_list(True)
+
+    # ---- lista de personagens: fixa (padrão) ou só na área Elenco ---------------------------------
+    def set_list_pinned(self, on: bool):
+        self.list_pinned = on
+        th.set_setting("list_pinned", on)
+        self.pin_btn.configure(text=th.glyph("lock" if on else "lock_open"), fg=ACCENT if on else DIM)
+        self.status("Os personagens ficam na esquerda em qualquer aba" if on else
+                    "A lista sai quando um módulo estiver na frente; clique em Elenco para mostrar")
+        self._list_for_tab()
+
+    def _list_for_tab(self):
+        sel = self.tabs.select()
+        w = self.nametowidget(sel) if sel else None
+        self._show_list(not self.list_hidden and (self.list_pinned or self.dock.find(w) is None))
+
+    def _list_shown(self) -> bool:
+        return str(self._left_pane) in [str(p) for p in self._main_pw.panes()]
+
+    def _set_list_hidden(self, on: bool):
+        if on != self.list_hidden:
+            self.list_hidden = on
+            th.set_setting("list_hidden", on)
+
+    def toggle_list(self):
+        """Recolhe ou mostra a coluna dos personagens: o meio ocupa a largura toda. Fica assim na próxima abertura."""
+        on = not self._list_shown()
+        self._set_list_hidden(not on)
+        self._show_list(on)
+        if not on:
+            self.status("Lista recolhida. Para mostrar: clique em Elenco ou Ctrl+B")
+
+    def _show_list(self, on: bool):
+        pw = getattr(self, "_main_pw", None) if hasattr(self, "dock") else None
+        if pw is None:   # a janela ainda está sendo montada
+            return
+        shown = str(self._left_pane) in [str(p) for p in pw.panes()]
+        if on and not shown:
+            pw.insert(0, self._left_pane, weight=0)
+            pw.sashpos(0, self._list_width)   # já na largura certa: a tela só se arruma uma vez
+            self.after(30, lambda: (pw.sashpos(0) != self._list_width and pw.sashpos(0, self._list_width),
+                                    self._place_outline_sash()))
+        elif shown and not on:
+            self._list_width = max(self._left_pane.winfo_width(), th.px(240))
+            pw.forget(self._left_pane)
+            self.after(30, self._place_outline_sash)
 
     def _build_area_cards(self, key: str, title: str):
-        """Painel de uma área: um card por ferramenta; o clique chama a mesma ação do registro."""
-        f = tk.Frame(self.left, bg=PANEL)
-        th.area_title(f, title)
-        sf = th.ScrollFrame(f, bg=PANEL)
+        """Página de uma área: um cartão por ferramenta; o clique chama a mesma ação do registro."""
+        f = tk.Frame(self.tabs, bg=BG)
+        sf = th.ScrollFrame(f, bg=BG)
         sf.pack(fill="both", expand=True)
+        box = tk.Frame(sf.inner, bg=BG)
+        box.pack(fill="both", expand=True, padx=th.px(20), pady=th.px(16))
+        tk.Label(box, text=title, font=th.H3, bg=BG, fg=th.STRONG, anchor="w").pack(fill="x", pady=(0, th.px(12)))
+        grid = th.CardGrid(box, minw=th.px(250))
+        grid.pack(fill="x")
         for aid, name, desc in actions.AREA_CARDS[key]:
             a = actions.REGISTRY[aid]
-            cd = th.card(sf.inner, bg=th.SURFACE, hover=th.HOVER, command=lambda a=a: a.run(self, self.current_ctx()))
-            cd.pack(fill="x", padx=10, pady=(0, 8))
-            head = tk.Frame(cd, bg=th.SURFACE)
-            head.pack(fill="x", padx=th.px(12), pady=(th.px(10), 0))
-            tk.Label(head, text=name, font=th.UI_B, bg=th.SURFACE, fg=FG, anchor="w").pack(side="left")
+            cd = th.card(grid, bg=PANEL, hover=th.HOVER, command=lambda a=a: a.run(self, self.current_ctx()))
+            head = tk.Frame(cd, bg=PANEL)
+            head.pack(fill="x", padx=th.px(14), pady=(th.px(12), 0))
+            tk.Label(head, text=th.glyph(actions.AREA_ICONS.get(aid, "package")), font=th.ICON_L, bg=PANEL, fg=ACCENT).pack(side="left")
+            tk.Label(head, text=name, font=th.UI_B, bg=PANEL, fg=FG, anchor="w").pack(side="left", padx=(th.px(10), 0))
             if a.shortcut:
-                tk.Label(head, text=a.shortcut, font=th.MONO_XS, bg=th.SURFACE, fg=DIM).pack(side="right")
-            d = tk.Label(cd, text=desc, font=th.UI_S, bg=th.SURFACE, fg=DIM, anchor="w", justify="left")
-            d.pack(fill="x", padx=th.px(12), pady=(th.px(3), th.px(10)))
-            cd.bind("<Configure>", lambda e, d=d: d.configure(wraplength=max(th.px(120), e.width - th.px(28))), add="+")
+                tk.Label(head, text=a.shortcut, font=th.MONO_XS, bg=PANEL, fg=DIM).pack(side="right")
+            d = tk.Label(cd, text=desc, font=th.UI_S, bg=PANEL, fg=DIM, anchor="nw", justify="left", height=3)
+            d.pack(fill="x", padx=th.px(14), pady=(th.px(6), th.px(10)))
+            cd.bind("<Configure>", lambda e, d=d: d.configure(wraplength=max(th.px(120), e.width - th.px(32))), add="+")
             th.tooltip(cd._canvas, f"{a.text()}  ({desc})")
+            grid.add(cd)
         return f
 
     def _build_settings_panel(self, parent):
         """Ajustes: tema, idioma, backups, reler o herostat e o insight.exe do Alchemy (usado pelo Criador)."""
         f = tk.Frame(parent, bg=PANEL)
-        th.area_title(f, "Ajustes")
+        tk.Label(f, text="Ajustes", font=th.H3, bg=PANEL, fg=th.STRONG, anchor="w").pack(fill="x", padx=th.px(20), pady=(th.px(16), 0))
         sf = th.ScrollFrame(f, bg=PANEL)  # o painel é mais alto que telas pequenas: rola em vez de cortar
         sf.pack(fill="both", expand=True)
         body = tk.Frame(sf.inner, bg=PANEL)
-        body.pack(fill="both", expand=True, padx=th.px(12), pady=(0, th.px(12)))
+        body.pack(anchor="w", padx=th.px(20), pady=(0, th.px(20)))
+        tk.Frame(body, bg=PANEL, width=th.px(620), height=1).pack()   # coluna de leitura: não estica na tela larga
 
         def section(text):
             tk.Label(body, text=text, font=th.UI_SB, bg=PANEL, fg=FG, anchor="w").pack(fill="x", pady=(th.px(10), th.px(4)))
@@ -2327,6 +2971,7 @@ class App(th.ctk.CTk):
             th.Radio(body, text=label, variable=self.lang_var, value=code, command=lambda c=code: self.set_language(c)).pack(
                 anchor="w", pady=2)
         section("Projeto")
+        th.ToolButton(body, "Backups e restauração...", None, self.open_restore, bg=PANEL).pack(fill="x", pady=(0, th.px(6)))
         th.ToolButton(body, "Abrir pasta de backups", "folder", self.open_backups, bg=PANEL).pack(fill="x", pady=(0, th.px(6)))
         th.ToolButton(body, "Reler o herostat", None, self.reload_project, bg=PANEL).pack(fill="x")
         section("Pastas padrão")
@@ -2353,6 +2998,8 @@ class App(th.ctk.CTk):
         body.bind("<Configure>", lambda e: self.insight_lbl.configure(wraplength=max(th.px(120), e.width - th.px(8))), add="+")
         th.ToolButton(body, "Escolher insight.exe...", None, self.pick_insight, bg=PANEL).pack(fill="x", pady=(th.px(6), 0))
         self._show_insight()
+        section("Blender (Conversor)")
+        th.ToolButton(body, "Integração com o Blender...", None, self.blender_setup, bg=PANEL).pack(fill="x")
         return f
 
     def _build_preview_settings(self, body, section):
@@ -2462,7 +3109,8 @@ class App(th.ctk.CTk):
             found = viewer.find_insight(saved)
         except Exception:
             found = saved if saved and os.path.isfile(saved) else ""
-        self.insight_lbl.configure(text=found or "Não encontrado: o Criador usa o insight.exe para mostrar a skin em 3D.")
+        if self.insight_lbl is not None:
+            self.insight_lbl.configure(text=found or "Não encontrado: o Criador usa o insight.exe para mostrar a skin em 3D.")
 
     def pick_insight(self):
         """Mesmo dado que o Criador grava em creator/settings.json (chave 'insight'); o resto do arquivo é mantido."""
@@ -2489,13 +3137,12 @@ class App(th.ctk.CTk):
     def open_herostat(self):
         if not self.proj.herostat_path:
             return self.status("Esta pasta não tem data/herostat")
-        for t in self.tabs.tabs():
-            w = self.nametowidget(t)
+        for w in self.all_tabs():
             if isinstance(w, extras.HerostatTab):
-                self.tabs.select(w)
+                self.focus_tab(w)
                 return w
         w = extras.HerostatTab(self)
-        self.tabs.add(w, text="Herostat do jogo", image=th.dot(th.SYN_KEY, 14, 7), compound="left")
+        self.tabs.add(w, text="Herostat", image=th.icon_photo("database", 14, ACCENT), compound="left")
         self.tabs.select(w)
         return w
 
@@ -2513,17 +3160,16 @@ class App(th.ctk.CTk):
     def open_npcstat(self, select: str | None = None):
         if not self.proj.resolve("data/npcstat"):
             return self.status("Esta pasta não tem data/npcstat")
-        for t in self.tabs.tabs():
-            w = self.nametowidget(t)
+        for w in self.all_tabs():
             if isinstance(w, extras.NpcstatTab):
-                self.tabs.select(w)
+                self.focus_tab(w)
                 if select:
                     w.select(select)
                 return w
         w = extras.NpcstatTab(self)
         if select:
             w.select(select)
-        self.tabs.add(w, text="NPCStat", image=th.dot(th.ERR_SOFT, 14, 7), compound="left")
+        self.tabs.add(w, text="NPCStat", image=th.icon_photo("ghost", 14, ACCENT), compound="left")
         self.tabs.select(w)
         return w
 
@@ -2561,8 +3207,7 @@ class App(th.ctk.CTk):
             return messagebox.showerror("Renomear efeito", f"Nada foi alterado.\n\n{e}", parent=self)
         for t in list(self.editors()):
             if os.path.normcase(t.path) == os.path.normcase(sp):  # a aba do arquivo antigo passa a ser a do novo
-                self.tabs.forget(t)
-                t.destroy()
+                self.drop_tab(t)
                 self.open_file(dp)
         extras.reload_tabs(self, written)
         self.fill_characters()
@@ -2607,30 +3252,29 @@ class App(th.ctk.CTk):
             self.configure(cursor="")
         for t in list(self.editors()):
             if not os.path.exists(t.path):
-                self.tabs.forget(t)
-                t.destroy()
+                self.drop_tab(t)
         extras.reload_tabs(self, written)
         self.created.reload_characters()
         self.reload_project()
         self.status(f"{char.display} agora usa o número {new.strip()}: {len(written)} arquivo(s) gravados (originais nos backups)")
 
-    def power_colors(self, char=None, talent=None):
+    def power_colors(self, char=None, talent=None, parent=None):
         """Todas as cores dos efeitos de um poder numa tela só (power_colors.py)."""
         char = char or self.selected_char()
         if not char:
             return self.status("Escolha um personagem na lista para ver as cores dos poderes")
         import power_colors
-        return power_colors.PowerColorsDialog(self, char, talent)
+        return power_colors.PowerColorsDialog(self, char, talent, parent=parent)
 
     def copy_resources(self, char=None, preselect=()):
         return extras.ResourceCopyDialog(self, char or self.selected_char(), None, preselect)
 
-    def audio_editor(self, char=None):
+    def audio_editor(self, char=None, parent=None):
         with th.loading(self, "Editor de áudio", "Abrindo os bancos de som..."):
-            return audio_ui.AudioEditor(self, char or self.selected_char())
+            return audio_ui.AudioEditor(self, char or self.selected_char(), parent=parent)
 
-    def anim_mixer(self, char=None):
-        return extras.AnimMixer(self, char or self.selected_char())
+    def anim_mixer(self, char=None, parent=None):
+        return extras.AnimMixer(self, char or self.selected_char(), parent=parent)
 
     def character_creator(self):
         """Módulo à parte (pasta creator/); se ele faltar ou falhar, o resto do MUA Studio segue normal."""
@@ -2659,6 +3303,24 @@ class App(th.ctk.CTk):
         except Exception as e:
             messagebox.showerror("Lugares", f"Não consegui abrir o módulo lugares: {e}", parent=self)
 
+    def conversor(self, aba: str | None = None, skin: str | None = None):
+        """Módulo à parte (pasta conversor/): modelos e animações de outros jogos viram skins. Se faltar, o resto segue normal."""
+        try:
+            with th.loading(self, "Conversor", "Preparando as telas..."):
+                import conversor
+                conversor.open_conversor(self, aba=aba, skin=skin)
+        except Exception as e:
+            messagebox.showerror("Conversor", f"Não consegui abrir o módulo conversor: {e}", parent=self)
+
+    def blender_setup(self, ao_abrir: bool = False):
+        """Janela que explica e configura a integração com o Blender (só o Conversor usa). ao_abrir: só se for preciso."""
+        try:
+            from conversor import ui_blender
+            (ui_blender.ao_abrir if ao_abrir else ui_blender.abrir)(self)
+        except Exception as e:
+            if not ao_abrir:
+                messagebox.showerror("Blender", f"Não consegui abrir o módulo conversor: {e}", parent=self)
+
     def loadscreens(self, select: str | None = None):
         """Módulo à parte (pasta loadscreens/): galeria editável das telas de loading. Se faltar, o resto segue normal."""
         try:
@@ -2667,6 +3329,15 @@ class App(th.ctk.CTk):
                 loadscreens.open_loadscreens(self, select=select)
         except Exception as e:
             messagebox.showerror("Loadscreens", f"Não consegui abrir o módulo loadscreens: {e}", parent=self)
+
+    def logo_menu(self):
+        """Módulo à parte (pasta logomenu/): troca o logo do menu principal. Se faltar, o resto segue normal."""
+        try:
+            with th.loading(self, "Logo do menu", "Montando a prévia do menu..."):
+                import logomenu
+                logomenu.open_logomenu(self)
+        except Exception as e:
+            messagebox.showerror("Logo do menu", f"Não consegui abrir o módulo logomenu: {e}", parent=self)
 
     def videos(self, select: str | None = None):
         """Módulo à parte (pasta videos/): vídeos do jogo, legendas e edição no FilmCraft. Se faltar, o resto segue."""
@@ -2748,8 +3419,7 @@ class App(th.ctk.CTk):
         tab = self.current()
         if tab and tab.char:
             return tab.char
-        sel = self.tabs.select()
-        w = self.nametowidget(sel) if sel else None
+        w = self.front_tab()
         if isinstance(w, SheetTab):
             return w.char
         iid = self.ctree.focus()
@@ -2772,7 +3442,7 @@ class App(th.ctk.CTk):
             return False
         for t in dirty:
             if r == "save" and not t.save():
-                self.tabs.select(t)
+                self.focus_tab(t)
                 return False
             if r == "discard":
                 t.load()  # volta ao que está no disco
@@ -2781,8 +3451,7 @@ class App(th.ctk.CTk):
 
     def refresh_sheet(self, char):
         """Atualiza o inspetor das fichas abertas deste personagem (ex.: depois de trocar o ícone de um poder)."""
-        for t in self.tabs.tabs():
-            w = self.nametowidget(t)
+        for w in self.all_tabs():
             if isinstance(w, SheetTab) and w.char.name == char.name and w.char.proj is char.proj:
                 try:
                     w._select()
@@ -2795,15 +3464,26 @@ class App(th.ctk.CTk):
             return self.status("Escolha um personagem na lista (ou abra um arquivo dele) para ver a ficha")
         if not self.guard_switch(char):
             return None
-        for t in self.tabs.tabs():
-            w = self.nametowidget(t)
+        if char.proj is self.proj:   # "Continuar de onde parou" no Início
+            n = char.name.lower()
+            th.set_setting("recent_chars", ([n] + [x for x in th.read_settings().get("recent_chars", []) if x != n])[:8])
+            self._home_old = True
+        for w in self.all_tabs():
             if isinstance(w, SheetTab) and w.char.name == char.name:
-                w.fill()
-                self.tabs.select(w)
+                w.refresh_if_changed()
+                self.focus_tab(w)
                 return w
         w = SheetTab(self, char)
-        self.tabs.add(w, text=f"Ficha: {char.display}", image=th.dot(th.AMBER, 14, 7), compound="left")
+        self.tabs.add(w, text=char.display, image=th.icon_photo("user", 14, ACCENT), compound="left")
         self.tabs.select(w)
+        self._raise_main()
+        return w
+
+    def open_sheet_window(self, char):
+        """Ficha direto numa janela própria (botão direito no personagem)."""
+        w = self.open_sheet(char)
+        if isinstance(w, SheetTab) and w not in self.floats:
+            self.move_tab(w, docking.WINDOW)
         return w
 
     def explain(self):
@@ -2827,7 +3507,7 @@ def level_text(talent: xmlb.Node) -> str:
     return (lv.get("description") or "").replace("\\n", "   |   ") if lv is not None else ""
 
 
-class SheetTab(ttk.Frame):
+class SheetTab(tk.Frame):
     """Ficha do personagem (o "hub"): cabeçalho + abas Visão geral, Poderes (lista + inspetor), Skins e HUDs,
     Animações, Sons, Arquivos e Verificar. Só leitura: cada botão chama a função que já existia."""
 
@@ -2835,11 +3515,14 @@ class SheetTab(ttk.Frame):
             ("sounds", "Sons"), ("files", "Arquivos"), ("check", "Verificar"))
 
     def __init__(self, app: "App", char: pj.Character, tab: str = "powers"):
-        super().__init__(app.tabs)
+        super().__init__(app, bg=BG)   # filha da janela: pode ir para o meio, para o lado ou para uma janela própria
         self.app, self.char = app, char
         self.rows: list[list] = []        # [talento, nome, tipo, nível] na ordem da lista (= ordem de liberação)
         self.saved_order: list[str] = []
         self.sel_talent = ""
+        self.insp_tab = "data"                 # "data" (dados e ações) ou "fine" (ajuste fino)
+        self.kind = "all"                      # filtro da lista de poderes
+        self._fine: dict[str, object] = {}     # ajustes finos ainda não aplicados, por talento
         self.head = tk.Frame(self, bg=BG)
         self.head.pack(fill="x")
         self.nb = ttk.Notebook(self, style="Sheet.TNotebook")
@@ -2850,7 +3533,8 @@ class SheetTab(ttk.Frame):
             self.nb.add(f, text=label)
             self.pages[key] = f
         self.nb.bind("<<NotebookTabChanged>>", lambda e: self._tab_shown())
-        self._overview_built = False
+        self._todo: dict[str, object] = {}         # abas ainda não montadas: cada uma só quando aparece
+        self._insp_job = None
         self._previews: dict[str, tk.Frame] = {}   # skins / anims: visualizador embutido, montado quando a aba aparece
         self._preview_failed: set[str] = set()
         self.fill()
@@ -2869,9 +3553,9 @@ class SheetTab(ttk.Frame):
 
     def _tab_shown(self):
         cur = self.current_tab()
-        if cur == "overview" and not self._overview_built:
-            self._overview_built = True
-            self._build_overview(self.pages["overview"])
+        build = self._todo.pop(cur, None)
+        if build:
+            build()
         for key, pv in list(self._previews.items()):   # a animação não fica tocando escondida em outra aba
             if key != cur:
                 try:
@@ -2907,7 +3591,7 @@ class SheetTab(ttk.Frame):
             P.status(f"Visualizador embutido indisponível ({e}); use os botões da aba.")
 
     def update_crumb(self):
-        if self.app.tabs.select() != str(self):
+        if self.app.nb_of(self).select() != str(self) or self.app.nb_of(self) is self.app.side:
             return
         label = dict(self.TABS)[self.current_tab()]
         parts = [label]
@@ -2928,17 +3612,18 @@ class SheetTab(ttk.Frame):
                 pass
         self.tal = {x.get("name", "").lower(): x for x in self.troot.children if x.name == "talent"} if self.troot else {}
         self._build_header()
-        # a Visão geral só é montada quando aparece: montada escondida, a grade de cartões entra em laço de redimensionamento
-        self._overview_built = False
-        self._clear(self.pages["overview"])
-        if self.current_tab() == "overview":
-            self.after_idle(self._tab_shown)
+        self._sig = self._files_sig()
         self._build_powers(self.pages["powers"])
         P = self.app
         self._previews, self._preview_failed = {}, set()   # a ficha foi refeita: os visualizadores montam de novo
-        if self.current_tab() in ("skins", "anims"):
-            self.after_idle(self._tab_shown)
-        self._launcher(self.pages["skins"], "Skins e HUDs",
+        for key, page in self.pages.items():
+            if key != "powers":
+                self._clear(page)
+        # as outras abas só são montadas quando aparecem: a ficha abre antes, e a Visão geral montada escondida entrava em
+        # laço de redimensionamento
+        self._todo = {"overview": lambda: self._build_overview(self.pages["overview"]),
+                      "files": lambda: self._build_files(self.pages["files"])}
+        self._todo["skins"] = lambda: self._launcher(self.pages["skins"], "Skins e HUDs",
                        "Trajes com a skin em 3D, o HUD no cartão e a tela de loading. Daqui você renomeia, troca skin ou HUD, "
                        "adiciona traje e troca os ícones dos poderes.",
                        [("Abrir Skins e HUDs", lambda: P.galeria("open_skins", c), True),
@@ -2946,19 +3631,37 @@ class SheetTab(ttk.Frame):
                         ("Criar mannequin (pose)...", lambda: P.galeria("make_mannequin", c), False),
                         ("Visualizador de IGB (texturas e Mapa UV)...", lambda: P.galeria("view_skin", c), False),
                         ("Mapa UV da skin...", lambda: P.galeria("view_skin", c, uv=True), False)])
-        self._launcher(self.pages["anims"], "Animações",
+        self._todo["anims"] = lambda: self._launcher(self.pages["anims"], "Animações",
                        "Conjuntos de animação deste personagem, com prévia no corpo dele e mixagem com outro personagem.",
                        [("Abrir o Mixer neste personagem", lambda: P.anim_mixer(c), True),
                         ("Testar golpes...", lambda: P.galeria("test_move", c), False)])
-        self._launcher(self.pages["sounds"], "Sons",
+        self._todo["sounds"] = lambda: self._launcher(self.pages["sounds"], "Sons",
                        "Banco de som .zsm/.zss do personagem: ouvir, trocar, importar e exportar sons.",
                        [("Abrir o banco de som", lambda: P.audio_editor(c), True)])
-        self._launcher(self.pages["check"], "Ainda não verificado",
+        self._todo["check"] = lambda: self._launcher(self.pages["check"], "Ainda não verificado",
                        "A verificação procura arquivos faltando e referências quebradas (skins, efeitos, animações, sons). "
                        "Rode antes de compilar ou distribuir.",
                        [("Verificar agora", lambda: P.galeria("check_character", c), True)])
-        self._build_files(self.pages["files"])
+        if self.current_tab() != "powers":
+            self.after_idle(self._tab_shown)
         self.update_crumb()
+
+    def _files_sig(self):
+        """Retrato dos arquivos que a ficha mostra: igual ao da última montagem = não precisa remontar."""
+        c = self.char
+
+        def st(p):
+            try:
+                s = os.stat(p)
+                return p, s.st_mtime_ns, s.st_size
+            except (OSError, TypeError):
+                return p, 0, 0
+        return (id(c), th.MODE, len(c.skins), self.app.char_status(c),
+                tuple(st(p) for p in [c.talents_path, c.powerstyle_path, c.proj.herostat_path, *c.entity_paths, *c.packages]))
+
+    def refresh_if_changed(self):
+        if self._files_sig() != self._sig:
+            self.fill()
 
     def _clear(self, w):
         for k in w.winfo_children():
@@ -2974,6 +3677,7 @@ class SheetTab(ttk.Frame):
         th.ctk.CTkLabel(row, text=initials, width=48, height=48, corner_radius=12, font=th.cfont((th.UI_B[0], 15, "bold")),
                         fg_color=th.T(th.mix(BG, th.char_color(c.name), .35)), text_color=th.C("STRONG"),
                         bg_color=th.T(BG)).pack(side="left")
+        self._header_pic(row.winfo_children()[0])
         btns = tk.Frame(row, bg=BG)  # botões antes do nome: em janela estreita o nome encolhe, os botões não
         btns.pack(side="right", anchor="n")
         info = tk.Frame(row, bg=BG)
@@ -2992,7 +3696,21 @@ class SheetTab(ttk.Frame):
         gm = th.ToolButton(btns, "Gerenciar  ▾", "settings", None, bg=BG)
         gm.command = lambda: self._manage_menu(gm)
         gm.pack(side="right")
-        th.ToolButton(btns, "Recarregar", None, self.fill, kind="ghost", bg=BG).pack(side="right", padx=th.px(6))
+        th.ToolButton(btns, "Recarregar", "sync", self.fill, bg=BG).pack(side="right", padx=th.px(6))
+
+    def _header_pic(self, lbl):
+        """Troca as iniciais pelo retrato do cartão (HUD do 1º traje), se der para ler."""
+        def load():
+            try:
+                from galeria import core
+                from PIL import Image
+                pic = core.portrait(self.char.proj, self.char.stats, (th.px(66), th.px(54)))
+                if pic is not None and lbl.winfo_exists():
+                    self._pic = th.ctk.CTkImage(Image.fromarray(pic), size=(66, 54))
+                    lbl.configure(image=self._pic, text="", fg_color="transparent")
+            except Exception:  # noqa: BLE001
+                pass
+        self.after(30, load)
 
     def _manage_menu(self, btn):
         app, ctx = self.app, actions.Ctx(char=self.char)
@@ -3122,32 +3840,38 @@ class SheetTab(ttk.Frame):
     def _build_powers(self, page):
         c, app = self.char, self.app
         self._clear(page)
-        right = tk.Frame(page, bg=PANEL, width=th.px(330))
+        right = tk.Frame(page, bg=PANEL, width=th.px(370))
         right.pack(side="right", fill="y")
         right.pack_propagate(False)
         tk.Frame(page, bg=LINE, width=1).pack(side="right", fill="y")
         self.insp = th.ScrollFrame(right, bg=PANEL)
+        self._insp_acts = None
         self.insp.pack(fill="both", expand=True)
         left = tk.Frame(page, bg=BG)
         left.pack(side="left", fill="both", expand=True, padx=th.px(20), pady=th.px(12))
         top = tk.Frame(left, bg=BG)
         top.pack(fill="x", pady=(0, th.px(10)))
-        th.ToolButton(top, "+ Receber poder", None, lambda: app.copy_power(None, None, c), bg=BG).pack(side="right")
+        th.ToolButton(top, "Receber poder...", "add", lambda: app.copy_power(None, None, c), bg=BG).pack(side="right")
         th.ToolButton(top, "Níveis e tiers...", None, lambda: app.organize_powers(c), bg=BG).pack(side="right", padx=th.px(8))
-        hint = tk.Label(top, text="A ordem da lista é a ordem de liberação.", font=th.UI_S, bg=BG, fg=DIM, anchor="w")
-        hint.pack(side="left", fill="x", expand=True)
-        th.tooltip(hint, "Use ↑ ↓ no inspetor ou Alt+↑ / Alt+↓ na lista; depois 'Aplicar ordem...'.")
+        self._kind_row = tk.Frame(top, bg=BG)
+        self._kind_row.pack(side="left")
+        self._kind_buttons()
+        hint = tk.Label(left, text="A ordem da lista é a ordem de liberação. Alt+↑ e Alt+↓ mudam a ordem.", font=th.UI_S, bg=BG,
+                        fg=DIM, anchor="w")
+        hint.pack(side="bottom", fill="x", pady=(th.px(6), 0))
         fr = tk.Frame(left, bg=BG)
         fr.pack(fill="both", expand=True)
-        tv = ttk.Treeview(fr, columns=("pos", "name", "type", "tm"), show="", selectmode="browse", style="Powers.Treeview")
+        tv = ttk.Treeview(fr, columns=("pos", "name", "type", "lv", "dmg", "en", "tm"), show="headings", selectmode="browse", style="Powers.Treeview")
         sb = ttk.Scrollbar(fr, orient="vertical", command=tv.yview)
         tv.configure(yscrollcommand=sb.set)
         sb.pack(side="right", fill="y")
         tv.pack(side="left", fill="both", expand=True)
-        tv.column("pos", width=th.px(44), stretch=False, anchor="center")
-        tv.column("name", width=th.px(200), stretch=True)
-        tv.column("type", width=th.px(90), stretch=False)
-        tv.column("tm", width=th.px(220), stretch=True)
+        for key, text, w, stretch, anchor in (("pos", "Ordem", 56, False, "center"), ("name", "Poder", 170, True, "w"),
+                                              ("type", "Tipo", 70, False, "w"), ("lv", "Nível", 52, False, "center"),
+                                              ("dmg", "Dano", 80, False, "w"), ("en", "Energia", 66, False, "center"),
+                                              ("tm", "Golpe", 150, True, "w")):
+            tv.heading(key, text=text, anchor=anchor)
+            tv.column(key, width=th.px(w), minwidth=th.px(min(w, 110)), stretch=stretch, anchor=anchor)
         tv.tag_configure("moved", foreground=th.WARN_SOFT)
         th.enable_hover(tv)
         th.tree_tooltips(tv)
@@ -3165,19 +3889,45 @@ class SheetTab(ttk.Frame):
         except Exception:
             self.rows = []
         self.saved_order = [r[0] for r in self.rows]
+        self._numbers = {r[0]: self._power_numbers(r[0]) for r in self.rows}
         if not self.rows:
             tk.Label(left, text="Este personagem não tem poderes no arquivo de talentos.", font=th.UI, bg=BG, fg=DIM).pack(anchor="w")
         self._fill_list(select=self.sel_talent or (self.rows[0][0] if self.rows else ""))
 
     KIND_LABEL = {"power": "Poder", "boost": "Boost", "xtreme": "Xtreme"}
 
+    def _power_numbers(self, tn: str) -> tuple[str, str]:
+        """Dano e energia do nível 1, para as colunas da lista."""
+        try:
+            from creator import powers as P
+            vals = [(lab, v[0][1]) for _i, _var, lab, _exp, v in P.PowerData(self.char, tn).variables() if v]
+        except Exception:  # noqa: BLE001  talento fora do comum: a coluna fica com "-"
+            return "-", "-"
+        dmg = next((v for lab, v in vals if lab == "Dano"), "-")
+        return "-".join(dmg.split()) if dmg != "-" else "-", next((v for lab, v in vals if lab == "Custo de energia"), "-")
+
+    def _kind_buttons(self):
+        self._clear(self._kind_row)
+        for k, text in (("all", "Todos"), ("power", "Poderes"), ("boost", "Boosts"), ("xtreme", "Xtreme")):
+            th.ToolButton(self._kind_row, text, None, lambda k=k: self._set_kind(k), bg=BG,
+                          kind="primary" if k == self.kind else "normal").pack(side="left", padx=(0, th.px(4)))
+
+    def _set_kind(self, kind: str):
+        self.kind = kind
+        self._kind_buttons()
+        shown = [r[0] for r in self.rows if kind in ("all", r[2])]
+        self._fill_list(select=self.sel_talent if self.sel_talent in shown else (shown[0] if shown else ""))
+
     def _fill_list(self, select: str = ""):
         tv = self.ptv
         tv.delete(*tv.get_children())
         for i, (tn, dn, kind, lv) in enumerate(self.rows):
             moved = i < len(self.saved_order) and self.saved_order[i] != tn
-            tv.insert("", "end", iid=tn, values=(i + 1, dn or tn, i18n.tr(self.KIND_LABEL.get(kind, kind)),
-                                                 f"{tn} → {self.moves.get(tn.lower(), '-')}"),
+            if self.kind not in ("all", kind):
+                continue
+            dmg, en = self._numbers.get(tn, ("-", "-"))
+            tv.insert("", "end", iid=tn, values=(i + 1, dn or tn, i18n.tr(self.KIND_LABEL.get(kind, kind)), lv or "-", dmg, en,
+                                                 self.moves.get(tn.lower(), "-")),
                       tags=("moved",) if moved else ())
         if select and tv.exists(select):
             tv.selection_set(select)
@@ -3190,11 +3940,81 @@ class SheetTab(ttk.Frame):
         sel = self.ptv.selection()
         tn = sel[0] if sel else ""
         self.sel_talent = tn
-        row = next((r for r in self.rows if r[0] == tn), None)
-        if row:
-            self.app.set_ctx(actions.Ctx(char=self.char, talent=tn, power=row[1] or tn, move=self.moves.get(tn.lower(), "")))
-        self._inspect(row)
+        self.show_ctx()
         self.update_crumb()
+        if self._insp_job:
+            self.after_cancel(self._insp_job)
+        self._insp_job = self.after(30, self._inspect_now)   # segurando a seta, só o último poder é montado
+
+    def _inspect_now(self):
+        self._inspect(next((r for r in self.rows if r[0] == self.sel_talent), None))
+
+    def show_ctx(self):
+        """Diz à janela qual poder está escolhido (botões do rodapé), sem remontar o inspetor."""
+        row = next((r for r in self.rows if r[0] == self.sel_talent), None)
+        if row:
+            self.app.set_ctx(actions.Ctx(char=self.char, talent=row[0], power=row[1] or row[0],
+                                         move=self.moves.get(row[0].lower(), "")))
+        return row
+
+    def _fine_summary(self, tn: str) -> str:
+        """Linhas curtas com os valores de hoje (nível 1) do que o ajuste fino mexe."""
+        try:
+            from creator import powers as P
+            d = P.PowerData(self.char, tn)
+        except Exception:  # noqa: BLE001
+            return "Barras para dano, custo, duração, alcance, projétil..."
+        seen, out = set(), []
+        for _i, _var, lab, _exp, vals in d.variables():
+            if lab == "Nível para liberar" or lab in seen or not vals:
+                continue
+            seen.add(lab)
+            out.append(f"{lab}: {vals[0][1]}")
+        try:
+            f = d.fields()
+        except Exception:  # noqa: BLE001
+            f = {}
+        for k in ("damagetype", "knockback", "maxrange", "speed", "count"):
+            if k in f:
+                out.append(f"{P.FIELDS[k][0]}: {', '.join(sorted(set(f[k])))}")
+        return ("Hoje: " + "  ·  ".join(out[:6])) if out else "Este poder não tem valores simples para ajustar."
+
+    def open_fine(self, tn: str):
+        """Mostra o ajuste fino do poder na aba 'Ajuste fino' do inspetor (o mesmo do Criador de personagem)."""
+        self.insp_tab = "fine"
+        self.nb.select(self.pages["powers"])
+        if self.sel_talent != tn and self.ptv.exists(tn):
+            self.ptv.selection_set(tn)   # a seleção remonta o inspetor
+            self.ptv.see(tn)
+        else:
+            self._inspect(next((r for r in self.rows if r[0] == tn), None))
+
+    def pending_fine(self) -> list[str]:
+        """Nomes dos poderes com ajuste fino mexido e ainda não aplicado."""
+        return [next((r[1] or r[0] for r in self.rows if r[0] == tn), tn) for tn, s in self._fine.items() if s.changes()]
+
+    def _build_fine(self, box, tn: str):
+        from creator.powers_ui import FinePanel
+        c, app = self.char, self.app
+
+        def done(written):
+            self._fine.pop(tn, None)
+            try:
+                extras.reload_tabs(app, written)
+            except Exception:  # noqa: BLE001
+                pass
+            app.reload_character(c)
+            app.status(f"{c.display}: ajuste fino de {tn} gravado em {len(written)} arquivo(s), com backup")
+
+        def keep(slot):
+            self._fine[tn] = slot
+        tk.Label(box, text="100% = como o poder está agora. As barras multiplicam os valores de todos os níveis.", font=th.UI_XS,
+                 bg=PANEL, fg=DIM, anchor="w", justify="left", wraplength=th.px(320)).pack(fill="x", pady=(th.px(6), 0))
+        try:
+            FinePanel(box, app, c, tn, on_done=done, slot=self._fine.get(tn), on_change=keep, inline=True).pack(fill="both", expand=True)
+        except Exception as e:  # noqa: BLE001
+            tk.Label(box, text=f"Não deu para ler os valores deste poder: {e}", font=th.UI_S, bg=PANEL, fg=th.WARN_SOFT, anchor="w",
+                     justify="left", wraplength=th.px(320)).pack(fill="x", pady=th.px(8))
 
     def _power_action(self, aid: str):
         if not self.sel_talent:
@@ -3227,25 +4047,44 @@ class SheetTab(ttk.Frame):
         dlg.bind("<Destroy>", lambda e: e.widget is dlg and self.after(150, self.fill), add="+")
 
     def _inspect(self, row):
-        inner = self.insp.inner
-        self._clear(inner)
+        if self._insp_job:
+            self.after_cancel(self._insp_job)
+            self._insp_job = None
+        inner, acts = self.insp.inner, self._insp_acts
+        for w in inner.winfo_children():
+            if w is not acts:
+                w.destroy()
+        if acts is not None:
+            acts.pack_forget()
         box = tk.Frame(inner, bg=PANEL)
-        box.pack(fill="both", expand=True, padx=th.px(18), pady=th.px(16))
-        tk.Label(box, text="INSPETOR", font=th.UI_SB, bg=PANEL, fg=DIM, anchor="w").pack(fill="x")
+        box.pack(fill="x", padx=th.px(18), pady=th.px(16))
         if row is None:
+            tk.Label(box, text="Nenhum poder escolhido", font=th.UI_B, bg=PANEL, fg=FG, anchor="w").pack(fill="x")
             tk.Label(box, text="Selecione um poder na lista para ver os detalhes e as ações dele.", font=th.UI_S,
                      bg=PANEL, fg=DIM, anchor="w", justify="left", wraplength=th.px(280)).pack(fill="x", pady=(th.px(8), 0))
             return
         tn, dn, kind, lv = row
         mv = self.moves.get(tn.lower(), "-")
         x = self.tal.get(tn.lower())
+        tk.Label(box, text=dn or tn, font=th.H3, bg=PANEL, fg=th.STRONG, anchor="w").pack(fill="x")
+        tabs = tk.Frame(box, bg=PANEL)
+        tabs.pack(fill="x", pady=(th.px(8), th.px(4)))
+        for key, text in (("data", "Dados"), ("fine", "Ajuste fino")):
+            def go(key=key):
+                self.insp_tab = key
+                self._inspect(row)
+            th.ToolButton(tabs, text, None, go, kind="primary" if key == self.insp_tab else "normal", bg=PANEL).pack(
+                side="left", padx=(0, th.px(6)))
+        if self.insp_tab == "fine":
+            self._build_fine(box, tn)
+            return
         self._build_text_editor(box, tn, x)
         tk.Label(box, text=f"{tn} → {mv}  ·  {i18n.tr(self.KIND_LABEL.get(kind, kind))}", font=th.MONO_XS, bg=PANEL, fg=DIM,
                  anchor="w").pack(fill="x", pady=(th.px(6), th.px(8)))
         lt = level_text(x) if x is not None else ""
         if lt:
             tk.Label(box, text=lt, font=th.UI_XS, bg=PANEL, fg=DIM, anchor="w", justify="left",
-                     wraplength=th.px(290)).pack(fill="x", pady=(th.px(6), 0))
+                     wraplength=th.px(320)).pack(fill="x", pady=(th.px(6), 0))
         # efeitos que o poder usa (visão do poder inteiro; clique abre o arquivo)
         try:
             import power_fx
@@ -3289,21 +4128,37 @@ class SheetTab(ttk.Frame):
             th.ToolButton(box, "Aplicar ordem...", None, self.apply_order, kind="accent", bg=PANEL).pack(fill="x", pady=(th.px(4), 0))
         # ajuste fino
         tk.Frame(box, bg=LINE, height=1).pack(fill="x", pady=(th.px(14), th.px(10)))
-        tk.Label(box, text="Ajuste fino (% do original)", font=th.UI_SB, bg=PANEL, fg=DIM, anchor="w").pack(fill="x")
-        tk.Label(box, text="Por enquanto disponível só no Criador de personagem.", font=th.UI_XS, bg=PANEL, fg=DIM,
-                 anchor="w", justify="left", wraplength=th.px(290)).pack(fill="x", pady=(th.px(2), 0))
-        # ações
-        tk.Frame(box, bg=LINE, height=1).pack(fill="x", pady=(th.px(12), th.px(10)))
+        fr = tk.Frame(box, bg=PANEL)
+        fr.pack(fill="x")
+        tk.Label(fr, text="Valores", font=th.UI_SB, bg=PANEL, fg=DIM, anchor="w").pack(side="left")
+        th.Button(fr, text="Ajustar", command=lambda: self.open_fine(tn)).pack(side="right")
+        tk.Label(box, text=self._fine_summary(tn), font=th.UI_XS, bg=PANEL, fg=DIM, anchor="w", justify="left",
+                 wraplength=th.px(320)).pack(fill="x", pady=(th.px(4), 0))
         try:
             cur_icon = ops.power_icon(self.char, tn)
         except Exception:
             cur_icon = None
-        for aid, label in (("pw.icon", f"Trocar ícone...   (hoje: {cur_icon if cur_icon is not None else '-'})"),
+        self._show_actions(cur_icon)
+
+    def _show_actions(self, cur_icon):
+        """Ações do poder escolhido. São iguais para todos: montadas uma vez e reaproveitadas ao trocar de poder."""
+        icon_text = f"Trocar ícone...   (hoje: {cur_icon if cur_icon is not None else '-'})"
+        if self._insp_acts is not None:
+            self._insp_icon.label.configure(text=icon_text)
+            self._insp_acts.pack(fill="x", padx=th.px(18), pady=(0, th.px(16)))
+            return
+        box = self._insp_acts = tk.Frame(self.insp.inner, bg=PANEL)
+        box.pack(fill="x", padx=th.px(18), pady=(0, th.px(16)))
+        tk.Frame(box, bg=LINE, height=1).pack(fill="x", pady=(0, th.px(10)))
+        for aid, label in (("pw.icon", icon_text),
                            ("pw.test", "Testar golpe"), ("pw.colors", "Cores do poder..."),
                            ("pw.copy", "Copiar para outro personagem..."),
                            ("pw.to_npc", "Converter para NPC..."), ("pw.open_ps", "Abrir no powerstyle"),
                            ("pw.explain", "Explicar  (F1)")):
-            th.ToolButton(box, label, None, lambda aid=aid: self._power_action(aid), bg=PANEL).pack(fill="x", pady=(0, th.px(6)))
+            b = th.ToolButton(box, label, None, lambda aid=aid: self._power_action(aid), bg=PANEL)
+            b.pack(fill="x", pady=(0, th.px(6)))
+            if aid == "pw.icon":
+                self._insp_icon = b
         tk.Frame(box, bg=LINE, height=1).pack(fill="x", pady=(th.px(8), th.px(10)))
         th.ToolButton(box, "Remover poder (talento + moves)...", None, lambda: self._power_action("pw.remove"),
                       kind="danger", bg=PANEL).pack(fill="x")
@@ -3367,6 +4222,8 @@ class SheetTab(ttk.Frame):
                 self.save_power_text(tn, n, d, s)
             return "break"
 
+        row = tk.Frame(box, bg=PANEL)   # botões numa linha só deles: ao lado do tipo o texto cortava
+        row.pack(fill="x", pady=(th.px(8), 0))
         undo_b = th.Button(row, text="Desfazer", command=revert)
         undo_b.pack(side="right")
         save_b = th.Button(row, text="Salvar", command=save)
@@ -3388,7 +4245,8 @@ class SheetTab(ttk.Frame):
         if talent and self.ptv.exists(talent):
             self.ptv.selection_set(talent)
             self.ptv.see(talent)
-            self._select()
+            self.sel_talent = talent
+            self._inspect_now()
         ent = getattr(self, "name_entry", None)
         if ent is not None and ent.winfo_exists():
             ent.focus_set()
@@ -3703,10 +4561,16 @@ class CopyPowerDialog(tk.Toplevel):
         mid = ttk.Panedwindow(self, orient="horizontal")
         mid.pack(fill="both", expand=True, padx=12)
         lf = ttk.Frame(mid)
-        ttk.Label(lf, text="FightMoves do poder (clique para marcar/desmarcar)", style="Dim.TLabel").pack(anchor="w")
-        self.mv = ttk.Treeview(lf, show="tree", selectmode="none", height=12)
+        ttk.Label(lf, text="FightMoves do poder: clique no nome para marcar/desmarcar, "
+                           "clique em 'Nome no destino' para renomear", style="Dim.TLabel", wraplength=th.px(360)).pack(anchor="w")
+        self.mv = ttk.Treeview(lf, show="tree headings", columns=("novo",), selectmode="none", height=12)
+        self.mv.heading("#0", text="Bloco da origem", anchor="w")
+        self.mv.heading("novo", text="Nome no destino", anchor="w")
+        self.mv.column("#0", width=th.px(230))
+        self.mv.column("novo", width=th.px(170))
         self.mv.pack(fill="both", expand=True, pady=4)
         self.mv.bind("<Button-1>", self._toggle)
+        self.renames: dict[str, str] = {}  # move da origem (minúsculo) -> nome escolhido
         mid.add(lf, weight=1)
         rf = ttk.Frame(mid)
         ttk.Label(rf, text="Prévia (nada é gravado antes de clicar em Aplicar)", style="Dim.TLabel").pack(anchor="w")
@@ -3851,6 +4715,7 @@ class CopyPowerDialog(tk.Toplevel):
             except Exception as e:
                 self._show(f"Erro ao analisar o poder: {e}", error=True)
         self.checked = {n.lower(): own for n, own in self.info.move_names()} if self.info else {}
+        self.renames = {}
         self._fill_moves()
         is_move = self._is_move()
         if is_move and not self._was_move:
@@ -3929,16 +4794,46 @@ class CopyPowerDialog(tk.Toplevel):
         self.mv.delete(*self.mv.get_children())
         if not self.info:
             return
+        mm = self.plan.move_map if self.plan is not None else {}
         for n, own in self.info.move_names():
-            mark = "\u2611" if self.checked.get(n.lower()) else "\u2610"
-            self.mv.insert("", "end", iid=n.lower(), text=f"{mark}  {n}" + ("" if own else "   (comum, o destino usa o dele)"))
+            l = n.lower()
+            on = self.checked.get(l)
+            mark = "\u2611" if on else "\u2610"
+            new = (self.renames.get(l) or mm.get(l, "")) if on else ""
+            if new and l in self.renames:
+                new += "  \u270e"
+            self.mv.insert("", "end", iid=l, values=(new,),
+                           text=f"{mark}  {n}" + ("" if own else "   (comum, o destino usa o dele)"))
 
     def _toggle(self, e):
         iid = self.mv.identify_row(e.y)
-        if iid:
-            self.checked[iid] = not self.checked.get(iid)
-            self._fill_moves()
-            self.preview()
+        if not iid:
+            return
+        if self.mv.identify_column(e.x) == "#1":
+            return self._rename_move(iid)
+        self.checked[iid] = not self.checked.get(iid)
+        self._fill_moves()
+        self.preview()
+
+    def _rename_move(self, iid: str):
+        if not self.checked.get(iid):
+            return
+        if self.info is not None and iid == (self.info.main or "").lower() and not self._is_move():
+            messagebox.showinfo("Renomear", "Este é o move principal do poder: o nome dele vem do campo do move "
+                                "(ou do poder substituído).", parent=self)
+            return
+        cur = self.renames.get(iid) or (self.plan.move_map.get(iid, "") if self.plan is not None else "")
+        new = simpledialog.askstring("Renomear bloco", f"Nome de '{iid}' no destino\n"
+                                     "(deixe vazio para voltar ao nome automático):", initialvalue=cur, parent=self)
+        if new is None:
+            return
+        new = new.strip()
+        if new:
+            self.renames[iid] = new
+        else:
+            self.renames.pop(iid, None)
+        self._fill_moves()
+        self.preview()
 
     def _schedule(self):
         if self._loading:
@@ -3980,7 +4875,8 @@ class CopyPowerDialog(tk.Toplevel):
                                             include, self.fx_var.get(), replace=rep, independent=self.indep_var.get(),
                                             anim_tools=self.app.anim_tools if self.anim_var.get() else None,
                                             replace_moves=self._is_move() and self.mode_var.get() == "replace",
-                                            copy_sounds=self.snd_var.get())
+                                            copy_sounds=self.snd_var.get(),
+                                            rename={k: v for k, v in self.renames.items() if k in include})
             if getattr(self, "xt_var", None) is not None and self.xt_var.get():
                 if rep or self._is_move():
                     self.plan.errors.append("para importar como Xtreme, escolha 'Novo poder' (o Xtreme antigo do destino "
@@ -3991,6 +4887,7 @@ class CopyPowerDialog(tk.Toplevel):
             return self._show(f"Erro ao montar o plano: {e}", error=True)
         finally:
             self.configure(cursor="")
+        self._fill_moves()
         done, self._done = self._done, ""
         self._show((done + "\n\nPRÓXIMA CÓPIA (com a seleção atual):\n\n" if done else "") + self.plan.describe(dst.proj))
         if not self.plan.errors:
@@ -4053,7 +4950,9 @@ def main():
         root_dir = pu.run_wizard()  # primeiro uso: escolhe a pasta do jogo, confere dependências, idioma e tema
         if not root_dir:
             return
-    App(root_dir).mainloop()
+    app = App(root_dir)
+    app.after(1500, lambda: app.blender_setup(ao_abrir=True))
+    app.mainloop()
 
 
 if __name__ == "__main__":

@@ -27,7 +27,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LANG_DIR = os.path.join(HERE, "lang")
-SKIP_DIRS = {"vendor", "backups", "cache", "__pycache__", "lang", "docs", "historico", "compilados", "criados",
+SKIP_DIRS = {"mua_igb", "vendor", "backups", "cache", "__pycache__", "lang", "docs", "historico", "compilados", "criados",
              "excluidos", "herostat_guardados", ".git", "MUAStudio_backups_visual"}
 UI_KEYWORDS = {"text", "title", "label", "message", "detail", "placeholder", "tip", "description"}
 UI_CALLS = {"showinfo", "showwarning", "showerror", "askyesno", "askokcancel", "askretrycancel", "askquestion",

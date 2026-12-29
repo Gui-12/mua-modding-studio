@@ -5,6 +5,8 @@ host.open_herostat e host.all_projects (quando existirem).
 """
 from __future__ import annotations
 
+import contextlib
+import copy
 import math
 import os
 import threading
@@ -14,6 +16,7 @@ from tkinter import ttk, messagebox, simpledialog, filedialog
 import numpy as np
 from PIL import Image, ImageTk
 
+import imgload
 import theme as th
 
 # Etiquetas desenhadas SOBRE imagens (fundo escuro + texto claro, para ler em qualquer tema) e tons do palco 3D.
@@ -36,7 +39,7 @@ class _Clock:
     def __init__(self, duration, source):
         self.duration, self.source = duration, source
 
-IMG_TYPES = [("Imagem ou HUD", "*.png;*.jpg;*.jpeg;*.igb"), ("PNG/JPG", "*.png;*.jpg;*.jpeg"), ("IGB", "*.igb")]
+IMG_TYPES = [("Imagem ou HUD", imgload.PATTERN), ("IGB", "*.igb"), ("Todos", "*.*")]
 
 
 def _lbl(parent, text="", kind="fg", font=None, **kw):
@@ -156,6 +159,7 @@ class HScroll(tk.Frame):
 
     def __init__(self, parent, bg):
         super().__init__(parent, bg=bg)
+        self._job = None
         self.canvas = tk.Canvas(self, bg=bg, highlightthickness=0, borderwidth=0, height=1)
         self.inner = tk.Frame(self.canvas, bg=bg)
         self._win = self.canvas.create_window(0, 0, window=self.inner, anchor="nw")
@@ -176,7 +180,14 @@ class HScroll(tk.Frame):
         walk(self.inner)
 
     def _fit(self):
-        self.inner.update_idletasks()
+        """Ajusta uma vez só, com a janela parada: refazer a cada <Configure> travava a montagem dentro de uma aba."""
+        if self._job is None:
+            self._job = self.after_idle(self._do_fit)
+
+    def _do_fit(self):
+        self._job = None
+        if not self.winfo_exists():
+            return
         w, h = self.inner.winfo_reqwidth(), self.inner.winfo_reqheight()
         self.canvas.configure(height=max(h, 1), scrollregion=(0, 0, w, h))
         if w > self.canvas.winfo_width() + 1:
@@ -230,7 +241,8 @@ def gpu_listen(fn):
 
 
 class ModelView(tk.Frame):
-    """Área de pré-visualização 3D: arraste para girar, roda do mouse para zoom, botão direito arrasta para inclinar."""
+    """Área de pré-visualização 3D: arraste para girar, roda do mouse para zoom, botão direito arrasta para inclinar,
+    botão do meio arrasta para mover a vista (cima/baixo/lados). Duplo clique volta ao normal."""
 
     def __init__(self, parent, bg=None, allow_gpu=False):
         bg = bg or th.BG
@@ -245,15 +257,18 @@ class ModelView(tk.Frame):
         self.default_pitch = 0.0
         self.default_zoom = 1.0
         self.default_yaw = 0.0
+        self.max_zoom = 6.0
         self.external_transport = False  # quem usa desenha os próprios controles de tempo (linha do tempo)
         self.on_state = None       # on_state(tocando) quando toca/pausa
         self.model = None
         self.prep = None
         self.hidden: set[str] = set()
         self.yaw, self.pitch, self.zoom = 0.0, 0.0, 1.0
+        self.pan = np.zeros(3)     # quanto o centro da vista foi movido (botão do meio), em unidades do modelo
         self.wire = tk.BooleanVar(value=False)
         self.tex = tk.BooleanVar(value=True)
         self._drag = None
+        self._pan_from = None
         self._job = None
         self._photo = None
         self.on_delete = None  # quem usa a vista decide o que "excluir partes" faz (gravar a skin, marcar no pacote...)
@@ -263,7 +278,9 @@ class ModelView(tk.Frame):
         self.bar_scroll = hb
         bar = hb.inner
         for t, y in (("Frente", 0), ("Lado", 90), ("Costas", 180)):
-            th.Button(bar, text=t, command=lambda y=y: self.set_view(y)).pack(side="left", padx=(0, 4))
+            vb = th.Button(bar, text=t, command=lambda y=y: self.set_view(y))
+            vb.pack(side="left", padx=(0, 4))
+            th.tooltip(vb, "Na prévia: botão esquerdo gira, botão direito inclina, botão do meio move a vista, roda dá zoom. Este botão também volta a vista ao normal.")
         th.Check(bar, text="Arame", variable=self.wire, command=self.redraw).pack(side="left", padx=6)
         th.Check(bar, text="Textura", variable=self.tex, command=self.redraw).pack(side="left", padx=6)
         th.Button(bar, text="Salvar PNG...", command=self.save_png).pack(side="left", padx=(12, 0))
@@ -308,6 +325,7 @@ class ModelView(tk.Frame):
         self.drag_hook = None      # quem usa pode pegar o arraste do botão esquerdo (ex.: alças de mover/girar)
         self._hooked = False
         self._last_prep = None
+        self._quiet = 0            # dentro de quiet(): nada é desenhado
         self.speed = tk.StringVar(value="1x")
         self.anim_cb = ttk.Combobox(self.anim_bar, state="readonly", width=40)
         self.anim_cb.bind("<<ComboboxSelected>>", lambda e: self._pick_anim())
@@ -339,6 +357,9 @@ class ModelView(tk.Frame):
         self.canvas.bind("<B3-Motion>", self._motion)
         self.canvas.bind("<ButtonRelease-1>", self._release)
         self.canvas.bind("<ButtonRelease-3>", self._release)
+        self.canvas.bind("<ButtonPress-2>", self._pan_press)
+        self.canvas.bind("<B2-Motion>", self._pan_move)
+        self.canvas.bind("<ButtonRelease-2>", self._pan_release)
         self.canvas.bind("<MouseWheel>", self._wheel)
         self.canvas.bind("<Double-1>", lambda e: self.set_view(0))
         self.bind("<Destroy>", lambda e: self.stop() if e.widget is self else None)  # nada agendado depois de fechar
@@ -354,6 +375,7 @@ class ModelView(tk.Frame):
         self.hidden = set()
         self.yaw, self.pitch = self.default_yaw, self.default_pitch
         self.zoom = self.default_zoom
+        self.pan = np.zeros(3)
         zs = [float(m.pos[:, 2].min()) for m in model.meshes if len(m.pos)] if model is not None else []
         self.floor_z = min(zs) if zs else 0.0
         for w in self.parts_bar.winfo_children():
@@ -440,7 +462,8 @@ class ModelView(tk.Frame):
         if not names:
             self.anim_cb["values"] = ["(nenhuma animação encontrada)"]
             self.anim_cb.current(0)
-        self.time_lbl.configure(text=(f"{len(names)} animações" + (f"  ·  erro em {len(errs)} conjunto(s)" if errs else "")))
+        self._time_for = None
+        self.time_lbl.configure(width=0, text=(f"{len(names)} animações" + (f"  ·  erro em {len(errs)} conjunto(s)" if errs else "")))
         return True
 
     def _frame(self):
@@ -478,7 +501,15 @@ class ModelView(tk.Frame):
 
     def _show_time(self):
         if self.cur is not None:
-            self.time_lbl.configure(text=f"{self.t:5.2f} / {self.cur.duration:.2f} s  ({getattr(self.cur, 'source', '')})")
+            text = f"{self.t:5.2f} / {self.cur.duration:.2f} s  ({getattr(self.cur, 'source', '')})"
+            if getattr(self, "_time_for", None) is not self.cur:   # largura fixa por animação: os dígitos têm larguras
+                self._time_for = self.cur                          # diferentes e a linha do tempo se rearrumava a cada quadro
+                lb = self.time_lbl
+                lb.configure(text=text, width=0)
+                need = lb.winfo_reqwidth()
+                lb.configure(width=100)
+                lb.configure(width=int(need * 100 / max(1, lb.winfo_reqwidth())) + 2, anchor="e")
+            self.time_lbl.configure(text=text)
 
     def _seek(self, v):
         if self.cur is None:
@@ -531,6 +562,10 @@ class ModelView(tk.Frame):
         if not self.playing or self.cur is None:
             return
         now = time.perf_counter()
+        if not self.canvas.winfo_viewable():   # outra aba na frente ou janela minimizada: espera sem desenhar nada
+            self._last = now
+            self._ajob = self.after(200, self._tick)
+            return
         sp = float(self.speed.get().rstrip("x") or 1)
         prev = self.t
         self.t += (now - self._last) * sp
@@ -547,7 +582,8 @@ class ModelView(tk.Frame):
             self.on_time(prev if self.t >= prev else -1.0, self.t)
         self.redraw(fast=True)
         if self.playing:
-            self._ajob = self.after(15, self._tick)
+            # quadro pesado: folga proporcional, para os cliques e o resto da tela não ficarem na fila
+            self._ajob = self.after(max(15, int((time.perf_counter() - now) * 300)), self._tick)
 
     def _current_prep(self):
         """O que desenhar agora: o modelo parado ou deformado pela animação no tempo atual."""
@@ -586,6 +622,7 @@ class ModelView(tk.Frame):
 
     def set_view(self, yaw):
         self.yaw, self.pitch, self.zoom = float(yaw), self.default_pitch, self.default_zoom
+        self.pan = np.zeros(3)
         self.redraw()
 
     def camera(self):
@@ -632,8 +669,50 @@ class ModelView(tk.Frame):
         self._drag = None
         self.redraw()
 
+    # ---- mover a vista (botão do meio)
+    def _pan_press(self, e):
+        if self.prep is None or self._drag or self._hooked:
+            return
+        self._pan_from = (e.x, e.y)
+        self.canvas.configure(cursor="fleur")
+
+    def _pan_move(self, e):
+        cam = self.camera() if self._pan_from else None
+        if cam is None:
+            return
+        (x0, y0), self._pan_from = self._pan_from, (e.x, e.y)
+        prep = self._last_prep
+        ya, pi = math.radians(self.yaw + prep.model.front_yaw), math.radians(self.pitch)
+        a, b, c, d = math.cos(ya), math.sin(ya), math.cos(pi), math.sin(pi)
+        right, up = np.array([a, -b, 0.0]), np.array([-b * d, -a * d, c])
+        # quantos pixels vale uma unidade no centro da vista (serve para a CPU e para a placa de vídeo)
+        o = np.asarray(prep.center, np.float64)
+        step = prep.radius * 0.01
+        sx, _, _ = cam.project(np.array([o, o + right * step]))
+        px = max(abs(float(sx[1] - sx[0])) / step, 1e-6)
+        pan = self.pan - right * ((e.x - x0) / px) + up * ((e.y - y0) / px)
+        lim, n = prep.radius * 3.0, float(np.linalg.norm(pan))  # não deixa o modelo se perder longe da tela
+        self.pan = pan * (lim / n) if n > lim else pan
+        self.redraw(fast=True)
+
+    def _pan_release(self, _e):
+        if self._pan_from is None:
+            return
+        self._pan_from = None
+        self.canvas.configure(cursor="")
+        self.redraw()
+
+    def _panned(self, prep):
+        """O mesmo desenho com o centro da vista movido."""
+        if prep is None or not self.pan.any():
+            return prep
+        out = copy.copy(prep)
+        out.center = np.asarray(prep.center, np.float64) + self.pan
+        out.pos = prep.pos - self.pan
+        return out
+
     def _wheel(self, e):
-        self.zoom = max(0.25, min(6.0, self.zoom * (1.12 if e.delta > 0 else 1 / 1.12)))
+        self.zoom = max(0.25, min(self.max_zoom, self.zoom * (1.12 if e.delta > 0 else 1 / 1.12)))
         self.redraw(fast=True)
         if self._job:
             self.after_cancel(self._job)
@@ -710,7 +789,7 @@ class ModelView(tk.Frame):
             return img
 
     def frame(self, w, h) -> Image.Image:
-        prep = self._current_prep()
+        prep = self._panned(self._current_prep())
         self._last_prep = prep
         if self.use_gpu():
             try:
@@ -744,11 +823,25 @@ class ModelView(tk.Frame):
         return render.render(prep, w, h, self.yaw, self.pitch, self.zoom, self.wire.get(), self.bgc, self.tex.get(),
                              min_area=self.min_area)
 
+    @contextlib.contextmanager
+    def quiet(self):
+        """Várias trocas seguidas (modelo, animações, animação) sem desenhar cada passo; no fim desenha uma vez só."""
+        self._quiet += 1
+        try:
+            yield
+        finally:
+            self._quiet -= 1
+            if not self._quiet:
+                self.redraw(fast=self.playing)
+
     def redraw(self, fast: bool = False):
+        if self._quiet:
+            return
         c = self.canvas
         w, h = max(c.winfo_width(), 32), max(c.winfo_height(), 32)
-        c.delete("all")
         if self.prep is None:
+            c.delete("all")
+            self._photo = None
             c.create_text(w // 2, h // 2, text=getattr(self, "_message", "") or "Nada para mostrar",
                           fill=th.DIM, font=th.UI, width=w - 40, justify="center")
             return
@@ -758,8 +851,15 @@ class ModelView(tk.Frame):
             else:
                 img = self.frame(w, h)
         except Exception as e:  # noqa: BLE001
+            c.delete("all")
+            self._photo = None
             c.create_text(w // 2, h // 2, text=f"Não consegui desenhar: {e}", fill=th.ERR_SOFT, font=th.UI, width=w - 40)
             return
+        ph = self._photo
+        if ph is not None and (ph.width(), ph.height()) == img.size and img.mode == "RGB":
+            ph.paste(img)   # a mesma imagem da tela, só com outros pixels: criar uma por quadro custava mais que desenhar
+            return
+        c.delete("all")
         self._photo = ImageTk.PhotoImage(img)
         c.create_image(0, 0, image=self._photo, anchor="nw")
 
@@ -805,6 +905,9 @@ class IgbViewer:
         nb.add(self.view, text="Modelo 3D")
         th.Button(top, text="Animações de...", command=self.pick_anims).pack(side="right")
         th.Button(top, text="Tamanho e posição...", command=self.transform).pack(side="right", padx=6)
+        th.Button(top, text="Transparência...", command=self.transparency).pack(side="right")
+        th.tooltip(top.winfo_children()[-1], "Deixa o modelo translúcido no jogo, como a bolha do Hal Jordan ou a espada "
+                                             "do Alan Scott (modo de mistura + opacidade).")
         th.Button(top, text="Criar mannequin...", command=self.make_mannequin).pack(side="right")
         th.Button(top, text="Editar texturas...", command=lambda: getattr(self, "path", None) and IgbTexturesDialog(
             self.win, self.host, self.path, on_saved=lambda: self.open(self.path))).pack(side="right", padx=6)
@@ -874,6 +977,15 @@ class IgbViewer:
         if not getattr(self, "path", None) or self.view.model is None:
             return messagebox.showinfo("Tamanho e posição", "Abra um .igb com modelo 3D primeiro.", parent=self.win)
         TransformDialog(self)
+
+    def transparency(self):
+        if not getattr(self, "path", None) or self.view.model is None:
+            return messagebox.showinfo("Transparência", "Abra um .igb com modelo 3D primeiro.", parent=self.win)
+        from .transparencia_ui import TransparencyDialog
+        try:
+            TransparencyDialog(self)
+        except Exception as e:  # noqa: BLE001
+            messagebox.showerror("Transparência", str(e), parent=self.win)
 
     def save_without(self, parts):
         p = filedialog.asksaveasfilename(parent=self.win, title="Salvar cópia sem as partes", defaultextension=".igb",
@@ -1230,13 +1342,25 @@ class CharacterWindow:
         _lbl(head, "TRAJES", "dim", th.UI_SB).pack(side="left")
         self.count_lbl = _lbl(head, "", "dim", th.UI_XS)
         self.count_lbl.pack(side="right")
+        for txt, d, tip in (("▼", 1, "Descer o traje escolhido (Alt+↓): muda a ordem no herostat e no jogo"),
+                            ("▲", -1, "Subir o traje escolhido (Alt+↑): muda a ordem no herostat e no jogo")):
+            b = tk.Label(head, text=txt, bg=th.PANEL, fg=th.DIM, font=th.UI_S, cursor="hand2", padx=4)
+            b.pack(side="right", padx=(0, 2))
+            b.bind("<Button-1>", lambda e, d=d: self.move_costume(d))
+            b.bind("<Enter>", lambda e: e.widget.configure(fg=th.ACCENT))
+            b.bind("<Leave>", lambda e: e.widget.configure(fg=th.DIM))
+            th.tooltip(b, tip)
+        win.bind("<Alt-Up>", lambda e: self.move_costume(-1))
+        win.bind("<Alt-Down>", lambda e: self.move_costume(1))
         fl = th.ActionBar(left)
         fl.primary("Trocar skin...", self.replace_skin, needs_selection=False, tip="Troca o modelo 3D do traje escolhido")
-        fl.secondary("Trocar HUD...", self.replace_hud, needs_selection=False, tip="Aceita PNG/JPG ou um HUD .igb pronto")
+        fl.secondary("Trocar HUD...", self.replace_hud, needs_selection=False, tip="Aceita PNG, JPG, DDS, TGA... ou um HUD .igb pronto")
         fl.secondary("Renomear...", self.rename, needs_selection=False,
                      tip="Nome do traje no jogo e número da skin (ou duplo clique no cartão)")
         fl.more([("Traje", [("Adicionar traje...", self.add), ("Importar de pacote de skins...", self.from_pack),
                             ("Guarda-roupa...", self.restore), None,
+                            ("Subir traje (Alt+↑)", lambda: self.move_costume(-1)),
+                            ("Descer traje (Alt+↓)", lambda: self.move_costume(1)), None,
                             ("Trocar número de todos os trajes...", self.renumber), ("Trocar nome interno...", self.rename_internal)]),
                  ("Imagens", [("Trocar tela de loading...", self.replace_loading),
                               ("Editar HUD no Editor de Imagem...", self.edit_hud),
@@ -1407,7 +1531,7 @@ class CharacterWindow:
         n = len(self.tv.get_children())
         self.count_lbl.configure(text=f"{n} traje{'s' if n != 1 else ''}")
         self.hint.configure(text=(f"{len(wr)} traje(s) no guarda-roupa.  " if wr else "")
-                            + "Duplo clique renomeia (nome e número da skin). Trocar HUD aceita PNG/JPG "
+                            + "Duplo clique renomeia (nome e número da skin). Trocar HUD aceita PNG, JPG, DDS, TGA... "
                               "(vira o HUD atual com a imagem nova) ou um HUD .igb pronto.")
         items = self.tv.get_children()
         if items:
@@ -1639,8 +1763,7 @@ class CharacterWindow:
         if p.lower().endswith(".igb"):
             return core.read(p)
         try:
-            img = Image.open(p)
-            img.load()
+            img = imgload.open_image(p)
             return img
         except Exception as e:  # noqa: BLE001
             messagebox.showerror(title, f"Não consegui abrir a imagem: {e}", parent=self.win)
@@ -1689,6 +1812,24 @@ class CharacterWindow:
         if self.stats() is None or _dirty_herostat(self.host, self.win, getattr(self, 'book', None)):
             return
         SkinPackDialog(self, keep=(self.current() or (1,))[0])
+
+    def move_costume(self, delta: int):
+        """Sobe/desce o traje escolhido: a ordem dos trajes no jogo é a dos slots do herostat."""
+        c = self.current()
+        s = self.stats()
+        if c is None or s is None:
+            return
+        cs = core.costumes(s)
+        order = [x[1] for x in cs]
+        i = order.index(c[1])
+        j = i + delta
+        if not 0 <= j < len(order):
+            return
+        if _dirty_herostat(self.host, self.win, getattr(self, 'book', None)):
+            return
+        order[i], order[j] = order[j], order[i]
+        if _guard(self.win, "Ordem dos trajes", core.reorder_costumes, self.book, self.name, order):
+            self._done(f"Traje {c[1]} agora é o {j + 1}º (ordem gravada no herostat, com backup)", keep=cs[j][0])
 
     def remove(self):
         c = self._need()
@@ -1831,12 +1972,11 @@ class CharacterWindow:
         if sid is None:
             return
         p = filedialog.askopenfilename(parent=self.win, title=f"Tela de loading {sid} de {self.name}",
-                                       filetypes=[("Imagem", "*.png;*.jpg;*.jpeg")])
+                                       filetypes=imgload.TYPES)
         if not p:
             return
         try:
-            img = Image.open(p)
-            img.load()
+            img = imgload.open_image(p)
         except Exception as e:  # noqa: BLE001
             return messagebox.showerror("Tela de loading", f"Não consegui abrir a imagem: {e}", parent=self.win)
         cur = core.loading_path(self.proj, sid)
@@ -2017,12 +2157,11 @@ class SkinTexturesDialog:
 
     def replace(self, t, img=None):
         if img is None:
-            p = filedialog.askopenfilename(parent=self.win, title=f"Textura {t['n']} editada", filetypes=[("Imagem", "*.png;*.jpg;*.jpeg")])
+            p = filedialog.askopenfilename(parent=self.win, title=f"Textura {t['n']} editada", filetypes=imgload.TYPES)
             if not p:
                 return
             try:
-                img = Image.open(p)
-                img.load()
+                img = imgload.open_image(p)
             except Exception as e:  # noqa: BLE001
                 return messagebox.showerror("Texturas", f"Não consegui abrir a imagem: {e}", parent=self.win)
         if img.size != (t["w"], t["h"]) and not messagebox.askyesno(
@@ -2131,12 +2270,11 @@ class IgbTexturesDialog:
 
     def replace(self, t, img=None):
         if img is None:
-            p = filedialog.askopenfilename(parent=self.win, title=f"Textura {t['n']} editada", filetypes=[("Imagem", "*.png;*.jpg;*.jpeg")])
+            p = filedialog.askopenfilename(parent=self.win, title=f"Textura {t['n']} editada", filetypes=imgload.TYPES)
             if not p:
                 return
             try:
-                img = Image.open(p)
-                img.load()
+                img = imgload.open_image(p)
             except Exception as e:  # noqa: BLE001
                 return messagebox.showerror("Texturas", f"Não consegui abrir a imagem: {e}", parent=self.win)
         if img.size != (t["w"], t["h"]) and not messagebox.askyesno(
@@ -2214,118 +2352,18 @@ class ModelsDialog:
             os.startfile(os.path.dirname(r["path"]))
 
 
-# ============================================================ prévia de animação (Mixer)
-class AnimPreview:
-    """Toca uma animação de um conjunto (actors/<set>.igb) no corpo de um personagem (o dono ou outro, para comparar)."""
-
-    def __init__(self, host):
-        self.host = host
-        self.win = win = _toplevel(host, "Prévia de animação", 900, 760)
-        th.dialog_header(win, "Prévia de animação")
-        top = tk.Frame(win, bg=th.BG)
-        top.pack(fill="x", padx=12, pady=(8, 4))
-        _lbl(top, "Corpo:", bg=th.BG).pack(side="left")
-        self.body_cb = ttk.Combobox(top, state="readonly", width=42)
-        self.body_cb.pack(side="left", padx=6)
-        self.body_cb.bind("<<ComboboxSelected>>", lambda e: self._load())
-        _lbl(top, "Traje:", bg=th.BG).pack(side="left", padx=(10, 0))
-        self.skin_cb = ttk.Combobox(top, state="readonly", width=26)
-        self.skin_cb.pack(side="left", padx=6)
-        self.skin_cb.bind("<<ComboboxSelected>>", lambda e: self._load(keep_skin=True))
-        th.Button(top, text="Editar animação...", command=self._edit_anim).pack(side="right")
-        self.info = _lbl(win, "", "dim", th.UI_S, bg=th.BG)
-        self.info.pack(fill="x", padx=12)
-        self.view = ModelView(win, allow_gpu=True)
-        self.view.pack(fill="both", expand=True, padx=12, pady=8)
-        self.bodies = []
-
-    def _edit_anim(self):
-        """Abre o editor (cortar, loop, velocidade, espelhar, girar) com a animação e o corpo escolhidos aqui."""
-        from . import animedit_ui
-        i = self.body_cb.current()
-        ch = self.bodies[i][0] if 0 <= i < len(self.bodies) else None
-        self.view.stop()
-        animedit_ui.open_editor(self.host, self.set_path, self.anim_name, ch)
-
-    def show(self, set_path: str, anim_name: str, owner=None, other=None):
-        self.set_path, self.anim_name = set_path, anim_name
-        bodies = []
-        for c, why in ((owner, "dono do conjunto"), (other, "o outro lado do Mixer")):
-            if c is not None and all(c is not b[0] for b in bodies):
-                bodies.append((c, why))
-        self.bodies = bodies
-        self.body_cb["values"] = [f"{c.display} ({c.name})  ·  {why}" for c, why in bodies]
-        if bodies:
-            self.body_cb.current(0)
-        self.win.title(f"Prévia de animação - {anim_name}")
-        self._load()
-        self.win.lift()
-
-    def _load(self, keep_skin=False):
-        i = self.body_cb.current()
-        if not (0 <= i < len(self.bodies)):
-            self.view.set_model(None, "Escolha um personagem.")
-            return
-        ch = self.bodies[i][0]
-        if not keep_skin:
-            st = core.hero(core.book_for(ch).root(), ch.name) or ch.stats
-            self.costumes = core.costumes(st)
-            self.skin_cb["values"] = [core.costume_label(c) for c in self.costumes] or ["(sem skin)"]
-            self.skin_cb.current(0)
-        c = self.costumes[self.skin_cb.current()] if self.costumes else None
-        data = core.read(core.skin_path(ch.proj, c[1])) if c else None
-        if data is None:
-            self.view.set_model(None, "Skin não encontrada para este personagem.")
-            return
-        try:
-            self.view.set_model(igb.load_model(data))
-        except Exception as e:  # noqa: BLE001
-            self.view.set_model(None, f"Não consegui abrir a skin: {e}")
-            return
-        if not self.view.set_animations(data, [self.set_path]):
-            self.view.set_model(None, "Esta skin não tem esqueleto (não dá para animar).")
-            return
-        names = getattr(self.view, "_anim_names", [])
-        if self.anim_name in names:
-            self.view.anim_cb.current(names.index(self.anim_name))
-            self.view._pick_anim()
-            self.view.toggle_play()
-            tr = self.view.anims[self.anim_name].tracks
-            bones = {b[0] for b in self.view.skel.bones if b[0]}
-            hit = len([n for n in tr if n in bones])
-            self.info.configure(text=f"{self.anim_name} de {os.path.basename(self.set_path)}  ·  {hit} de {len(tr)} trilhas casam "
-                                     f"com os ossos deste corpo" + ("" if hit else "  (esqueleto diferente: não vai mexer)"))
-        else:
-            self.info.configure(text=f"'{self.anim_name}' não está em {os.path.basename(self.set_path)}")
-
-
-_anim_preview = None
-
-
-def preview_animation(host, set_path: str, anim_name: str, owner=None, other=None):
-    global _anim_preview
-    try:
-        alive = _anim_preview is not None and _anim_preview.win.winfo_exists()
-    except tk.TclError:
-        alive = False
-    if not alive:
-        _anim_preview = AnimPreview(host)
-    _anim_preview.show(set_path, anim_name, owner, other)
-    return _anim_preview
-
-
 # ============================================================ ícones dos poderes
 class IconsDialog:
     """Folha de ícones do personagem: mostra a grade, quem usa cada ícone, e troca um ícone ou a folha toda."""
 
-    def __init__(self, host, name: str, book=None, talent=None, char=None):
+    def __init__(self, host, name: str, book=None, talent=None, char=None, parent=None):
         self.host = host
         self.book = book or core.Book(host.proj, "herostat")
         self.proj = self.book.proj
         self.name = name
         self.sel = None
         self.char = char or self._find_char()
-        self.win = win = _toplevel(host, "Ícones dos poderes", 1000, 740)
+        self.win = win = _toplevel(parent or host, "Ícones dos poderes", 1000, 740)
         th.dialog_header(win, f"Ícones dos poderes - {name}")
         self.info = _lbl(win, "", "dim", th.UI_S, bg=th.BG)
         self.info.pack(fill="x", padx=12, pady=(8, 0))
@@ -2599,12 +2637,11 @@ class IconsDialog:
             self.draw()
 
     def _pick_image(self, title):
-        p = filedialog.askopenfilename(parent=self.win, title=title, filetypes=[("Imagem", "*.png;*.jpg;*.jpeg")])
+        p = filedialog.askopenfilename(parent=self.win, title=title, filetypes=imgload.TYPES)
         if not p:
             return None
         try:
-            img = Image.open(p)
-            img.load()
+            img = imgload.open_image(p)
             return img
         except Exception as e:  # noqa: BLE001
             messagebox.showerror("Ícones", f"Não consegui abrir a imagem: {e}", parent=self.win)
@@ -2956,6 +2993,7 @@ class MoveTester:
     raios, projéteis, áreas de dano) e os chains para o próximo golpe (segurando ou soltando o botão)."""
 
     _tl_h = 0   # altura da linha do tempo escolhida no puxador (vale para as próximas janelas)
+    _clip = None  # evento copiado (vale entre golpes, personagens e janelas): {"node", "events", "src", "name"}
     KIND_TAG = {"efeito": "fx", "efeito+som": "fx", "rastro": "fx", "raio": "atk", "projétil": "atk", "dano": "atk",
                 "som": "snd", "deslocamento": "mov"}
 
@@ -2983,6 +3021,14 @@ class MoveTester:
         th.tooltip(self.save_btn, "Grava os tempos, eventos e animações editados no powerstyle do personagem (com backup). Ctrl+S")
         self.undo_btn = th.Button(top, text="Desfazer", command=self.undo)
         self.undo_btn.pack(side="right", padx=4)
+        self.reload_btn = th.Button(top, text="Reler", command=self.reload)
+        self.reload_btn.pack(side="right", padx=4)
+        th.tooltip(self.reload_btn, "Lê de novo do disco: powerstyle, talentos, efeitos, entidades, animações e sons "
+                                    "(depois de mexer em outra ferramenta). F5")
+        self.power_btn = th.Button(top, text="Poder ▾", command=self._power_menu)
+        self.power_btn.pack(side="right", padx=4)
+        th.tooltip(self.power_btn, "Configurar o poder sem sair daqui: código do golpe, powerstyle inteiro, "
+                                   "talento e entidades (projéteis) que o golpe usa")
         self.bring_btn = th.Button(top, text="Trazer poder ▾", command=self._bring_menu)
         self.bring_btn.pack(side="right", padx=4)
         th.tooltip(self.bring_btn, "Copiar um poder (ou FightMove) de outro personagem ou do catálogo de poderes "
@@ -2990,17 +3036,24 @@ class MoveTester:
         th.tooltip(self.undo_btn, "Desfaz a última mudança (Ctrl+Z)")
         self.skin_cb = ttk.Combobox(top, state="readonly", width=24)
         self.skin_cb.pack(side="right", padx=(4, 12))
-        self.skin_cb.bind("<<ComboboxSelected>>", lambda e: self._load_skin())
+        self.skin_cb.bind("<<ComboboxSelected>>", lambda e: self._swap_costume())
         _lbl(top, "Traje", "dim", th.UI_S).pack(side="right")
         self.cb = extras.SearchCombo(top, width=40)
         self.cb.pack(side="right", padx=(4, 12))
         self.cb.bind("<<ComboboxSelected>>", lambda e: self._pick_char())
         _lbl(top, "Personagem", "dim", th.UI_S).pack(side="right")
+        # abas: editores e ferramentas (mixers, cores, ícones) abrem aqui dentro em vez de janelas novas
+        from . import tabs as _tabs
+        self.tabs = _tabs.TabHost(win)
+        self.tabs.bar.pack(fill="x", padx=12)
+        tk.Frame(win, bg=th.LINE, height=1).pack(fill="x")
+        self.tabs.area.pack(fill="both", expand=True)
         body = tk.PanedWindow(win, orient="horizontal", bg=th.LINE, sashwidth=1, borderwidth=0)
-        body.pack(fill="both", expand=True)
+        self.golpe_page = self.tabs.add(body, "Golpe")
+        self.tabs.on_select = self._tab_changed
         # esquerda: poderes (cartões) e todos os golpes (chips por grupo, com busca)
         left = tk.Frame(body, bg=th.PANEL)
-        body.add(left, minsize=th.px(250), width=th.px(310))
+        body.add(left, minsize=th.px(270), width=th.px(310))
         _lbl(left, "PODERES", "dim", th.UI_SB).pack(fill="x", padx=16, pady=(14, 4))
         self.pw_box = tk.Frame(left, bg=th.PANEL)
         self.pw_box.pack(fill="x", padx=10)
@@ -3034,7 +3087,7 @@ class MoveTester:
         card.pack(fill="both", expand=True, padx=14, pady=(14, 0))
         hdr = tk.Frame(card, bg=th.PANEL)
         hdr.pack(fill="x", padx=12, pady=6)
-        _lbl(hdr, "Pré-visualização", "fg", th.UI_SB).pack(side="left")
+        _lbl(hdr, "Prévia", "fg", th.UI_SB).pack(side="left")
         self.view = ModelView(card, allow_gpu=True)
         self.view.stage = True
         self.view.default_pitch = -12.0
@@ -3064,13 +3117,15 @@ class MoveTester:
         sh = tk.Frame(right, bg=th.PANEL)
         sh.pack(fill="x", padx=16, pady=(14, 4))
         _lbl(sh, "SEQUÊNCIA", "dim", th.UI_SB).pack(side="left")
-        b = th.Button(sh, text="Código do golpe...", command=lambda: self._code_edit())
-        b.pack(side="right")
+        sh2 = tk.Frame(right, bg=th.PANEL)   # botões numa linha própria: ao lado do título cortavam na aba
+        sh2.pack(fill="x", padx=16, pady=(0, 4))
+        b = th.Button(sh2, text="+ Evento", command=lambda: self._ev_new_here())
+        b.pack(side="left")
+        th.tooltip(b, "Novo evento (trigger) no tempo atual")
+        b = th.Button(sh2, text="Código do golpe...", command=lambda: self._code_edit())
+        b.pack(side="left", padx=6)
         th.tooltip(b, "Editar o bloco do golpe (FightMove) que está no tempo atual como texto: campos, triggers, "
                       "chains. Dá para inserir triggers novos.")
-        b = th.Button(sh, text="+ Evento", command=lambda: self._ev_new_here())
-        b.pack(side="right", padx=4)
-        th.tooltip(b, "Novo evento (trigger) no tempo atual")
         self.seq_warn = _lbl(right, "", "warn", th.UI_XS, wraplength=th.px(340))
         self.seq_warn.pack(fill="x", padx=16)
         hd = tk.Frame(right, bg=th.PANEL)
@@ -3103,14 +3158,46 @@ class MoveTester:
                                 and getattr(c[1], "is_npc", False) == getattr(target, "is_npc", False)), 0)
         if self.chars:
             self.cb.current(idx)
-            self._pick_char()
+            # primeiro a janela inteira aparece; o personagem vem logo depois e a prévia só no primeiro clique
+            self.view.set_model(None, "Clique num poder ou golpe para começar.")
+            self.win.after(60, self._pick_char)
 
     def close(self):
+        for pg in list(self.tabs.adopted()):  # cada aba pergunta como a janela dela perguntaria
+            self.tabs.close(pg)
+            if pg.widget.winfo_exists():
+                return  # cancelou o fechamento de uma aba
         if not self._confirm_discard():
             return
         self.view.stop()
         self._scene.Sounds.stop()
         self.win.destroy()
+
+    # ---- abas --------------------------------------------------------------------------
+    def _tab_changed(self, pg):
+        if pg is not self.golpe_page:
+            self.view.stop()
+
+    def _tab_open(self, title) -> bool:
+        """Se já existe uma aba com esse título, só mostra ela."""
+        pg = next((p for p in self.tabs.adopted() if p.title == title), None)
+        if pg is not None:
+            self.tabs.select(pg)
+            return True
+        return False
+
+    def _tab(self, dlg, title=None):
+        w = getattr(dlg, "win", dlg)
+        if isinstance(w, tk.Toplevel) and w.winfo_exists():
+            self.tabs.adopt(w, title)
+        return dlg
+
+    def _stale(self, lib0) -> bool:
+        if self.lib is lib0:
+            return False
+        th.toast(self.win, "O powerstyle foi relido (ou trocou de personagem) depois que este editor abriu: "
+                           "abra o editor de novo.", kind="warn", ms=4500)
+        return True
 
     # ---- personagem ----------------------------------------------------------
     def _pick_char(self):
@@ -3130,13 +3217,62 @@ class MoveTester:
         self.skin_cb.current(0)
         self.sounds = self._scene.Sounds([ch.proj.root, self.host.proj.root])
         self.powers = moves.powers(ch)
+        self.last_move = None   # personagem novo: nada tocando até clicar
+        self._clear_sequence()
         self._fill_powers()
         self._load_skin()
 
+    def _clear_sequence(self):
+        self.view.stop()
+        self.scene = None
+        for w in self.seq_sf.inner.winfo_children():
+            w.destroy()
+        self.rows, self._sel_row = [], None
+        self.timeline.set_data(0.0, [])
+        self._set_seq("")
+        self.title_lbl.configure(text="Escolha um golpe")
+        self.title_mv.configure(text="")
+
+    def _swap_costume(self):
+        """Trocar o traje: se já havia um golpe tocando, recarrega e continua nele; senão só espera o clique."""
+        if getattr(self, "_preview_loaded", False) and getattr(self, "last_move", None):
+            self._want_move = self.last_move
+        self._load_skin()
+
+    def _start_preview(self):
+        ch = self.ch
+        self._load_token = tok = object()
+        self.view.set_model(None, "Carregando a prévia...")
+        self.info.configure(text="")
+        self.win.update_idletasks()
+        self.win.after(30, lambda: self._load_preview(ch, tok))
+
     def _load_skin(self):
+        """Em duas fases: a lista de golpes aparece na hora; skin, animações e prévia carregam em seguida."""
         ch = self.ch
         if ch is None:
             return
+        if not (self.lib is not None and self.lib_char is ch):
+            # cópia editável do powerstyle (o projeto só muda ao gravar); durações chegam com as animações
+            lib = self.lib = moves.MoveLib.load(ch.proj, ch, {}, editable=True)
+            self.lib_char = ch
+            self._undo, self._clean = [], 0
+            self._set_dirty()
+            self.move_names = sorted(lib.moves, key=moves.natural)
+            self._fill_moves()
+        # a prévia (skin + animações) só carrega quando houver um golpe para tocar: abrir não toca nada
+        self._preview_loaded = False
+        if self._want_move:
+            self._start_preview()
+        else:
+            self._load_token = None
+            self.view.set_model(None, "Clique num poder ou golpe para começar.")
+            self.info.configure(text="")
+
+    def _load_preview(self, ch, tok):
+        if tok is not getattr(self, "_load_token", None) or ch is not self.ch or not self.win.winfo_exists():
+            return  # trocou de personagem/traje antes de terminar
+        self._load_token = None  # terminou (com ou sem skin): um novo clique pode tentar de novo
         c = self.costumes[self.skin_cb.current()] if self.costumes else None
         data = core.read(core.skin_path(ch.proj, c[1])) if c else None
         if data is None:
@@ -3152,18 +3288,13 @@ class MoveTester:
         ok = self.view.set_animations(data, core.anim_sets(self.book, ch.name), self._labels)
         self.info.configure(text=f"{len(self.view.anims)} animações" if ok else "skin sem esqueleto (sem animação)")
         durs = {n: a.duration for n, a in self.view.anims.items()}
-        if self.lib is not None and self.lib_char is ch:  # só trocou o traje: mantém as edições
-            self.lib.durations = durs
-            lib = self.lib = self.lib.with_ps(self.lib.ps)
-        else:  # cópia editável do powerstyle (o projeto só muda ao gravar)
-            lib = self.lib = moves.MoveLib.load(ch.proj, ch, durs, editable=True)
-            self.lib_char = ch
-            self._undo, self._clean = [], 0
-            self._set_dirty()
+        self.lib.durations = durs  # mantém as edições (a lista de golpes já foi montada em _load_skin)
+        lib = self.lib = self.lib.with_ps(self.lib.ps)
         self.move_names = sorted(lib.moves, key=moves.natural)
         self._fill_moves()
         self._fill_anim_cb()
-        want = self._want_move or (self.powers[0][1] if self.powers else None)
+        self._preview_loaded = True
+        want = self._want_move
         self._want_move = None
         if want:
             self.run(want)
@@ -3306,7 +3437,14 @@ class MoveTester:
 
     def run(self, move: str, keep: float | None = None, sel_node=None):
         """keep: tempo para continuar parado nele (depois de editar um evento), sem tocar de novo."""
-        if self.ch is None or self.view.model is None:
+        if self.ch is None:
+            return
+        if not getattr(self, "_preview_loaded", False):  # primeiro clique: carrega a prévia e depois toca
+            self._want_move = move
+            if getattr(self, "_load_token", None) is None:
+                self._start_preview()
+            return
+        if self.view.model is None:
             return
         self.last_move = move
         try:
@@ -3490,8 +3628,12 @@ class MoveTester:
         w.bind("<Right>", lambda e: self._key_step(e, 1), add="+")
         w.bind("<Home>", lambda e: self._key_step(e, None), add="+")
         w.bind("<Control-z>", lambda e: None if self._typing(e) else self.undo(), add="+")
-        w.bind("<Control-s>", lambda e: self.save_ps(), add="+")
+        w.bind("<Control-s>", lambda e: None if self._typing(e) and getattr(self, "tabs", None) is not None
+               and self.tabs.owns(e.widget) else self.save_ps(), add="+")
         w.bind("<Delete>", self._key_delete, add="+")
+        w.bind("<F5>", lambda e: None if self.tabs.owns(e.widget) else self.reload(), add="+")
+        w.bind("<Control-c>", lambda e: None if self._typing(e) else (self._ev_copy(), "break")[1], add="+")
+        w.bind("<Control-v>", lambda e: None if self._typing(e) else (self._ev_paste(), "break")[1], add="+")
 
     # ---- animação do golpe (lista) ------------------------------------------------------
     def _fill_anim_cb(self):
@@ -3646,11 +3788,15 @@ class MoveTester:
         if ev is not None:
             nm = ev.node.get("name") or ev.kind
             m.add_command(label=f"Editar evento '{nm}'...", command=lambda: self._ev_edit(ev))
+            m.add_command(label="Copiar evento  (Ctrl+C)", command=lambda: self._ev_copy(ev))
+            for fv in self._effects_of_event(ev):
+                m.add_command(label=f"Editar efeito '{fv}'...", command=lambda v=fv: self._effect_edit(v))
             if step is not None:
                 m.add_command(label=f"Duplicar em {t:.2f}s ({step.name})", command=lambda: self._ev_dup(ev, step, t))
             m.add_command(label="Apagar evento", command=lambda: self._ev_del(ev))
             m.add_separator()
         if step is not None:
+            self._paste_item(m, step, t)
             m.add_command(label=f"Novo evento em {t:.2f}s ({step.name})...", command=lambda: self._ev_new(step, t))
             m.add_command(label=f"Trocar animação de '{step.name}'...", command=lambda: self._swap_anim(step))
             m.add_command(label=f"Editar código de '{step.name}'...", command=lambda: self._code_edit(step, t))
@@ -3671,10 +3817,17 @@ class MoveTester:
             labels = core.anim_labels(self.book, self.ch.name)
         except Exception:  # noqa: BLE001
             labels = {}
-        d = event_edit.AnimDialog(self.win, self.lib, step, self.view.anims, labels)
-        if d.result is None:
+        title = f"Animação de '{step.name}'"
+        if self._tab_open(title):
             return
-        en, sp = d.result
+        lib0 = self.lib
+        self._tab(event_edit.AnimDialog(self.win, self.lib, step, self.view.anims, labels,
+                                        on_done=lambda r: self._anim_done(r, step, lib0)), title)
+
+    def _anim_done(self, result, step, lib0):
+        if result is None or self._stale(lib0):
+            return
+        en, sp = result
         mv = step.move
 
         def f():
@@ -3705,10 +3858,14 @@ class MoveTester:
         if ev is not None:
             nm = ev.node.get("name") or ev.kind
             m.add_command(label=f"Editar evento '{nm}'...", command=lambda: self._ev_edit(ev))
+            m.add_command(label="Copiar evento  (Ctrl+C)", command=lambda: self._ev_copy(ev))
+            for fv in self._effects_of_event(ev):
+                m.add_command(label=f"Editar efeito '{fv}'...", command=lambda v=fv: self._effect_edit(v))
             m.add_command(label="Duplicar evento", command=lambda: self._ev_dup(ev, ev.step, t))
             m.add_command(label="Apagar evento", command=lambda: self._ev_del(ev))
             m.add_separator()
         if step is not None:
+            self._paste_item(m, step, t)
             m.add_command(label=f"Novo evento aqui ({t:.2f}s)...", command=lambda: self._ev_new(step, t))
             m.add_command(label=f"Editar código de '{step.name}'...", command=lambda: self._code_edit(step, t))
             m.add_command(label=f"Trocar animação de '{step.name}'...", command=lambda: self._swap_anim(step))
@@ -3733,10 +3890,15 @@ class MoveTester:
             return th.toast(self.win, "Execute um golpe primeiro.", kind="warn", ms=2500)
         self.view.stop()
         f = event_edit.frac_of(step, self.view.t if t is None else t)
-        d = event_edit.CodeDialog(self.win, self.lib, step.move, f"Código do golpe '{step.name}'",
-                                  insert_at=min(max(f, 0.0), 1.0))
-        new = d.result
-        if new is None:
+        title = f"Código do golpe '{step.name}'"
+        if self._tab_open(title):
+            return
+        lib0 = self.lib
+        self._tab(event_edit.CodeDialog(self.win, self.lib, step.move, title, insert_at=min(max(f, 0.0), 1.0),
+                                        refs=self._char_refs(), on_done=lambda r: self._code_done(r, step, lib0)))
+
+    def _code_done(self, new, step, lib0):
+        if new is None or self._stale(lib0):
             return
         mv = step.move
         old_name = mv.get("name")
@@ -3754,28 +3916,478 @@ class MoveTester:
 
     def _ev_new(self, step, t):
         self.view.stop()
-        d = event_edit.EventDialog(self.win, self.lib, step, t)
-        if d.result is None:
-            return
-        self._edit(lambda: event_edit.add_trigger(step.move, d.result), f"Evento novo em {step.name}")
+        lib0 = self.lib
+
+        def done(r):
+            if r is not None and not self._stale(lib0):
+                self._edit(lambda: event_edit.add_trigger(step.move, r), f"Evento novo em {step.name}")
+        self._tab(event_edit.EventDialog(self.win, self.lib, step, t, refs=self._char_refs(), on_done=done),
+                  f"Evento novo · {step.name}")
 
     def _ev_edit(self, ev):
         self.view.stop()
-        d = event_edit.EventDialog(self.win, self.lib, ev.step, ev.t, node=ev.node)
-        if d.result is None:
+        lib0 = self.lib
+
+        def done(r):
+            if r is None or self._stale(lib0):
+                return
+
+            def f():
+                ev.node.attrs[:] = r
+                return ev.node
+            self._edit(f, "Evento alterado")
+        self._tab(event_edit.EventDialog(self.win, self.lib, ev.step, ev.t, node=ev.node, refs=self._char_refs(),
+                                         on_done=done), f"Evento '{ev.node.get('name') or '?'}' · {ev.step.name}")
+
+    # ---- menu Poder: powerstyle, talento e entidades sem sair da tela ---------------------
+    def _power_menu(self):
+        if self.ch is None or self.lib is None:
+            return
+        m = tk.Menu(self.win, tearoff=0)
+        step = self._step_at(self.view.t)
+        m.add_command(label=f"Código do golpe '{step.name}'..." if step else "Código do golpe...",
+                      command=lambda: self._code_edit(), state="normal" if step else "disabled")
+        m.add_command(label="Powerstyle inteiro...", command=self._ps_edit)
+        m.add_command(label="Cores do poder (recolorir)...", command=self._power_colors)
+        fxs = self._effects_of_sequence()
+        if fxs:
+            sub = tk.Menu(m, tearoff=0)
+            for v in fxs:
+                sub.add_command(label=v, command=lambda v=v: self._effect_edit(v))
+            m.add_cascade(label=f"Efeitos deste golpe ({len(fxs)})", menu=sub)
+        else:
+            m.add_command(label="Efeitos deste golpe: nenhum", state="disabled")
+        m.add_separator()
+        mine = self._talents_of_sequence()
+        for tal in mine:
+            m.add_command(label=f"Talento '{tal.get('name')}' ({tal.get('descname') or tal.get('power') or ''})...",
+                          command=lambda n=tal.get("name"): self._talent_edit(n))
+        tals = self._talents()
+        if tals:
+            sub = tk.Menu(m, tearoff=0)
+            for t in tals:
+                sub.add_command(label=f"{t.get('name')}  ·  {t.get('descname') or ''}  {t.get('power') or ''}".rstrip(),
+                                command=lambda n=t.get("name"): self._talent_edit(n))
+            m.add_cascade(label="Talentos do personagem", menu=sub)
+        elif not mine:
+            m.add_command(label="Talentos: arquivo não encontrado", state="disabled")
+        m.add_separator()
+        used = self._entities_of_sequence()
+        for nm, fn in used:
+            m.add_command(label=f"Entidade '{nm}'" + (f"  ({fn})" if fn else "") + "...",
+                          command=lambda n=nm, f=fn: self._entity_edit(n, f))
+        all_e = self._char_entities()
+        if all_e:
+            sub = tk.Menu(m, tearoff=0)
+            for nm, path in all_e:
+                sub.add_command(label=f"{nm}  ·  {os.path.basename(path)}", command=lambda n=nm: self._entity_edit(n))
+            m.add_cascade(label="Entidades do personagem", menu=sub)
+        if not used and not all_e:
+            m.add_command(label="Nenhuma entidade (projétil) neste golpe", state="disabled")
+        m.add_separator()
+        m.add_command(label="Mixer de animações...", command=lambda: self._open_tool("anim"))
+        m.add_command(label="Editor de áudio (mixer de sons)...", command=lambda: self._open_tool("audio"))
+        m.add_command(label="Ícones dos poderes...", command=lambda: self._open_tool("icons"))
+        m.add_separator()
+        m.add_command(label="Reler tudo do disco  (F5)", command=self.reload)
+        b = self.power_btn
+        try:
+            m.tk_popup(b.winfo_rootx(), b.winfo_rooty() + b.winfo_height())
+        finally:
+            m.grab_release()
+
+    def _ps_edit(self):
+        """O powerstyle inteiro como texto (fica na cópia: Desfazer volta, 'Salvar powerstyle' grava)."""
+        self.view.stop()
+        ps = self.lib.ps
+        title = f"Powerstyle de {self.ch.display}"
+        if self._tab_open(title):
+            return
+        lib0 = self.lib
+        self._tab(event_edit.CodeDialog(self.win, self.lib, ps, title, refs=self._char_refs(),
+                                        hint="O powerstyle inteiro: eventos do PowerStyle e todos os FightMoves. Nada vai "
+                                             "para o arquivo até 'Salvar powerstyle'; Desfazer volta.",
+                                        key="galeria:powerstyle", on_done=lambda r: self._ps_done(r, ps, lib0)))
+
+    def _ps_done(self, new, ps, lib0):
+        if new is None or self._stale(lib0):
             return
 
-        def f():
-            ev.node.attrs[:] = d.result
-            return ev.node
-        self._edit(f, "Evento alterado")
+        def fn():
+            if new.same_as(ps):
+                return False
+            ps.attrs[:] = new.attrs
+            ps.children[:] = new.children
+            return True
+        self._edit(fn, "Powerstyle alterado")
+        self.move_names = sorted(self.lib.moves, key=moves.natural)
+        self._fill_moves()
+
+    def _talents_root(self):
+        p = getattr(self.ch, "talents_path", None)
+        if not p:
+            return None, None
+        try:
+            return p, self.ch.proj.load(p)
+        except Exception:  # noqa: BLE001
+            return p, None
+
+    def _talents(self):
+        _, root = self._talents_root()
+        return [t for t in (root.children if root is not None else []) if t.name == "talent" and t.get("name")]
+
+    def _talents_of_sequence(self):
+        """Talentos do golpe executado: 'power' = um golpe da sequência, ou exigido por um require skill."""
+        if self.scene is None:
+            return []
+        names = {s.name.lower() for s in self.scene.steps}
+        skills = {(r.get("item") or "").lower() for s in self.scene.steps for r in s.move.find_all("require")
+                  if (r.get("cat") or "").lower() == "skill"}
+        return [t for t in self._talents()
+                if (t.get("power") or "").lower() in names or t.get("name").lower() in skills]
+
+    def _talent_edit(self, name):
+        path, root = self._talents_root()
+        if root is None:
+            return th.toast(self.win, "Arquivo de talentos não encontrado.", kind="warn", ms=3000)
+        idx = next((i for i, t in enumerate(root.children) if t.name == "talent" and t.get("name") == name), None)
+        if idx is None:
+            return
+        self.view.stop()
+        title = f"Talento '{name}'"
+        if self._tab_open(title):
+            return
+        orig = root.children[idx].clone()
+        self._tab(event_edit.CodeDialog(self.win, self.lib, root.children[idx], title, triggers=False,
+                                        hint=f"Grava direto em {self.ch.proj.rel(path)} ao Aplicar (com backup). Nome, "
+                                             "descrição, ícone, tipo e talentvalues (valores por nível, usados como %var "
+                                             "no powerstyle).", key="galeria:talento",
+                                        on_done=lambda r: self._talent_done(r, name, path, orig)))
+
+    def _talent_done(self, new, name, path, orig):
+        if new is None or new.same_as(orig):
+            return
+        root = self.ch.proj.load(path)  # relê: outra aba pode ter gravado o mesmo arquivo enquanto esta estava aberta
+        idx = next((i for i, t in enumerate(root.children) if t.name == "talent" and t.get("name") == name), None)
+        if idx is None:
+            return th.toast(self.win, f"O talento '{name}' sumiu do arquivo; nada gravado.", kind="warn", ms=4000)
+        new_root = root.clone()
+        new_root.children[idx] = new
+        self.ch.proj.save(path, new_root)
+        self.powers = moves.powers(self.ch)
+        self._fill_powers()
+        self._set_seq_note(f"Talento '{name}' gravado em {self.ch.proj.rel(path)}")
+        th.toast(self.win, f"Talento '{name}' gravado (backup feito).", ms=3000)
+
+    def _entities_of_sequence(self):
+        """[(entidade, filename)] chamadas pelos triggers da sequência (projéteis etc.)."""
+        out, seen = [], set()
+        if self.scene is None:
+            return out
+        for s in self.scene.steps:
+            for e in s.events:
+                nm = e.get("entity")
+                if nm and nm.lower() not in seen:
+                    seen.add(nm.lower())
+                    out.append((nm, e.get("filename")))
+        return out
+
+    def _char_entities(self):
+        out = []
+        for p in getattr(self.ch, "entity_paths", None) or []:
+            try:
+                root = self.ch.proj.load(p)
+            except Exception:  # noqa: BLE001
+                continue
+            out += [(n.get("name"), p) for n in root.children if n.get("name")]
+        return out
+
+    def _entity_edit(self, name, filename=""):
+        proj = self.ch.proj
+        hit = event_edit.find_entity(proj, self.ch, name, filename or "")
+        if hit is None:
+            return th.toast(self.win, f"Entidade '{name}' não encontrada em data/entities.", kind="warn", ms=3500)
+        path, idx = hit
+        root = proj.load(path)
+        self.view.stop()
+        mine = any(os.path.normcase(path) == os.path.normcase(p) for p in getattr(self.ch, "entity_paths", None) or [])
+        warn = "" if mine else "  ATENÇÃO: este arquivo não é do personagem; outros personagens podem usar a mesma entidade."
+        title = f"Entidade '{name}'"
+        if self._tab_open(title):
+            return
+        orig = root.children[idx].clone()
+        self._tab(event_edit.CodeDialog(self.win, self.lib, root.children[idx], title, triggers=False,
+                                        refs=self._char_refs(), key="galeria:entidade",
+                                        hint=f"Grava direto em {proj.rel(path)} ao Aplicar (com backup) e executa o golpe "
+                                             "de novo." + warn,
+                                        on_done=lambda r: self._entity_done(r, name, path, orig)))
+
+    def _entity_done(self, new, name, path, orig):
+        proj = self.ch.proj
+        if new is None or new.same_as(orig):
+            return
+        root = proj.load(path)
+        idx = next((i for i, n in enumerate(root.children) if (n.get("name") or "").lower() == name.lower()), None)
+        if idx is None:
+            return th.toast(self.win, f"A entidade '{name}' sumiu do arquivo; nada gravado.", kind="warn", ms=4000)
+        new_root = root.clone()
+        new_root.children[idx] = new
+        proj.save(path, new_root)
+        self._scene._ENTITY_INDEX.pop(proj.root, None)  # índice de entidades da prévia guardava a versão antiga
+        self._set_seq_note(f"Entidade '{name}' gravada em {proj.rel(path)}")
+        th.toast(self.win, f"Entidade '{name}' gravada (backup feito).", ms=3000)
+        if getattr(self, "last_move", None):
+            self.run(self.last_move, keep=self.view.t)
+
+    # ---- efeitos: editar o arquivo do efeito e recolorir o poder -------------------------
+    def _effects_of_event(self, ev):
+        from project import EFFECT_KEYS
+        out = []
+        for k in sorted(EFFECT_KEYS):
+            v = (ev.get(k) or "").strip()
+            if v and v not in out:
+                out.append(v)
+        return out
+
+    def _effects_of_sequence(self):
+        out = []
+        if self.scene is None:
+            return out
+        for s in self.scene.steps:
+            for e in s.events:
+                for v in self._effects_of_event(e):
+                    if v.lower() not in (x.lower() for x in out):
+                        out.append(v)
+        return out
+
+    def _fx_reset(self):
+        """Esquece os efeitos já lidos pela prévia (depois de gravar um efeito)."""
+        from . import fx as _fx
+        root = self.ch.proj.root
+        for k in [k for k in _fx._DEFS if k[0] == root]:
+            del _fx._DEFS[k]
+
+    def _effect_edit(self, name):
+        proj = self.ch.proj
+        path = proj.effect_path(name)
+        if not path:
+            return th.toast(self.win, f"Efeito '{name}' não encontrado em effects/.", kind="warn", ms=3500)
+        root = proj.load(path)
+        self.view.stop()
+        folders = {norm_v.split("/")[1] for norm_v in (v.lower().replace("\\", "/") for v in self._effects_of_sequence())
+                   if norm_v.startswith("char/") and norm_v.count("/") >= 2}
+        n = name.lower().replace("\\", "/")
+        shared = not (n.startswith("char/") and n.split("/")[1] in folders | {self.ch.name.lower()})
+        warn = ("  ATENÇÃO: efeito fora da pasta do personagem; outros personagens podem usar o mesmo arquivo."
+                if shared else "")
+        title = f"Efeito '{name}'"
+        if self._tab_open(title):
+            return
+        orig = root.clone()
+        self._tab(event_edit.CodeDialog(self.win, self.lib, root, title, triggers=False, refs=self._char_refs(),
+                                        key="galeria:efeito",
+                                        hint=f"Grava direto em {proj.rel(path)} ao Aplicar (com backup) e a prévia mostra "
+                                             "na hora. Cores = número decimal 0xAABBGGRR; para trocar cores com amostra use "
+                                             "Poder > Cores do poder." + warn,
+                                        on_done=lambda r: self._effect_done(r, name, path, orig)))
+
+    def _effect_done(self, new, name, path, orig):
+        proj = self.ch.proj
+        if new is None or new.same_as(orig):
+            return
+        proj.save(path, new)
+        self._fx_reset()
+        self._set_seq_note(f"Efeito '{name}' gravado em {proj.rel(path)}")
+        th.toast(self.win, f"Efeito '{name}' gravado (backup feito).", ms=3000)
+        if getattr(self, "last_move", None):
+            self.run(self.last_move, keep=self.view.t)
+
+    def _power_colors(self):
+        """Tela 'Cores do poder' já com o poder do golpe atual; ao fechar, a prévia relê efeitos e powerstyle."""
+        if not hasattr(self.host, "power_colors"):
+            return th.toast(self.win, "Cores do poder só abre pelo MUA Studio.", kind="warn", ms=3000)
+        if self._tool_tab("colors"):
+            return
+        if self.dirty:
+            r = messagebox.askyesnocancel("Cores do poder", "Há mudanças no powerstyle que ainda não foram gravadas.\n\n"
+                                          "Gravar antes? (Cores do poder também mexe no powerstyle: sem gravar, uma "
+                                          "mudança pode apagar a outra.)", parent=self.win)
+            if r is None or (r and not self.save_ps()):
+                return
+        tal = self._talents_of_sequence()
+        ps_path = self.ch.powerstyle_path
+        mt0 = os.path.getmtime(ps_path) if ps_path and os.path.isfile(ps_path) else None
+        d = self.host.power_colors(self.ch, tal[0].get("name") if tal else None, parent=self.win)
+        if d is None:
+            return
+        self._tab(d)
+        self._tools["colors"] = d
+
+        def closed(e):
+            if e.widget is not d:
+                return
+            self.win.after(100, lambda: self._after_colors(ps_path, mt0))
+        d.bind("<Destroy>", closed, add="+")
+
+    def _after_colors(self, ps_path, mt0):
+        if not self.win.winfo_exists() or self.ch is None:
+            return
+        self._fx_reset()
+        changed = ps_path and os.path.isfile(ps_path) and os.path.getmtime(ps_path) != mt0
+        if changed and not self.dirty:  # relê o powerstyle gravado pela outra tela
+            durs = self.lib.durations if self.lib is not None else {}
+            self.lib = moves.MoveLib.load(self.ch.proj, self.ch, durs, editable=True)
+            self._undo, self._clean = [], 0
+            self._set_dirty()
+            self.move_names = sorted(self.lib.moves, key=moves.natural)
+            self._fill_moves()
+        elif changed:
+            self._set_seq_note("O powerstyle mudou no disco (Cores do poder) e há edições não gravadas aqui: "
+                               "'Salvar powerstyle' vai sobrescrever as cores.")
+        if getattr(self, "last_move", None):
+            self.run(self.last_move, keep=self.view.t)
+
+    # ---- outras ferramentas do Studio a partir daqui + reler --------------------------
+    def _open_tool(self, kind):
+        """Mixer de animações, editor de áudio ou ícones já com este personagem; ao fechar, a prévia relê o disco."""
+        h, ch = self.host, self.ch
+        if ch is None:
+            return
+        if self._tool_tab(kind):
+            return
+        self.view.stop()
+        try:
+            if kind == "anim":
+                if not hasattr(h, "anim_mixer"):
+                    raise RuntimeError("o mixer de animações só abre pelo MUA Studio")
+                d = h.anim_mixer(ch, parent=self.win)
+            elif kind == "audio":
+                if not hasattr(h, "audio_editor"):
+                    raise RuntimeError("o editor de áudio só abre pelo MUA Studio")
+                d = h.audio_editor(ch, parent=self.win)
+            else:
+                from . import open_icons
+                tal = self._talents_of_sequence()
+                d = open_icons(h, ch, talent=tal[0].get("name") if tal else None, parent=self.win)
+        except Exception as e:  # noqa: BLE001
+            return th.toast(self.win, f"Não consegui abrir: {e}", kind="warn", ms=4000)
+        w = getattr(d, "win", d)
+        if not isinstance(w, tk.Misc):
+            return
+        self._tab(w)
+        self._tools[kind] = w
+
+        def closed(e):
+            if e.widget is w:
+                self.win.after(150, self._after_tool)
+        w.bind("<Destroy>", closed, add="+")
+
+    def _tool_tab(self, kind) -> bool:
+        """Cada ferramenta abre uma vez só: se a aba já existe, mostra ela."""
+        if not hasattr(self, "_tools"):
+            self._tools = {}
+        w = self._tools.get(kind)
+        if w is None or not w.winfo_exists():
+            return False
+        pg = self.tabs.find(w)
+        if pg is not None:
+            self.tabs.select(pg)
+        else:  # foi destacada: é janela de novo
+            w.deiconify()
+            w.lift()
+        return True
+
+    def _after_tool(self):
+        if not self.win.winfo_exists():
+            return
+        if self.dirty:  # não joga fora edições: só avisa
+            self._set_seq_note("Outra ferramenta pode ter mudado arquivos. Grave (ou desfaça) e use Reler (F5) para ver.")
+        else:
+            self.reload()
+
+    def reload(self):
+        """Relê do disco tudo o que a prévia usa, mantendo personagem, traje e golpe."""
+        if self.ch is None:
+            return
+        if self.dirty and not self._confirm_discard():
+            return
+        if self.dirty:  # escolheu não gravar: descarta as edições
+            self._undo, self._clean = [], 0
+        ch = self.ch
+        self._fx_reset()
+        self._scene._ENTITY_INDEX.pop(ch.proj.root, None)
+        self.sounds = self._scene.Sounds([ch.proj.root, self.host.proj.root])
+        self.powers = moves.powers(ch)
+        self._fill_powers()
+        self._want_move = getattr(self, "last_move", None)
+        self.lib_char = None  # força reler o powerstyle
+        self._load_skin()
+        th.toast(self.win, "Relido do disco.", ms=1800)
+
+    def _char_refs(self):
+        """Efeitos e models do personagem para o painel do editor de evento (lido na hora: inclui o que foi colado)."""
+        try:
+            return event_edit.char_refs(self.lib, self.ch)
+        except Exception:  # noqa: BLE001
+            return {}
 
     def _ev_dup(self, ev, step, t):
         def f():
-            n = event_edit.add_trigger(step.move, ev.node.attrs)
+            n = event_edit.paste_trigger(step.move, ev.node)  # bloco inteiro, com damagemod/affecter de dentro
             event_edit.set_time(n, step, t)
             return n
         self._edit(f, f"Evento duplicado em {step.name}")
+
+    # ---- copiar / colar eventos (entre golpes e entre personagens) ------------------------
+    def _selected_ev(self):
+        it = getattr(self.timeline, "sel", None)
+        if it is not None and getattr(it, "ev", None) is not None:
+            return it.ev
+        row = self._sel_row
+        return row["ev"] if row else None
+
+    def _ev_copy(self, ev=None):
+        ev = ev or self._selected_ev()
+        if ev is None or self.lib is None:
+            return th.toast(self.win, "Selecione um evento para copiar.", kind="warn", ms=2500)
+        nm = ev.node.get("name") or ev.kind
+        MoveTester._clip = {"node": ev.node.clone(), "name": nm, "src": self.ch.name if self.ch else "",
+                            "events": [e.clone() for e in event_edit.ps_events_used(self.lib.ps, ev.node)]}
+        th.toast(self.win, f"Evento '{nm}' copiado de {ev.step.name}. Clique direito > Colar (ou Ctrl+V) "
+                           "no golpe e no tempo onde ele deve entrar.", ms=3500)
+
+    def _paste_item(self, m, step, t):
+        clip = MoveTester._clip
+        m.add_command(label=(f"Colar evento '{clip['name']}' em {t:.2f}s ({step.name})" if clip else "Colar evento"),
+                      command=lambda: self._ev_paste(step, t), state="normal" if clip else "disabled")
+
+    def _ev_paste(self, step=None, t=None):
+        clip = MoveTester._clip
+        if clip is None:
+            return th.toast(self.win, "Nenhum evento copiado ainda.", kind="warn", ms=2500)
+        t = self.view.t if t is None else t
+        step = step or self._step_at(t)
+        if step is None or self.lib is None:
+            return th.toast(self.win, "Execute um golpe primeiro.", kind="warn", ms=2500)
+        added = []
+
+        def f():
+            ps = self.lib.ps
+            have = {(e.get("name") or "").lower() for e in ps.children if e.name == "event"}
+            at = next((i for i, c in enumerate(ps.children) if c.name == "FightMove"), len(ps.children))
+            for e in clip["events"]:  # bloco 'event' do PowerStyle que o trigger chama e este personagem não tem
+                if (e.get("name") or "").lower() not in have:
+                    ps.children.insert(at, e.clone())
+                    at += 1
+                    added.append(e.get("name"))
+            n = event_edit.paste_trigger(step.move, clip["node"])
+            event_edit.set_time(n, step, t)
+            return n
+        extra = ""
+        self._edit(f)
+        if added:
+            extra = " + bloco event " + ", ".join(added)
+        self._set_seq_note(f"Evento '{clip['name']}' colado em {step.name} ({t:.2f}s){extra}")
 
     def _ev_del(self, ev):
         self._edit(lambda: True if event_edit.remove_trigger(ev.step.move, ev.node) else False, "Evento apagado")
@@ -3789,6 +4401,10 @@ class MoveTester:
             return "break"
 
     def _typing(self, e) -> bool:
+        """Tecla que não é para o testador: digitando num campo, ou numa aba de editor/ferramenta."""
+        tabs = getattr(self, "tabs", None)
+        if tabs is not None and (tabs.cur is not self.golpe_page or tabs.owns(e.widget)):
+            return True
         return e.widget.winfo_class() in ("Entry", "TEntry", "Spinbox", "TSpinbox", "Text", "TCombobox", "Listbox", "Treeview")
 
     def _key_play(self, e):
@@ -4397,7 +5013,7 @@ class StageWindow:
         self.lb.bind("<Double-1>", lambda e: self.focus())
         self.sel_lbl = _lbl(side, "", "fg", th.UI_S, wraplength=th.px(270))
         self.sel_lbl.pack(fill="x", padx=10, pady=8)
-        _lbl(side, "Clique num personagem no palco ou na lista. Arraste para girar, roda para zoom. "
+        _lbl(side, "Clique num personagem no palco ou na lista. Arraste para girar, roda para zoom, botão do meio para mover. "
                    "É o mannequin de cada um (ui/models/mannequin/<número>01.igb) no pad dele.",
              "dim", th.UI_S, wraplength=th.px(270)).pack(fill="x", padx=10, pady=(0, 10))
         self.sel = None

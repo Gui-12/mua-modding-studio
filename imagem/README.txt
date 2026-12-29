@@ -50,7 +50,12 @@ O QUE TEM
   Efeitos      sombra projetada e brilho externo (viram camada logo abaixo), contorno, sombra interna, sobreposição
                de cor, chanfro. Ficam nos pixels (o Photoshop guarda como "efeito vivo"; aqui Desfazer volta).
   Ajustes      Brilho/Contraste, Níveis, Exposição, Vibratilidade, Matiz/Saturação (com Colorir), Equilíbrio de cores,
-               Mapa de degradê, Inverter, Dessaturar, Limiar, Posterizar. Todos com prévia e respeitando a seleção.
+               Misturador de canais, Corresponder cor, Mapa de degradê, Inverter, Dessaturar, Limiar, Posterizar.
+               Todos respeitam a seleção; os que abrem janela têm prévia.
+  Presets      a linha "Preset" no alto da janela de cada ajuste, filtro e efeito guarda os controles com um nome
+               (Salvar..., Excluir). Ficam em imagem\presets.json: copie o arquivo para levar a outro computador.
+  Corresponder cor   passa o tom de outra camada, outra aba ou um arquivo para a camada atual. Ajusta o tom geral: para
+               mexer só numa parte, selecione antes. O preset guarda as cores da origem (não precisa mais da imagem).
   Filtros      Desfoque gaussiano/caixa/movimento, Máscara de nitidez, Mediana, Ruído, Mosaico, Relevo, Bordas.
   Imagem       Tamanho da imagem, Tamanho da tela (âncora), girar/espelhar, recortar para a seleção, aparar.
   HUD          Novo HUD a partir de um modelo .psd, recortar camada em círculo, selecionar o círculo, guia do HUD,

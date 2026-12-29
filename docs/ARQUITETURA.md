@@ -73,5 +73,5 @@ Cada `__init__.py` guarda a janela num global `_win` e reaproveita (traz para fr
 ## Pontos de entrada
 
 - `python app.py` / `Run MUA Studio.bat`: IDE completa.
-- `python -m creator|dialogos|loadscreens|lugares|musicas|simulador|spawner|videos|imagem [pasta]`: módulos soltos.
+- `python -m conversor|creator|dialogos|loadscreens|logomenu|lugares|musicas|simulador|spawner|videos|imagem [pasta]`: módulos soltos.
 - `python check_lang.py ...`: ferramenta de idiomas ([I18N.md](I18N.md)).
